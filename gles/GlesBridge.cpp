@@ -374,8 +374,11 @@ void destroyAdapter(Adapter* a) { delete a; }
 const char* adapterName(Adapter* a) { return a->name.c_str(); }
 void adapterPciIds(Adapter*, unsigned& vendor, unsigned& device)
 {
-    vendor = 0x13B5; // ARM; OpenGL ES exposes no PCI device ID
-    device = 0;
+    // OpenGL ES exposes no PCI IDs. BF2 picks shader paths by vendor (ShaderManager: NVIDIA/ATI
+    // defines): an unknown vendor selects terrainshader.fx's ps_1_4 assembly, which OpenBF2's
+    // effect compiler does not implement. The ATI path is the one the DXVK client runs (AMD 0x1900).
+    vendor = 0x1002;
+    device = 0x1900;
 }
 bool supportsBC(Adapter*) { return true; } // unpacked on upload
 bool supportsSamples(Adapter*, unsigned samples) { return samples <= 1; }
@@ -645,20 +648,25 @@ static void uploadRect(Texture* t, unsigned level, unsigned slice, unsigned x, u
     }
     glCheck("upload");
 }
-static bool readback(Frame* f, Texture* t, unsigned level, unsigned slice, unsigned char* bytes, unsigned pitch)
+// A level (every depth slice of a volume, `image` bytes apart) read back into D3D packing.
+static bool readback(Frame* f, Texture* t, unsigned level, unsigned slice, unsigned char* bytes, unsigned pitch, unsigned image)
 {
     if (t->gl.depth) return false;
     const unsigned w = levelSize(t->width, level), h = levelSize(t->height, level);
+    const unsigned d = t->target == GL_TEXTURE_3D ? levelSize(t->depth, level) : 1;
     const bool floats = t->gl.kind == GlFormat::Half || t->gl.kind == GlFormat::Float;
     const unsigned px = floats ? 16 : 4;
     glBindFramebuffer(GL_FRAMEBUFFER, f->readFbo);
-    attach(GL_COLOR_ATTACHMENT0, t, level, slice);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     std::vector<unsigned char> rgba(std::size_t(w) * h * px);
-    glReadPixels(0, 0, GLsizei(w), GLsizei(h), GL_RGBA, floats ? GL_FLOAT : GL_UNSIGNED_BYTE, rgba.data());
+    for (unsigned k = 0; k < d; ++k) {
+        attach(GL_COLOR_ATTACHMENT0, t, level, t->target == GL_TEXTURE_3D ? k : slice);
+        glReadPixels(0, 0, GLsizei(w), GLsizei(h), GL_RGBA, floats ? GL_FLOAT : GL_UNSIGNED_BYTE, rgba.data());
+        unsigned char* out = bytes + std::size_t(k) * image;
+        for (unsigned r = 0; r < h; ++r) fromGlRow(t->format, floats, &rgba[std::size_t(r) * w * px], out + std::size_t(r) * pitch, w);
+    }
     attach(GL_COLOR_ATTACHMENT0, nullptr, 0, 0);
     glCheck("readback");
-    for (unsigned r = 0; r < h; ++r) fromGlRow(t->format, floats, &rgba[std::size_t(r) * w * px], bytes + std::size_t(r) * pitch, w);
     return true;
 }
 bool transfer(Frame* f, Texture* t, unsigned level, unsigned slice, void* bytes, unsigned pitch, unsigned image, bool upload)
@@ -669,20 +677,19 @@ bool transfer(Frame* f, Texture* t, unsigned level, unsigned slice, void* bytes,
     auto* p = static_cast<unsigned char*>(bytes);
     const bool blocks = formatBlock(t->format) > 1;
     const std::size_t blockRows = (h + 3) / 4;
+    const std::size_t size = d > 1 ? std::size_t(image) * (d - 1) + std::size_t(pitch) * blockRows : std::size_t(pitch) * blockRows;
     if (upload) {
-        if (blocks) t->blocks[{level, slice}].assign(p, p + std::size_t(pitch) * blockRows);
+        if (blocks) t->blocks[{level, slice}].assign(p, p + size);
         uploadRect(t, level, slice, 0, 0, w, h, d, p, pitch, image);
         return true;
     }
     if (blocks) {
         auto it = t->blocks.find({level, slice});
-        const std::size_t size = std::size_t(pitch) * blockRows;
         if (it == t->blocks.end()) std::memset(p, 0, size);
         else std::memcpy(p, it->second.data(), std::min(it->second.size(), size));
         return true;
     }
-    if (d > 1) return false;
-    return readback(f, t, level, slice, p, pitch);
+    return readback(f, t, level, slice, p, pitch, image);
 }
 bool uploadRegion(Frame*, Texture* t, unsigned level, unsigned slice, unsigned x, unsigned y, unsigned width, unsigned height,
                   const void* bytes, unsigned pitch)

@@ -12,6 +12,7 @@ ENGINE="$(command -v podman || command -v docker)"
   [ -d out/nativefx-gles ] || python3 engine/tools/linux/build-nativefx.py \
       --vkd3d-source /w/out/deps/vkd3d-2.1 \
       --mojo-source /w/out/deps/mojoshader-ad5dff84830c2863c841f4b1f4e3df78c705b383 \
+      --mojo-patch /w/patches/mojoshader-glsl-sm14.patch \
       --output /w/out/nativefx-gles --jobs "$(nproc)" > /w/out/nativefx-gles.log 2>&1
   cmake -S engine --preset linux-client -B /w/out/linux-gles \
       -DBF2_DXVK_ROOT="$DXVK" -DBF2_FX_NATIVE_DEPS=/w/out/nativefx-gles \

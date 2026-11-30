@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index a74642ee..1dce0bf9 100644
+index a74642ee..e3ae62e5 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -14,6 +14,13 @@ option(BF2_GFX_SEAM "Compile the renderer against the D3D9/D3DX subset headers"
+@@ -14,8 +14,16 @@ option(BF2_GFX_SEAM "Compile the renderer against the D3D9/D3DX subset headers"
  option(BF2_LINUX_VULKAN_CHECKS "Build the SDL3/DXVK Native presentation and ABI checks" OFF)
  option(BF2_LINUX_EFFECT_CHECKS "Build native Linux D3D9 effect compiler and CPU checks" OFF)
  option(BF2_LINUX_CLIENT "Build the native SDL3/DXVK Linux client (issue #36)" OFF)
@@ -14,9 +14,68 @@ index a74642ee..1dce0bf9 100644
 +    add_compile_definitions(BF2_GFX_GLES=1)
 +endif()
  if(BF2_LINUX_CLIENT)
-     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+-    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
++    # [CHOSEN, not recovered] Android port: Android is a Linux target (bionic, NDK clang).
++    if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
          message(FATAL_ERROR "BF2_LINUX_CLIENT requires a 64-bit Linux toolchain")
-@@ -2234,7 +2241,11 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+     endif()
+     if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64)$")
+@@ -27,6 +35,16 @@ if(BF2_LINUX_CLIENT)
+     find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+ endif()
++# [CHOSEN, not recovered] Android port: SDL3's activity loads the client as a shared library.
++set(BF2_ANDROID_COMPAT_DIR "" CACHE PATH "Android port: headers the NDK lacks (curses.h stub)")
++set(BF2_ANDROID_SOURCES "" CACHE STRING "Android port: sources linked into the client library (JNI entry points)")
++function(bf2_add_client name)
++    if(ANDROID)
++        add_library(${name} SHARED ${ARGN})
++    else()
++        add_executable(${name} ${ARGN})
++    endif()
++endfunction()
+ # [CHOSEN, not recovered] Release packaging (owner decision 2026-11-14): CI's release configure steps
+ # turn this ON so the plugin kit's frontier trap (Code/RendDX9Abi/Frontier.cpp) logs and continues
+ # when its env var is unset. OFF - dev builds and every gate - keeps the armed (abort) default. An
+@@ -64,7 +82,7 @@ set(BF2_BUILD_MACOS OFF)
+ set(BF2_BUILD_POSIX OFF)
+ if(MSVC)
+     # The two Windows configurations, selected by pointer width below.
+-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
++elseif(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+     set(BF2_BUILD_LINUX ON)
+     set(BF2_BUILD_POSIX ON)
+ elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+@@ -637,9 +655,15 @@ if(BF2_BUILD_LINUX)
+     # the narrow libncurses.so.6 is a separate package on Debian-family systems and its dev symlink
+     # is a linker script that fails when only the wide runtime exists. The status screen calls the
+     # same functions in both.
+-    set(CURSES_NEED_NCURSES TRUE)
+-    set(CURSES_NEED_WIDE TRUE)
+-    find_package(Curses REQUIRED)
++    if(ANDROID)
++        # [CHOSEN, not recovered] Android port: no terminal, a no-op curses.h (android/compat).
++        set(CURSES_LIBRARIES "")
++        include_directories(BEFORE "${BF2_ANDROID_COMPAT_DIR}")
++    else()
++        set(CURSES_NEED_NCURSES TRUE)
++        set(CURSES_NEED_WIDE TRUE)
++        find_package(Curses REQUIRED)
++    endif()
+ elseif(BF2_BUILD_MACOS)
+     # [CHOSEN, not recovered] The macOS SDK's system ncurses (libncurses.tbd) carries the same
+     # entry points; the SDK has no separate libncursesw, so the wide variant is not requested.
+@@ -2183,7 +2207,8 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+     endif()
+     set_property(TARGET bf2_voipserver_client_objects PROPERTY FOLDER "BF2")
+ 
+-    add_executable(bf2_client EXCLUDE_FROM_ALL
++    bf2_add_client(bf2_client EXCLUDE_FROM_ALL
++        ${BF2_ANDROID_SOURCES}
+         "${CMAKE_CURRENT_SOURCE_DIR}/Code/StaticPlugins/StaticPlugins.cpp"
+         $<TARGET_OBJECTS:bf2_client_objects>
+         $<TARGET_OBJECTS:bf2_voipserver_client_objects>
+@@ -2234,7 +2259,11 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
          # [CHOSEN, not recovered] System JPEG decoding in the prelinked renderer image.
          target_link_libraries(bf2_client PRIVATE "-framework ImageIO" "-framework CoreGraphics")
      else()
@@ -29,7 +88,7 @@ index a74642ee..1dce0bf9 100644
      endif()
      target_compile_definitions(bf2_client PRIVATE BF2_STATIC_SWIFFPLAYER=1 BF2_STATIC_BF2AUDIO=1)
      bf2_prelink_static_plugin(bf2_client bf2_swiffplayer_static "${BF2_STATIC_PLUGIN_PRIVATE_SYMBOLS}")
-@@ -2422,6 +2433,9 @@ if(BF2_LINUX_CLIENT)
+@@ -2422,6 +2451,9 @@ if(BF2_LINUX_CLIENT)
      get_filename_component(BF2_CLIENT_DXVK_LIBDIR "${BF2_DXVK_LIBRARY}" DIRECTORY)
      set_property(TARGET bf2_client APPEND PROPERTY BUILD_RPATH "${BF2_CLIENT_DXVK_LIBDIR}")
      add_subdirectory(Code/Tests/linux_d3dx)
@@ -39,6 +98,43 @@ index a74642ee..1dce0bf9 100644
      add_subdirectory(Code/Tests/linux_host)
      add_subdirectory(Code/Tests/native_host)
      add_subdirectory(Code/Tests/linux_audio)
+diff --git a/Code/BF2/External/python-embedded/linux/CMakeLists.txt b/Code/BF2/External/python-embedded/linux/CMakeLists.txt
+index dfa5812e..0fa52cf9 100644
+--- a/Code/BF2/External/python-embedded/linux/CMakeLists.txt
++++ b/Code/BF2/External/python-embedded/linux/CMakeLists.txt
+@@ -31,10 +31,14 @@ endif()
+ # [CHOSEN, not recovered] The same description also builds libdice_py.dylib for the macOS port.
+ # Only the configure output differs: ../macos/pyconfig.h is the vendored configure's answer on
+ # Darwin (see ../macos/README.md); config.c, the source list and every flag are shared.
+-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
+     set(DICE_PY_MACOS OFF)
+     set(DICE_PY_PYCONFIG_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+-    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
++    if(ANDROID)
++        # [CHOSEN, not recovered] Android port: arm64 bionic overrides (BF2_ANDROID_COMPAT_DIR/python)
++        # ahead of this directory's configure output, which they #include_next.
++        set(DICE_PY_PYCONFIG_DIR "${BF2_ANDROID_COMPAT_DIR}/python;${CMAKE_CURRENT_SOURCE_DIR}")
++    elseif(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+         message(FATAL_ERROR
+             "dice_py/linux: pyconfig.h here is configure's output for Linux x86-64 (LP64, "
+             "little-endian, 16-byte fpos_t); this is ${CMAKE_SYSTEM_PROCESSOR} with "
+diff --git a/Code/BF2/Game/Main/BF2.cpp b/Code/BF2/Game/Main/BF2.cpp
+index e0a89056..ab4fb70c 100644
+--- a/Code/BF2/Game/Main/BF2.cpp
++++ b/Code/BF2/Game/Main/BF2.cpp
+@@ -1017,6 +1017,11 @@ int main(int argc, char** argv)
+ // [TEMP] [CHOSEN, not recovered] [RETIRE-WHEN: macos-startup-stable] Coordinator diagnostic:
+ // with BF2_EXIT_TRACE set, print the stack of whoever calls exit(). lldb cannot attach through
+ // the sandbox-exec run harness. Registered first, so it runs last, still inside exit().
++#if defined(__ANDROID__)
++// [CHOSEN, not recovered] Android port: bionic has no <execinfo.h>; these diagnostics print no frames.
++static int backtrace(void**, int) { return 0; }
++static void backtrace_symbols_fd(void* const*, int, int) {}
++#endif
+ static void bf2NativeExitTrace()
+ {
+     void* frames[64];
 diff --git a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp b/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp
 index a7260387..1683c1c1 100644
 --- a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp
@@ -52,6 +148,82 @@ index a7260387..1683c1c1 100644
  #include "../../Metal/D3DXHelpers.h"
  #include <cstring>
  
+diff --git a/Code/BF2/Platform/Gfx/Effect/CMakeLists.txt b/Code/BF2/Platform/Gfx/Effect/CMakeLists.txt
+index b7e46c9e..d36ac007 100644
+--- a/Code/BF2/Platform/Gfx/Effect/CMakeLists.txt
++++ b/Code/BF2/Platform/Gfx/Effect/CMakeLists.txt
+@@ -15,13 +15,13 @@ target_compile_features(bf2_fx_native PUBLIC cxx_std_17)
+ target_compile_definitions(bf2_fx_native PRIVATE DEDICATED=0 BF2_IMAGE_RENDDX9=1)
+ target_compile_options(bf2_fx_native PRIVATE
+     "SHELL:-include ${BF2_ROOT}/Core/BuildConfig.h" -Wall -Wextra -Werror -Wno-deprecated-declarations)
+-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
+     find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+     target_link_libraries(bf2_fx_runtime PRIVATE OpenSSL::Crypto)
+     foreach(_target bf2_fx_runtime bf2_fx_native)
+         target_compile_definitions(${_target} PRIVATE BF2_GFX_DXVK=1)
+         # Existing compact statements trigger GCC's indentation heuristic; Clang accepts them.
+-        target_compile_options(${_target} PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-misleading-indentation>)
++        target_compile_options(${_target} PRIVATE -Wno-misleading-indentation)
+     endforeach()
+ endif()
+ # [CHOSEN, not recovered] Native effect compiler for the client:
+@@ -29,7 +29,7 @@ endif()
+ # tools/macos/nativefx/build.sh or tools/linux/build-nativefx.py. They are required: there is
+ # no alternate effect compiler or offline-cache-only client configuration.
+ set(_native_default "${BF2_FX_REPO}/out/build/nativefx")
+-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
+     set(_native_default "${BF2_FX_REPO}/out/build/nativefx-linux-${CMAKE_SYSTEM_PROCESSOR}")
+ elseif(CMAKE_OSX_ARCHITECTURES MATCHES "arm64")
+     if(CMAKE_OSX_ARCHITECTURES MATCHES "x86_64")
+@@ -162,7 +162,7 @@ if(BF2_FX_NATIVE_AVAILABLE)
+         "${_nd}/mojo/libmojoshader.a")
+     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_id_libs} ${_id_inputs})
+     set(_id "vkd3d-2.1")
+-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++    if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
+         string(APPEND _id "-dxvk-d3d9-bytecode")
+     endif()
+     foreach(f IN LISTS _id_inputs _id_libs)
+@@ -185,7 +185,7 @@ if(BF2_FX_NATIVE_AVAILABLE)
+         if(CMAKE_CONFIGURATION_TYPES)
+             message(FATAL_ERROR "Native equivalence manifests require a single-configuration build")
+         endif()
+-        if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
++        if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
+             message(FATAL_ERROR "Native equivalence manifests currently apply only to the Linux DXVK backend")
+         endif()
+         if(EXISTS "${BF2_FX_EQUIVALENCE_MANIFEST}")
+@@ -217,9 +217,9 @@ if(BF2_FX_NATIVE_AVAILABLE)
+         BF2_FX_COMPILER_FINGERPRINT="${_compiler_fingerprint}")
+     target_compile_options(bf2_fx_native_compiler PRIVATE
+         "SHELL:-include ${BF2_ROOT}/Core/BuildConfig.h" -Wall -Wextra -Werror -Wno-deprecated-declarations)
+-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++    if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
+         target_compile_definitions(bf2_fx_native_compiler PRIVATE BF2_GFX_DXVK=1)
+-        target_compile_options(bf2_fx_native_compiler PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wno-misleading-indentation>)
++        target_compile_options(bf2_fx_native_compiler PRIVATE -Wno-misleading-indentation)
+     endif()
+     target_link_libraries(bf2_fx_native_compiler PUBLIC bf2_fx_native bf2_fx_runtime
+         "${_nd}/vkd3d/.libs/libvkd3d-shader.a" "${_nd}/vkd3d/.libs/libvkd3d-common.a" "${_nd}/mojo/libmojoshader.a")
+@@ -228,14 +228,14 @@ if(BF2_FX_NATIVE_AVAILABLE)
+     target_compile_definitions(bf2_fx_equivalence PRIVATE DEDICATED=0 BF2_IMAGE_RENDDX9=1)
+     target_compile_options(bf2_fx_equivalence PRIVATE "SHELL:-include ${BF2_ROOT}/Core/BuildConfig.h")
+     message(STATUS "BF2FX native effect compiler: ${_id}")
+-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++    if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
+         add_library(bf2_dxvk_effect STATIC ../Metal/Effect.cpp
+             ../../macOS/HitchTrace.cpp ../../macOS/Warmup.cpp)
+         target_compile_features(bf2_dxvk_effect PRIVATE cxx_std_17)
+         target_compile_definitions(bf2_dxvk_effect PRIVATE
+             DEDICATED=0 BF2_IMAGE_RENDDX9=1 BF2_GFX_DXVK=1 BF2_FX_NATIVE=1)
+         target_compile_options(bf2_dxvk_effect PRIVATE "SHELL:-include ${BF2_ROOT}/Core/BuildConfig.h"
+-            -Wall -Wextra -Werror $<$<CXX_COMPILER_ID:GNU>:-Wno-misleading-indentation>)
++            -Wall -Wextra -Werror -Wno-misleading-indentation)
+         target_link_libraries(bf2_dxvk_effect PUBLIC bf2_fx_native_compiler)
+     endif()
+     # [CHOSEN, not recovered] Headless check of a wait for a build with a caller service (Native.h,
 diff --git a/Code/BF2/Platform/Gfx/Effect/NativeMojo.cpp b/Code/BF2/Platform/Gfx/Effect/NativeMojo.cpp
 index 88a6e90e..ffdabcb9 100644
 --- a/Code/BF2/Platform/Gfx/Effect/NativeMojo.cpp
@@ -597,15 +769,190 @@ index 66fce7d8..764d548c 100644
                                       (m_impl->scriptedFocus ? SDL_WINDOW_NOT_FOCUSABLE : 0));
      if (!m_impl->window) { report("create window"); return false; }
      if (desc.fullscreen) applyFullscreenMode(m_impl->window, desc.width, desc.height);
+diff --git a/Code/BF2/RendDX9/RendererConsole.cpp b/Code/BF2/RendDX9/RendererConsole.cpp
+index c68095c8..f1144c2e 100644
+--- a/Code/BF2/RendDX9/RendererConsole.cpp
++++ b/Code/BF2/RendDX9/RendererConsole.cpp
+@@ -337,6 +337,10 @@ std::string consoleFloatToString(float value)
+     static char buffer[20]; // [INFERRED] extent up to the console-default globals at 0x10247C20.
+ #if defined(_MSC_VER)
+     return std::string(::_gcvt(static_cast<double>(value), 12, buffer));
++#elif defined(__ANDROID__)
++    // [CHOSEN, not recovered] Android port: bionic has no gcvt; the same 12 significant digits.
++    std::snprintf(buffer, sizeof(buffer), "%.12g", static_cast<double>(value));
++    return std::string(buffer);
+ #else
+     // [CHOSEN, not recovered] The native CRT spells the same conversion gcvt.
+     return std::string(::gcvt(static_cast<double>(value), 12, buffer));
+diff --git a/Code/BF2/Sound/SoundEngine/Win32System.cpp b/Code/BF2/Sound/SoundEngine/Win32System.cpp
+index e544dca9..29c2a316 100644
+--- a/Code/BF2/Sound/SoundEngine/Win32System.cpp
++++ b/Code/BF2/Sound/SoundEngine/Win32System.cpp
+@@ -151,6 +151,10 @@ const char* mapLibraryName(const char* fileName)
+ #if defined(__APPLE__)
+     if (fileName && (::strcasecmp(fileName, "OpenAL32.dll") == 0 || ::strcasecmp(fileName, "BF2OpenAL.dll") == 0))
+         return "/System/Library/Frameworks/OpenAL.framework/OpenAL";
++#elif defined(__ANDROID__) && defined(BF2_LINUX_CLIENT)
++    // [CHOSEN, not recovered] Android port: OpenAL Soft packaged in the APK.
++    if (fileName && (::strcasecmp(fileName, "OpenAL32.dll") == 0 || ::strcasecmp(fileName, "BF2OpenAL.dll") == 0))
++        return "libopenal.so";
+ #elif defined(__linux__) && defined(BF2_LINUX_CLIENT)
+     // [CHOSEN, not recovered] Native Linux OpenAL Soft, issue #36.
+     if (fileName && (::strcasecmp(fileName, "OpenAL32.dll") == 0 || ::strcasecmp(fileName, "BF2OpenAL.dll") == 0))
+diff --git a/Code/Tests/linux_audio/CMakeLists.txt b/Code/Tests/linux_audio/CMakeLists.txt
+index 318e49c4..5aaa4b2e 100644
+--- a/Code/Tests/linux_audio/CMakeLists.txt
++++ b/Code/Tests/linux_audio/CMakeLists.txt
+@@ -4,7 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+     project(BF2LinuxAudioChecks LANGUAGES C CXX)
+     enable_testing()
+ endif()
+-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
++if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+     message(FATAL_ERROR "Linux audio checks require a 64-bit Linux toolchain")
+ endif()
+ find_package(SDL3 3.2 REQUIRED CONFIG)
+diff --git a/Code/Tests/linux_d3dx/CMakeLists.txt b/Code/Tests/linux_d3dx/CMakeLists.txt
+index 9c60d214..4f6054f0 100644
+--- a/Code/Tests/linux_d3dx/CMakeLists.txt
++++ b/Code/Tests/linux_d3dx/CMakeLists.txt
+@@ -4,7 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+     project(BF2LinuxD3DX LANGUAGES CXX)
+     enable_testing()
+ endif()
+-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
++if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8) # Android port
+     message(FATAL_ERROR "Linux D3DX helpers require a 64-bit Linux toolchain")
+ endif()
+ get_filename_component(BF2_D3DX_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../BF2" ABSOLUTE)
+diff --git a/Code/Tests/linux_fx/CMakeLists.txt b/Code/Tests/linux_fx/CMakeLists.txt
+index dd9c53d6..4aae1452 100644
+--- a/Code/Tests/linux_fx/CMakeLists.txt
++++ b/Code/Tests/linux_fx/CMakeLists.txt
+@@ -4,7 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+     project(BF2LinuxEffects LANGUAGES CXX)
+     enable_testing()
+ endif()
+-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
++if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8) # Android port
+     message(FATAL_ERROR "Linux effect checks require a 64-bit Linux toolchain")
+ endif()
+ get_filename_component(BF2_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../BF2" ABSOLUTE)
+diff --git a/Code/Tests/linux_paths/CMakeLists.txt b/Code/Tests/linux_paths/CMakeLists.txt
+index 307cd58d..83b4c4e1 100644
+--- a/Code/Tests/linux_paths/CMakeLists.txt
++++ b/Code/Tests/linux_paths/CMakeLists.txt
+@@ -4,7 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+     project(BF2LinuxPaths LANGUAGES C CXX)
+     enable_testing()
+ endif()
+-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
++if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
+     message(FATAL_ERROR "Linux pathname checks require a Linux toolchain")
+ endif()
+ get_filename_component(BF2_PATH_TEST_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../BF2" ABSOLUTE)
+diff --git a/Code/Tests/linux_plugins/CMakeLists.txt b/Code/Tests/linux_plugins/CMakeLists.txt
+index de5a2e1a..250ab281 100644
+--- a/Code/Tests/linux_plugins/CMakeLists.txt
++++ b/Code/Tests/linux_plugins/CMakeLists.txt
+@@ -4,7 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+     project(BF2LinuxPlugins LANGUAGES CXX)
+     enable_testing()
+ endif()
+-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
++if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
+     message(FATAL_ERROR "The plugin isolation fixture requires ELF on Linux")
+ endif()
+ find_package(Python3 REQUIRED COMPONENTS Interpreter)
+diff --git a/Code/Tests/linux_profiles/CMakeLists.txt b/Code/Tests/linux_profiles/CMakeLists.txt
+index 1bf59f7a..b3a668e2 100644
+--- a/Code/Tests/linux_profiles/CMakeLists.txt
++++ b/Code/Tests/linux_profiles/CMakeLists.txt
+@@ -4,7 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+     project(BF2LinuxProfiles LANGUAGES CXX)
+     enable_testing()
+ endif()
+-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
++if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
+     message(FATAL_ERROR "Linux profile checks require a Linux toolchain")
+ endif()
+ get_filename_component(BF2_PROFILE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../BF2" ABSOLUTE)
+diff --git a/Code/Tests/linux_vulkan/CMakeLists.txt b/Code/Tests/linux_vulkan/CMakeLists.txt
+index ad73a1d1..45689ef9 100644
+--- a/Code/Tests/linux_vulkan/CMakeLists.txt
++++ b/Code/Tests/linux_vulkan/CMakeLists.txt
+@@ -5,9 +5,14 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+     project(BF2LinuxVulkan LANGUAGES CXX)
+     enable_testing()
+ endif()
+-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
++if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+     message(FATAL_ERROR "The Linux Vulkan boundary requires a 64-bit Linux toolchain")
+ endif()
++# [CHOSEN, not recovered] Android port: no DXVK Native; the OpenGL ES device (BF2_LINUX_GLES) replaces
++# bf2_dxvk_forward, and nothing else here runs on the phone.
++if(ANDROID)
++    return()
++endif()
+ get_filename_component(BF2_SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+ set(BF2_GFX "${BF2_SOURCE_ROOT}/Code/BF2/Platform/Gfx")
+ set(BF2_DXVK_ROOT "" CACHE PATH "DXVK Native prefix containing include/dxvk and lib")
 diff --git a/tools/linux/build-nativefx.py b/tools/linux/build-nativefx.py
-index 37f259df..fd7132b2 100644
+index 37f259df..c0e70d68 100644
 --- a/tools/linux/build-nativefx.py
 +++ b/tools/linux/build-nativefx.py
-@@ -100,6 +100,7 @@ def main():
+@@ -32,8 +32,13 @@ def main():
+     parser.add_argument("--mojo-source", type=Path, required=True)
+     parser.add_argument("--output", type=Path, required=True)
+     parser.add_argument("--jobs", type=int, default=4)
++    # [CHOSEN, not recovered] Android port: a cross build (CC/CXX from the environment).
++    parser.add_argument("--host", help="autotools host triplet for vkd3d (cross build)")
++    parser.add_argument("--cmake-arg", action="append", default=[], help="extra MojoShader CMake argument")
++    parser.add_argument("--mojo-patch", action="append", default=[], type=Path,
++                        help="extra MojoShader patch (-p0), applied after OpenBF2's own")
+     args = parser.parse_args()
+-    if platform.system() != "Linux" or platform.machine() not in ("x86_64", "aarch64", "arm64"):
++    if not args.host and (platform.system() != "Linux" or platform.machine() not in ("x86_64", "aarch64", "arm64")):
+         parser.error("Run this native build on Linux x86-64 or ARM64")
+     if args.jobs < 1:
+         parser.error("--jobs must be positive")
+@@ -51,7 +56,8 @@ def main():
+     inputs = dict(vkd3d=source_hash(source), mojo=source_hash(mojo_source),
+                   vkd3d_patches=source_hash(patches),
+                   mojo_patches=source_hash(root / "tools/macos/d3dxfx/patches"),
+-                  machine=platform.machine(), flags=flags,
++                  machine=args.host or platform.machine(), flags=flags, cmake_args=args.cmake_arg,
++                  extra_mojo_patches=[hashlib.sha256(p.read_bytes()).hexdigest() for p in args.mojo_patch],
+                   builder=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                   compiler=subprocess.check_output(shlex.split(os.environ.get("CC", "cc")) + ["--version"], text=True),
+                   environment={k: os.environ.get(k) for k in ("CC", "CXX", "CPPFLAGS", "LDFLAGS", "WIDL")})
+@@ -89,18 +95,27 @@ def main():
+     (out / "vkd3d-src/.bf2-patches").write_text("".join(p.name + "\n" for p in sorted(patches.glob("*.patch"))))
+     run("mojo-patches", ["python3", root / "tools/macos/nativefx/patch-mojo.py",
+                          out / "mojo-src", out / "mojo-patches.json"])
++    for patch in args.mojo_patch:
++        command = ["patch", "-p0", "--batch", "--fuzz=0", "-i", str(patch.resolve())]
++        if subprocess.run(command + ["--forward", "--dry-run"], cwd=out / "mojo-src",
++                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
++            run("mojo-extra-" + patch.stem, command + ["--forward"], cwd=out / "mojo-src")
++        else:
++            run("mojo-extra-check-" + patch.stem, command + ["--reverse", "--dry-run"], cwd=out / "mojo-src")
+     build = out / "vkd3d"
+     build.mkdir(exist_ok=True)
+     env = dict(os.environ, CFLAGS=flags)
+     run("vkd3d-configure", [out / "vkd3d-src/configure", "--disable-tests", "--disable-demos",
+-        "--disable-shared", "--without-ncurses", "--without-opengl", "--without-xcb", "--without-spirv-tools"],
++        "--disable-shared", "--without-ncurses", "--without-opengl", "--without-xcb", "--without-spirv-tools"]
++        + ([f"--host={args.host}"] if args.host else []),
+         cwd=build, env=env)
+     run("vkd3d-headers", ["make", "-f", "Makefile", "-f", root / "tools/macos/nativefx/headers.mk", "nativefx-headers"], cwd=build)
+     run("vkd3d-build", ["make", f"-j{args.jobs}", "libvkd3d-shader.la"], cwd=build)
      run("mojo-configure", ["cmake", "-S", out / "mojo-src", "-B", out / "mojo", "-G", "Ninja",
          "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DBUILD_SHARED_LIBS=OFF",
          "-DPROFILE_METAL=OFF", "-DPROFILE_BYTECODE=ON", "-DEFFECT_SUPPORT=ON",
+-        "-DFLIP_VIEWPORT=OFF", "-DDEPTH_CLIPPING=OFF", "-DXNA4_VERTEXTEXTURE=OFF", "-DGIT=GIT-NOTFOUND"])
 +        "-DPROFILE_GLSLES3=ON",  # [CHOSEN, not recovered] Android port: GLSL ES 3 for the OpenGL ES bridge
-         "-DFLIP_VIEWPORT=OFF", "-DDEPTH_CLIPPING=OFF", "-DXNA4_VERTEXTEXTURE=OFF", "-DGIT=GIT-NOTFOUND"])
++        "-DFLIP_VIEWPORT=OFF", "-DDEPTH_CLIPPING=OFF", "-DXNA4_VERTEXTEXTURE=OFF", "-DGIT=GIT-NOTFOUND"] + args.cmake_arg)
      run("mojo-build", ["cmake", "--build", out / "mojo", "--target", "mojoshader", f"-j{args.jobs}"])
      print(f"BF2_FX_NATIVE_DEPS={out}", flush=True)
+ 

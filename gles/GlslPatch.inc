@@ -41,26 +41,34 @@ inline std::string varying(const std::string& user) {
 }
 // Whether a GLSL vertex program writes the varying (the MSL code checks for [[user(name)]]).
 inline bool writes(const std::string& vs, const std::string& user) {
-    if (user == "fog" && vs.find("#define vs_oFog ") != std::string::npos) return true; // vs_1_x: io_11_1 (fogVarying)
+    if (user == "fog" && vs.find(" io_11_") != std::string::npos) return true; // any fog output (fogVarying)
     return declared(vs, varying(user));
 }
-// vs_1_x oFog: MojoShader declares `out highp vec4 io_11_N` (N = the RASTOUT register) and assigns it a
-// scalar. It becomes a float global copied to the scalar io_11_0 that pixel programs read.
+// Fog outputs: MojoShader declares `out highp vec4 io_11_N` (vs_1_x oFog: N = the RASTOUT register;
+// vs_3_0: the dcl_fog output register oN) and assigns it a scalar. The output becomes a float global
+// copied to the scalar io_11_0 that pixel programs read.
 inline bool fogVarying(std::string& s, std::string& tail, std::string& error) {
-    const std::string def = "#define vs_oFog ";
-    const std::size_t d = s.find(def);
+    std::size_t d = std::string::npos;
+    for (std::size_t at = s.find("#define vs_o"); at != std::string::npos; at = s.find("#define vs_o", at + 1)) {
+        const std::size_t eol = s.find('\n', at);
+        if (s.substr(at, eol - at).find(" io_11_") != std::string::npos) { d = at; break; }
+    }
     if (d == std::string::npos) return true;
     const std::size_t eol = s.find('\n', d);
-    const std::string var = s.substr(d + def.size(), eol - d - def.size());
+    const std::size_t nameEnd = s.find(' ', d + 8);
+    const std::string name = s.substr(d + 8, nameEnd - d - 8);   // vs_oFog or vs_oN
+    const std::string var = s.substr(nameEnd + 1, eol - nameEnd - 1);
     std::size_t decl = std::string::npos, len = 0;
     for (const char* type : {"out highp vec4 ", "out highp float ", "out vec4 ", "out float "}) {
         const std::string line = type + var + ";";
         if ((decl = s.find(line)) != std::string::npos) { len = line.size(); break; }
     }
     if (decl == std::string::npos || decl > d) { error = "vs_oFog declaration"; return false; }
-    s.replace(d, eol - d, "highp float vs_oFog = 0.0;");
+    s.replace(d, eol - d, "highp float " + name + " = 0.0;");
     s.replace(decl, len, "out highp float io_11_0;");
-    tail += "\tio_11_0 = vs_oFog;\n";
+    for (std::size_t at = s.find(name + ".x = "); at != std::string::npos; at = s.find(name + ".x = ", at))
+        s.erase(at + name.size(), 2);                              // a masked write of the scalar
+    tail += "\tio_11_0 = " + name + ";\n";
     return true;
 }
 // vs_1_x loads a0 with mov: MojoShader assigns the float to `ivec4 vs_a0`. D3D9 floors it (Wine's SM1 mov).
@@ -117,6 +125,9 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
     using namespace glslpatch;
     std::string s = source;
     if (s.compare(0, 15, "#version 300 es") != 0) { error = "not GLSL ES 3 shader text"; return false; }
+    // sampler3D has no default precision in GLSL ES
+    for (std::size_t at = s.find("uniform sampler3D "); at != std::string::npos; at = s.find("uniform sampler3D ", at))
+        s.replace(at, 18, "uniform highp sampler3D ");
     std::size_t open = 0, close = 0;
     if (!mainBody(s, open, close)) { error = "no main"; return false; }
     if (vertex) {
@@ -169,6 +180,25 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
     if (!texCopies.empty()) {
         if (!mainBody(s, open, close)) { error = "no main"; return false; }
         s.insert(open, "\n" + texCopies);
+    }
+    for (unsigned n = 0; n < 8; ++n) {
+        const std::string t = "ps_t" + std::to_string(n), io = "io_5_" + std::to_string(n);
+        const std::string alias = "#define " + t + " " + io + "\n";
+        // ps_1_1-1_3 dependent reads (texm3x2pad...) also declare the input and alias the register to it:
+        // the register is the writable copy made above, so the alias goes.
+        if (s.find("vec4 " + t + ";") != std::string::npos) {
+            const std::size_t a = s.find(alias);
+            if (a != std::string::npos) s.erase(a, alias.size());
+            continue;
+        }
+        // ps_1_4 reads t registers (texcrd/texld sources) without declaring them: the inputs, read-only.
+        if (s.find(t) != std::string::npos && s.find(alias) == std::string::npos) {
+            const bool input = s.find("in highp vec4 " + io + ";") != std::string::npos;
+            const std::size_t prec = s.find("precision highp float;");
+            if (prec == std::string::npos) { error = "no fragment precision line"; return false; }
+            s.insert(prec + std::strlen("precision highp float;"),
+                     "\n" + (input ? std::string() : "in highp vec4 " + io + ";\n") + alias.substr(0, alias.size() - 1));
+        }
     }
     if (variant) for (const auto& v : variant->samplers) if (!retype(s, v.first, v.second, error)) return false;
     if (variant) for (const auto& b : variant->bias) biasSamples(s, b.first, b.second);

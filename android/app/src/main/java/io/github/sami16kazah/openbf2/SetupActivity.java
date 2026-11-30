@@ -1,0 +1,324 @@
+package io.github.sami16kazah.openbf2;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.DocumentsContract;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * First-start screen. The game data is not part of the APK: the player picks the folder of their own
+ * installed Battlefield 2 (version 1.50, the one holding "mods" and "python") and the parts the engine
+ * reads are copied to Android/data/io.github.sami16kazah.openbf2/files/game. The Windows programs
+ * (*.exe, *.dll) are not needed and are skipped.
+ */
+public class SetupActivity extends Activity {
+    private static final int PICK_FOLDER = 1;
+    /** What OpenBF2 reads from an installation: folders, then single files (optional ones may be missing). */
+    private static final String[] NEEDED_DIRS = {"mods", "python"};
+    private static final String[] OPTIONAL_DIRS = {"Settings"};
+    private static final String[] NEEDED_FILES = {"pylib-2.3.4.zip"};
+    private static final String[] OPTIONAL_FILES = {"00000000.256"};
+    private TextView status;
+    private Button pick;
+    private File game;
+
+    static File gameDir(Activity a) {
+        return new File(a.getExternalFilesDir(null), "game");
+    }
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        game = gameDir(this);
+        if (hasGame(game)) {
+            launcher();
+            return;
+        }
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setPadding(48, 48, 48, 48);
+        root.setBackgroundColor(Color.rgb(20, 24, 20));
+
+        TextView title = new TextView(this);
+        title.setText("OpenBF2");
+        title.setTextSize(26);
+        title.setTextColor(Color.rgb(200, 160, 64));
+        title.setGravity(Gravity.CENTER);
+        root.addView(title);
+
+        status = new TextView(this);
+        status.setText("Open-source engine for Battlefield 2.\n"
+                + "The game data is not included in this app.\n\n"
+                + "Copy the folder of your own installed Battlefield 2 (1.50, the one that contains "
+                + "\"mods\" and \"python\") to the phone, then choose it below. About 4 GB are copied "
+                + "into the app; the Windows .exe/.dll files are skipped.\n\n"
+                + "Alternatively copy mods, python, Settings and pylib-2.3.4.zip over USB to:\n"
+                + game.getAbsolutePath());
+        status.setTextSize(15);
+        status.setTextColor(Color.LTGRAY);
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(0, 32, 0, 32);
+        root.addView(status);
+
+        pick = new Button(this);
+        pick.setText("Choose Battlefield 2 folder");
+        pick.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER));
+        root.addView(pick);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(Color.rgb(20, 24, 20));
+        scroll.addView(root);
+        setContentView(scroll);
+    }
+
+    /** Everything needed present and no copy left half done (".copying" is removed when a copy ends). */
+    static boolean hasGame(File dir) {
+        for (String n : NEEDED_DIRS) if (!new File(dir, n).isDirectory()) return false;
+        for (String n : NEEDED_FILES) if (!new File(dir, n).isFile()) return false;
+        return new File(dir, "mods/bf2").isDirectory() && !new File(dir, ".copying").exists();
+    }
+
+    private void startGame() {
+        startActivity(new Intent(this, GameActivity.class));
+        finish();
+    }
+
+    // ---- launcher: bot settings for co-op games (singleplayer, LAN and internet hosting) -----------
+    private static final String[][] BOTS = {
+        // setting, label, min, max
+        {"sv.coopBotCount", "Bots", "0", "63"},
+        {"sv.coopBotRatio", "Bot share of the players (%)", "0", "100"},
+        {"sv.coopBotDifficulty", "Bot skill (%)", "0", "100"},
+    };
+
+    private void launcher() {
+        try {
+            MapSizes.apply(game, msg -> {});   // copies placed over USB get every map size too
+        } catch (Exception ignored) {
+        }
+        final File settings = new File(game, "mods/bf2/Settings/ServerSettings.con");
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.setPadding(64, 32, 64, 32);
+        root.setBackgroundColor(Color.rgb(20, 24, 20));
+        TextView title = new TextView(this);
+        title.setText("OpenBF2");
+        title.setTextSize(26);
+        title.setTextColor(Color.rgb(200, 160, 64));
+        title.setGravity(Gravity.CENTER);
+        root.addView(title);
+        TextView hint = new TextView(this);
+        hint.setText("Bots play in co-op games: Singleplayer, or Multiplayer > Create Game (LAN or internet) with "
+                + "game mode Co-op, at 16, 32 or 64 players on every map.");
+        hint.setTextColor(Color.LTGRAY);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, 16, 0, 24);
+        root.addView(hint);
+        final int[] values = new int[BOTS.length];
+        for (int i = 0; i < BOTS.length; i++) {
+            final int index = i;
+            final int min = Integer.parseInt(BOTS[i][2]), max = Integer.parseInt(BOTS[i][3]);
+            values[i] = Math.max(min, Math.min(max, setting(settings, BOTS[i][0], (min + max) / 2)));
+            final TextView label = new TextView(this);
+            label.setTextColor(Color.WHITE);
+            label.setText(BOTS[i][1] + ": " + values[i]);
+            root.addView(label);
+            SeekBar bar = new SeekBar(this);
+            bar.setMax(max - min);
+            bar.setProgress(values[i] - min);
+            bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar b, int p, boolean user) {
+                    values[index] = p + min;
+                    label.setText(BOTS[index][1] + ": " + values[index]);
+                }
+                @Override public void onStartTrackingTouch(SeekBar b) {}
+                @Override public void onStopTrackingTouch(SeekBar b) {}
+            });
+            root.addView(bar);
+        }
+        Button play = new Button(this);
+        play.setText("Play");
+        play.setOnClickListener(v -> {
+            for (int i = 0; i < BOTS.length; i++) setSetting(settings, BOTS[i][0], values[i]);
+            startGame();
+        });
+        root.addView(play);
+        Button again = new Button(this);
+        again.setText("Import the game files again");
+        again.setOnClickListener(v -> {
+            new File(game, ".copying").mkdirs();   // hasGame() is false until a new copy completes
+            recreate();
+        });
+        root.addView(again);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(Color.rgb(20, 24, 20));
+        scroll.addView(root);
+        setContentView(scroll);
+    }
+
+    /** "name value" lines of a BF2 .con file. */
+    private static int setting(File con, String name, int fallback) {
+        try {
+            for (String line : read(con).split("\n")) {
+                String[] f = line.trim().split("\\s+");
+                if (f.length >= 2 && f[0].equalsIgnoreCase(name)) return Integer.parseInt(f[1]);
+            }
+        } catch (Exception ignored) {
+        }
+        return fallback;
+    }
+
+    private static void setSetting(File con, String name, int value) {
+        try {
+            StringBuilder out = new StringBuilder();
+            boolean found = false;
+            for (String line : read(con).split("\n", -1)) {
+                String[] f = line.trim().split("\\s+");
+                if (f.length >= 1 && f[0].equalsIgnoreCase(name)) { out.append(name).append(' ').append(value).append('\n'); found = true; }
+                else if (!line.isEmpty()) out.append(line).append('\n');
+            }
+            if (!found) out.append(name).append(' ').append(value).append('\n');
+            try (OutputStream os = new FileOutputStream(con)) { os.write(out.toString().getBytes(StandardCharsets.ISO_8859_1)); }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String read(File f) throws Exception {
+        try (InputStream in = new FileInputStream(f)) {
+            byte[] b = new byte[(int) f.length()];
+            int n = 0;
+            while (n < b.length) { int r = in.read(b, n, b.length - n); if (r < 0) break; n += r; }
+            return new String(b, 0, n, StandardCharsets.ISO_8859_1).replace("\r", "");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != PICK_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;
+        final Uri tree = data.getData();
+        pick.setEnabled(false);
+        status.setText("Copying game files...");
+        new Thread(() -> {
+            String err = null;
+            boolean found = false;
+            try {
+                // the picked folder itself, or one level below it (e.g. "Game Files")
+                found = copyNeeded(tree, DocumentsContract.getTreeDocumentId(tree), 0);
+                if (found) MapSizes.apply(game, msg -> runOnUiThread(() -> status.setText(msg)));
+            } catch (Exception e) {
+                err = e.toString();
+            }
+            final String error = err;
+            final boolean ok = found && hasGame(game);
+            runOnUiThread(() -> {
+                if (error == null && ok) {
+                    launcher();
+                } else {
+                    pick.setEnabled(true);
+                    status.setText(error != null ? "Copy failed: " + error
+                            : "That folder does not look like a Battlefield 2 installation (no \"mods\" "
+                              + "and \"python\" folders). Please choose the folder of your installed game.");
+                }
+            });
+        }).start();
+    }
+
+    private static boolean contains(String[] names, String n) {
+        for (String s : names) if (s.equalsIgnoreCase(n)) return true;
+        return false;
+    }
+
+    /** Copy what the engine needs from this folder (or, failing that, from one of its sub-folders). */
+    private boolean copyNeeded(Uri tree, String dirId, int depth) throws Exception {
+        String[][] kids = list(tree, dirId);
+        int hits = 0;
+        for (String[] k : kids)
+            if (isDir(k) && contains(NEEDED_DIRS, k[1])) hits++;
+        if (hits == NEEDED_DIRS.length) {
+            long[] copied = new long[1];
+            File mark = new File(game, ".copying");
+            if (!game.isDirectory() && !game.mkdirs()) throw new Exception("cannot create " + game);
+            new FileOutputStream(mark).close();
+            for (String[] k : kids) {
+                if (isDir(k) && (contains(NEEDED_DIRS, k[1]) || contains(OPTIONAL_DIRS, k[1])))
+                    copyTree(tree, k[0], new File(game, k[1]), copied);
+                else if (!isDir(k) && (contains(NEEDED_FILES, k[1]) || contains(OPTIONAL_FILES, k[1])))
+                    copyFile(tree, k, new File(game, k[1]), copied);
+            }
+            mark.delete();
+            return true;
+        }
+        if (depth >= 1) return false;
+        for (String[] k : kids)
+            if (isDir(k) && copyNeeded(tree, k[0], depth + 1)) return true;
+        return false;
+    }
+
+    private static boolean isDir(String[] k) {
+        return DocumentsContract.Document.MIME_TYPE_DIR.equals(k[2]);
+    }
+
+    private String[][] list(Uri tree, String docId) {
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
+        String[] cols = {DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE};
+        try (Cursor c = getContentResolver().query(children, cols, null, null, null)) {
+            if (c == null) return new String[0][];
+            String[][] out = new String[c.getCount()][];
+            int i = 0;
+            while (c.moveToNext()) out[i++] = new String[]{c.getString(0), c.getString(1), c.getString(2)};
+            return out;
+        }
+    }
+
+    private void copyTree(Uri tree, String docId, File dest, long[] copied) throws Exception {
+        if (!dest.isDirectory() && !dest.mkdirs()) throw new Exception("cannot create " + dest);
+        for (String[] k : list(tree, docId)) {
+            File out = new File(dest, k[1]);
+            if (isDir(k)) copyTree(tree, k[0], out, copied);
+            else {
+                String lower = k[1].toLowerCase();
+                if (lower.endsWith(".exe") || lower.endsWith(".dll")) continue; // Windows programs
+                copyFile(tree, k, out, copied);
+            }
+        }
+    }
+
+    private void copyFile(Uri tree, String[] k, File out, long[] copied) throws Exception {
+        Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, k[0]);
+        try (InputStream in = getContentResolver().openInputStream(doc);
+             OutputStream os = new FileOutputStream(out)) {
+            byte[] buf = new byte[1 << 20];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                os.write(buf, 0, n);
+                copied[0] += n;
+            }
+        }
+        final long mb = copied[0] >> 20;
+        final String cur = k[1];
+        runOnUiThread(() -> status.setText("Copying game files... " + mb + " MB\n" + cur));
+    }
+}

@@ -1,0 +1,45 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.github.sami16kazah.openbf2'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.sami16kazah.openbf2'
+        minSdk 28
+        targetSdk 34
+        versionCode 1
+        versionName '0.1'
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    sourceSets {
+        main {
+            // SDL3's Java glue (org.libsdl.app), unpacked from the pinned SDL3 source by tools/build_apk.sh
+            java.srcDirs += ['../../out/android/src/SDL3-3.4.20/android-project/app/src/main/java']
+            // libSDL3, libopenal, libdice_py, libaidll, libbf2_client: staged by tools/build_apk.sh
+            jniLibs.srcDirs = ['../../out/android/jniLibs']
+        }
+    }
+
+    packagingOptions {
+        // extracted to nativeLibraryDir: the engine dlopen()s libaidll.so and libopenal.so by name
+        jniLibs { useLegacyPackaging true }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}

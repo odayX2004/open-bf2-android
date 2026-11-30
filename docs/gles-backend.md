@@ -38,6 +38,15 @@ The baseline DXVK client runs on the PC (`tools/build_linux_baseline.sh`); refer
 `reference/` (menu, Gulf of Oman loading, spawn screen). The GLES client is tested the same way through
 Mesa's OpenGL ES 3.2 and compared with those shots before anything runs on the phone.
 
+## Android build
+
+`tools/build_apk.sh` (podman image `tools/android/Containerfile`, NDK r27, API 28, arm64-v8a):
+`tools/build_android_deps.sh` cross-builds SDL3, OpenSSL (libcrypto), libjpeg-turbo, libpng, OpenAL Soft,
+vkd3d-shader and MojoShader; the engine is configured with `BF2_LINUX_CLIENT` + `BF2_LINUX_GLES` and
+`CMAKE_SYSTEM_NAME=Android` treated as Linux. The client is `libbf2_client.so`, entered by SDL3's
+activity through its plain `main`. Android-only shims live in `android/compat` (a no-op `curses.h`, a
+`pyconfig.h` override for arm64 bionic) and `android/jni` (working directory, in-game query).
+
 ## MojoShader glsles3 fix-ups (gles/GlslPatch.inc)
 
 - vs_1_x `oFog` is declared `vec4 io_11_1` but written as a scalar: it becomes the float `io_11_0`.
@@ -45,6 +54,10 @@ Mesa's OpenGL ES 3.2 and compared with those shots before anything runs on the p
 - ps_1_1-1_3 texture coordinates are copied in a global initialiser from an undeclared `io_5_N`:
   declared as inputs and copied at the start of `main`.
 - Vertex inputs are `vs_vN` (the device expects `vN`); VPOS reads the `vposFlip` uniform (1, 0).
+- vs_3_0 fog outputs (`dcl_fog oN`) are scalar writes to a vec4 varying: same treatment as vs_1_x.
+- `sampler3D` gets `highp` (no default precision in GLSL ES).
+- ps_1_4 reads `ps_tN` without declaring it: declared as the `io_5_N` input; ps_1_1-1_3 dependent reads
+  alias the writable `ps_tN` copy to the input: the alias is dropped.
 
 ## Status
 
@@ -54,6 +67,11 @@ Mesa's OpenGL ES 3.2 and compared with those shots before anything runs on the p
       programs (GLSL ES 3 via MojoShader `glsles3` + `gles/GlslPatch.inc`), draws, occlusion
 - [x] Fixed-function vertex/pixel generators emit GLSL (FFVertex.cpp `vertexGlsl`, DeviceDraw.inc)
 - [x] Menu renders on the PC through Mesa OpenGL ES 3.2 (login screen, video background, fonts)
-- [ ] In-game rendering (Gulf of Oman)
-- [ ] Android build (NDK arm64, SDL3 Android, data import, touch controls)
-- [ ] Game options: all map sizes with bots, LAN, multiplayer with bots (co-op), bot count
+- [x] In-game rendering on the PC (Gulf of Oman with bots: world, spawn screen, HUD)
+- [x] MojoShader GLSL: SM1.4 TEXCRD/TEXLD (patches/mojoshader-glsl-sm14.patch, ported from OpenBF2's
+      Metal profile); the ATI shader path (adapter reports AMD, as under DXVK)
+- [ ] Android build (NDK arm64, SDL3 Android, data import, touch controls) - building
+- [x] Bots on every map size: co-op layers 16/32/64 from the conquest layouts (tools/map_sizes.py on a
+      PC copy, MapSizes.java on the phone at import)
+- [x] Bot count/ratio/skill: the app's launcher writes sv.coopBot* to ServerSettings.con
+- [ ] LAN and multiplayer tested phone-to-phone / phone-to-PC

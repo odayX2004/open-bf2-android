@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# The Android APK: OpenBF2 cross-compiled for arm64 (OpenGL ES 3 renderer) plus the Java app (SDL3
+# activity, game-data import, bot settings, touch controls). Needs podman (or docker) and the pinned
+# sources (tools/fetch_deps.sh). The APK contains no game data: the player imports their own BF2.
+#   tools/build_apk.sh            -> out/android/OpenBF2.apk (unstripped libraries: out/android/symbols)
+#   tools/build_apk.sh native     -> only the native libraries (out/android/engine)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ENGINE="$(command -v podman || command -v docker)"
+tools/build_android_deps.sh
+[ -d out/deps/dxvk ] || { mkdir -p out/deps/dxvk && tar -xzf deps/dxvk-native-3.1.1-steamrt-sniper.tar.gz -C out/deps/dxvk; }
+# the signing key and Gradle's downloads persist between builds (out/ is not committed)
+mkdir -p out/android/dotandroid out/android/gradle-home
+"$ENGINE" run --rm -v "$PWD":/w:z -v "$PWD/out/android/dotandroid":/root/.android:z \
+    -v "$PWD/out/android/gradle-home":/root/.gradle:z -w /w -e STAGE="${1:-apk}" bf2-android-build bash -c '
+  set -e
+  J=$(nproc); API=28
+  TC=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake
+  P=/w/out/android/prefix
+  DXVK=$(cd "$(dirname "$(find /w/out/deps/dxvk -type d -name dxvk -path "*include*" | head -1)")/.." && pwd)
+  cmake -S engine -B /w/out/android/engine -G Ninja \
+      -DCMAKE_TOOLCHAIN_FILE=$TC -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$API \
+      -DANDROID_STL=c++_shared -DANDROID_DISABLE_FORMAT_STRING_CHECKS=ON \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF -DCMAKE_FIND_ROOT_PATH=$P \
+      -DBF2_LINUX_CLIENT=ON -DBF2_LINUX_GLES=ON -DBF2_GLES_DIR=/w/gles -DBF2_ANDROID_COMPAT_DIR=/w/android/compat \
+      -DBF2_ANDROID_SOURCES=/w/android/jni/AndroidJni.cpp \
+      -DBF2_DXVK_ROOT="$DXVK" -DBF2_FX_NATIVE_DEPS=/w/out/android/nativefx \
+      -DSDL3_DIR=$P/lib/cmake/SDL3 -DJPEG_INCLUDE_DIR=$P/include -DJPEG_LIBRARY=$P/lib/libjpeg.a \
+      -DPNG_PNG_INCLUDE_DIR=$P/include -DPNG_LIBRARY=$P/lib/libpng.a \
+      -DOPENSSL_ROOT_DIR=$P -DOPENSSL_USE_STATIC_LIBS=TRUE \
+      > /w/out/android/engine-configure.log 2>&1 || { tail -30 /w/out/android/engine-configure.log; exit 1; }
+  cmake --build /w/out/android/engine --target bf2_client bf2_aidll -j $J -- -k 0 > /w/out/android/engine-build.log 2>&1 \
+      || { grep -nE "FAILED|error:|undefined (symbol|reference)" /w/out/android/engine-build.log | head -60; exit 1; }
+  [ "$STAGE" = native ] && exit 0
+  # jniLibs: stripped copies; the unstripped ones are kept for crash symbols
+  BIN=/w/out/android/engine/bin_linux
+  L=/w/out/android/jniLibs/arm64-v8a; S=/w/out/android/symbols; rm -rf $L; mkdir -p $L $S
+  STRIP=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip
+  for lib in $P/lib/libSDL3.so $P/lib/libopenal.so $BIN/libdice_py.so $BIN/libaidll.so $BIN/libbf2_client.so \
+             $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so; do
+    cp "$lib" $S/; $STRIP --strip-unneeded -o $L/$(basename "$lib") "$lib"
+  done
+  ls -la $L
+  gradle -p /w/android assembleRelease --no-daemon -q 2>&1 | grep -v "^$" | tail -20
+  cp /w/android/app/build/outputs/apk/release/app-release.apk /w/out/android/OpenBF2.apk'
+[ "${1:-}" = native ] && exit 0
+ls -la out/android/OpenBF2.apk
