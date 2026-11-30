@@ -41,9 +41,11 @@ Mesa's OpenGL ES 3.2 and compared with those shots before anything runs on the p
 ## Status
 
 - [x] Baseline DXVK client on the PC with the player's data (menu, Gulf of Oman with bots)
-- [ ] Device layer compiles on Linux with a stub bridge
-- [ ] Bridge: frame/present/clear
-- [ ] Bridge: textures, buffers, layouts, programs, draws → menu
+- [x] Device layer compiles on Linux with a stub bridge (the client reaches `bf2metal::createAdapter`)
+- [x] Bridge written: frame/present/clear, formats (DXT unpacked), textures, buffers, layouts, states,
+      programs (GLSL ES 3 via MojoShader `glsles3` + `gles/GlslPatch.inc`), draws, occlusion
+- [ ] Fixed-function vertex/pixel generators emit GLSL (FFVertex.cpp, DeviceDraw.inc) instead of MSL
+- [ ] Menu renders on the PC (compare `reference/dxvk-menu-welcome.png`)
 - [ ] In-game rendering (Gulf of Oman)
 - [ ] Android build (NDK arm64, SDL3 Android, data import, touch controls)
 - [ ] Game options: all map sizes with bots, LAN, multiplayer with bots (co-op), bot count

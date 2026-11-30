@@ -316,6 +316,29 @@ index 391d237d..6da25759 100644
      struct Group { const char* kind; Stack stack; unsigned long refs; unsigned long objects; };
      std::map<std::pair<std::string, Stack>, Group> groups;
      unsigned long held = 0, objects = 0;
+diff --git a/Code/BF2/Platform/Gfx/Metal/Shaders.inc b/Code/BF2/Platform/Gfx/Metal/Shaders.inc
+index 216c2150..d19b0ef5 100644
+--- a/Code/BF2/Platform/Gfx/Metal/Shaders.inc
++++ b/Code/BF2/Platform/Gfx/Metal/Shaders.inc
+@@ -104,6 +104,7 @@ static bool retypeSampler(std::string& msl,unsigned slot,unsigned kind,std::stri
+ //    the 8-bit colour-0 alpha (bf2_alpha = {func, ref}). Fog blends colour 0's rgb with
+ //    D3DRS_FOGCOLOR by the factor f: rgb = mix(fogColor, rgb, saturate(f)); alpha is unchanged.
+ //    bf2_fog[0] = fog colour, bf2_fog[1] = {table mode, end, 1/(end-start), density}.
++#if !defined(BF2_GFX_GLES)
+ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std::string& error,
+                      const FragmentVariant* variant=nullptr,bool clampColors=false) {
+     std::string msl=source;
+@@ -200,6 +201,10 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
+     }
+     return true;
+ }
++#else
++// [CHOSEN, not recovered] Android port: the same patches on GLSL ES 3 text (gles/GlslPatch.inc).
++#include "GlslPatch.inc"
++#endif
+ static bool patchMsl(const bf2fx::Shader& s,bool vertex,std::string& out,std::string& error) {
+     return patchMsl(s.msl,vertex,out,error,nullptr,vertex && s.major<3);
+ }
 diff --git a/Code/BF2/Platform/Linux/SDLHost.cpp b/Code/BF2/Platform/Linux/SDLHost.cpp
 index 66fce7d8..764d548c 100644
 --- a/Code/BF2/Platform/Linux/SDLHost.cpp
@@ -343,3 +366,15 @@ index 66fce7d8..764d548c 100644
                                       (m_impl->scriptedFocus ? SDL_WINDOW_NOT_FOCUSABLE : 0));
      if (!m_impl->window) { report("create window"); return false; }
      if (desc.fullscreen) applyFullscreenMode(m_impl->window, desc.width, desc.height);
+diff --git a/tools/linux/build-nativefx.py b/tools/linux/build-nativefx.py
+index 37f259df..fd7132b2 100644
+--- a/tools/linux/build-nativefx.py
++++ b/tools/linux/build-nativefx.py
+@@ -100,6 +100,7 @@ def main():
+     run("mojo-configure", ["cmake", "-S", out / "mojo-src", "-B", out / "mojo", "-G", "Ninja",
+         "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DBUILD_SHARED_LIBS=OFF",
+         "-DPROFILE_METAL=OFF", "-DPROFILE_BYTECODE=ON", "-DEFFECT_SUPPORT=ON",
++        "-DPROFILE_GLSLES3=ON",  # [CHOSEN, not recovered] Android port: GLSL ES 3 for the OpenGL ES bridge
+         "-DFLIP_VIEWPORT=OFF", "-DDEPTH_CLIPPING=OFF", "-DXNA4_VERTEXTEXTURE=OFF", "-DGIT=GIT-NOTFOUND"])
+     run("mojo-build", ["cmake", "--build", out / "mojo", "--target", "mojoshader", f"-j{args.jobs}"])
+     print(f"BF2_FX_NATIVE_DEPS={out}", flush=True)
