@@ -1,0 +1,345 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a74642ee..1dce0bf9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -14,6 +14,13 @@ option(BF2_GFX_SEAM "Compile the renderer against the D3D9/D3DX subset headers"
+ option(BF2_LINUX_VULKAN_CHECKS "Build the SDL3/DXVK Native presentation and ABI checks" OFF)
+ option(BF2_LINUX_EFFECT_CHECKS "Build native Linux D3D9 effect compiler and CPU checks" OFF)
+ option(BF2_LINUX_CLIENT "Build the native SDL3/DXVK Linux client (issue #36)" OFF)
++# [CHOSEN, not recovered] Android port: the client draws through OpenGL ES 3 — the native D3D9
++# device of Platform/Gfx/Metal with an OpenGL ES bridge (BF2_GLES_DIR) — instead of DXVK Native.
++option(BF2_LINUX_GLES "Linux/Android client: native D3D9 device over OpenGL ES 3 instead of DXVK" OFF)
++set(BF2_GLES_DIR "" CACHE PATH "Directory of the OpenGL ES bridge (CMakeLists.txt providing bf2_gles_device)")
++if(BF2_LINUX_GLES)
++    add_compile_definitions(BF2_GFX_GLES=1)
++endif()
+ if(BF2_LINUX_CLIENT)
+     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+         message(FATAL_ERROR "BF2_LINUX_CLIENT requires a 64-bit Linux toolchain")
+@@ -2234,7 +2241,11 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+         # [CHOSEN, not recovered] System JPEG decoding in the prelinked renderer image.
+         target_link_libraries(bf2_client PRIVATE "-framework ImageIO" "-framework CoreGraphics")
+     else()
+-        target_link_libraries(bf2_client PRIVATE bf2_dxvk_forward bf2_dxvk_d3dx bf2_dxvk_effect bf2_fx_native_compiler)
++        if(BF2_LINUX_GLES)
++            target_link_libraries(bf2_client PRIVATE bf2_gles_device bf2_dxvk_d3dx bf2_dxvk_effect bf2_fx_native_compiler)
++        else()
++            target_link_libraries(bf2_client PRIVATE bf2_dxvk_forward bf2_dxvk_d3dx bf2_dxvk_effect bf2_fx_native_compiler)
++        endif()
+     endif()
+     target_compile_definitions(bf2_client PRIVATE BF2_STATIC_SWIFFPLAYER=1 BF2_STATIC_BF2AUDIO=1)
+     bf2_prelink_static_plugin(bf2_client bf2_swiffplayer_static "${BF2_STATIC_PLUGIN_PRIVATE_SYMBOLS}")
+@@ -2422,6 +2433,9 @@ if(BF2_LINUX_CLIENT)
+     get_filename_component(BF2_CLIENT_DXVK_LIBDIR "${BF2_DXVK_LIBRARY}" DIRECTORY)
+     set_property(TARGET bf2_client APPEND PROPERTY BUILD_RPATH "${BF2_CLIENT_DXVK_LIBDIR}")
+     add_subdirectory(Code/Tests/linux_d3dx)
++    if(BF2_LINUX_GLES)
++        add_subdirectory("${BF2_GLES_DIR}" gles)
++    endif()
+     add_subdirectory(Code/Tests/linux_host)
+     add_subdirectory(Code/Tests/native_host)
+     add_subdirectory(Code/Tests/linux_audio)
+diff --git a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp b/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp
+index a7260387..1683c1c1 100644
+--- a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp
++++ b/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp
+@@ -1,6 +1,7 @@
+ // [CHOSEN, not recovered] Public D3D9 resource transfers for the Linux port.
+ // https://github.com/kr4uzi/OpenBF2/issues/36
+-#if defined(__linux__) && defined(BF2_GFX_DXVK) && defined(BF2_IMAGE_RENDDX9)
++// The OpenGL ES build (Android port) uses the native device's own transfers (Metal/Device.cpp).
++#if defined(__linux__) && defined(BF2_GFX_DXVK) && !defined(BF2_GFX_GLES) && defined(BF2_IMAGE_RENDDX9)
+ #include "../../Metal/D3DXHelpers.h"
+ #include <cstring>
+ 
+diff --git a/Code/BF2/Platform/Gfx/Effect/NativeMojo.cpp b/Code/BF2/Platform/Gfx/Effect/NativeMojo.cpp
+index 88a6e90e..ffdabcb9 100644
+--- a/Code/BF2/Platform/Gfx/Effect/NativeMojo.cpp
++++ b/Code/BF2/Platform/Gfx/Effect/NativeMojo.cpp
+@@ -44,8 +44,14 @@ bool reflect(Shader& s, const std::vector<SamplerSlot>&, std::string& error) {
+     s.major = pd->major_ver; s.minor = pd->minor_ver; s.preshader = program(pd->preshader);
+     s.bindings.clear();
+     for (int j = 0; j < pd->symbol_count; ++j) s.bindings.push_back(binding(pd->symbols[j]));
+-#if defined(__APPLE__)
+-    PD msl(MOJOSHADER_parse(MOJOSHADER_PROFILE_METAL, s.entry.c_str(), s.bytecode.data(), unsigned(s.bytecode.size()),
++#if defined(__APPLE__) || defined(BF2_GFX_GLES)
++    // [CHOSEN, not recovered] Android port: the OpenGL ES bridge takes GLSL ES 3 in the same field.
++#if defined(BF2_GFX_GLES)
++    const char* const profile = MOJOSHADER_PROFILE_GLSLES3;
++#else
++    const char* const profile = MOJOSHADER_PROFILE_METAL;
++#endif
++    PD msl(MOJOSHADER_parse(profile, s.entry.c_str(), s.bytecode.data(), unsigned(s.bytecode.size()),
+                             nullptr, 0, nullptr, 0, nullptr, nullptr, nullptr), MOJOSHADER_freeParseData);
+     if (!msl || msl->error_count) { error = msl ? safe(msl->errors[0].error) : "translate failed"; return false; }
+     if (!msl->output || msl->output_len <= 0) { error = "Empty MSL"; return false; }
+diff --git a/Code/BF2/Platform/Gfx/Metal/D3DXLine.cpp b/Code/BF2/Platform/Gfx/Metal/D3DXLine.cpp
+index e42386f1..5ae87243 100644
+--- a/Code/BF2/Platform/Gfx/Metal/D3DXLine.cpp
++++ b/Code/BF2/Platform/Gfx/Metal/D3DXLine.cpp
+@@ -2,7 +2,7 @@
+ #if (defined(__APPLE__) || (defined(__linux__) && defined(BF2_GFX_DXVK))) && defined(BF2_IMAGE_RENDDX9)
+ #include "../D3DX9Subset.h"
+ #include "../Effect/D3DAsm.h"
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+ #include "RefTrace.h"
+ #endif
+ #include <algorithm>
+@@ -47,18 +47,18 @@ class Line final : public ID3DXLine {
+     bool begun=false;
+ public:
+     explicit Line(IDirect3DDevice9* d):device(d) {
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+         bf2metal::reftrace::Owned owned;
+ #endif
+         device->AddRef();
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+         bf2metal::reftrace::born(this,"ID3DXLine",[](const void* p) { return static_cast<unsigned long>(static_cast<const Line*>(p)->refs); });
+ #endif
+     }
+     ~Line() {
+         if(begun) End();
+         release(vertexShader); release(pixelShader); release(declaration);
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+         bf2metal::reftrace::died(this);
+         bf2metal::reftrace::Owned owned;
+ #endif
+diff --git a/Code/BF2/Platform/Gfx/Metal/D3DXMesh.cpp b/Code/BF2/Platform/Gfx/Metal/D3DXMesh.cpp
+index 2db4ec66..285195e2 100644
+--- a/Code/BF2/Platform/Gfx/Metal/D3DXMesh.cpp
++++ b/Code/BF2/Platform/Gfx/Metal/D3DXMesh.cpp
+@@ -2,7 +2,7 @@
+ #if (defined(__APPLE__) || (defined(__linux__) && defined(BF2_GFX_DXVK))) && defined(BF2_IMAGE_RENDDX9)
+ #include "D3DXHelpers.h"
+ #include "D3DXMesh.h"
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+ #include "RefTrace.h" // [TEMP] [RETIRE-WHEN: rend-deinit-reftrace]
+ #endif
+ #include "../../../External/meshoptimizer/meshoptimizer.h"
+@@ -79,14 +79,14 @@ public:
+     std::vector<D3DVERTEXELEMENT9> decl;
+     std::vector<DWORD> attributes; bool attributeLock=false;
+     Mesh(IDirect3DDevice9* d,DWORD f,DWORD v,DWORD o,DWORD vf):device(d),faces(f),vertices(v),options(o),fvf(vf),attributes(f,0) {
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+         { bf2metal::reftrace::Owned o; d->AddRef(); } bf2metal::reftrace::born(this,"ID3DXMesh",[](const void*) { return 1ul; });
+ #else
+         d->AddRef();
+ #endif
+     }
+     ~Mesh() { if(layout) layout->Release(); if(vb) vb->Release(); if(ib) ib->Release();
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+         bf2metal::reftrace::died(this); bf2metal::reftrace::Owned o;
+ #endif
+         device->Release(); }
+diff --git a/Code/BF2/Platform/Gfx/Metal/D3DXTextures.cpp b/Code/BF2/Platform/Gfx/Metal/D3DXTextures.cpp
+index d26a20c3..d0b916be 100644
+--- a/Code/BF2/Platform/Gfx/Metal/D3DXTextures.cpp
++++ b/Code/BF2/Platform/Gfx/Metal/D3DXTextures.cpp
+@@ -1,7 +1,7 @@
+ // [CHOSEN, not recovered] D3DX texture operations over G3b resources.
+ #if (defined(__APPLE__) || (defined(__linux__) && defined(BF2_GFX_DXVK))) && defined(BF2_IMAGE_RENDDX9)
+ #include "D3DXHelpers.h"
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+ #include "RefTrace.h" // [TEMP] [RETIRE-WHEN: rend-deinit-reftrace]
+ #endif
+ #include "../../../IO/File/IFileSystem.h"
+@@ -144,14 +144,14 @@ class RenderToSurface final : public ID3DXRenderToSurface {
+     }
+ public:
+     RenderToSurface(IDirect3DDevice9* d,const D3DXRTS_DESC& v):device(d),desc(v) {
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+         { bf2metal::reftrace::Owned o; device->AddRef(); } bf2metal::reftrace::born(this,"ID3DXRenderToSurface",[](const void*) { return 1ul; });
+ #else
+         device->AddRef();
+ #endif
+     }
+     ~RenderToSurface() { if(active) { device->EndScene(); restore(); } if(depth) depth->Release(); if(target) target->Release();
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+         bf2metal::reftrace::died(this); bf2metal::reftrace::Owned o;
+ #endif
+         device->Release(); }
+diff --git a/Code/BF2/Platform/Gfx/Metal/Device.cpp b/Code/BF2/Platform/Gfx/Metal/Device.cpp
+index e4f8bb58..10d02444 100644
+--- a/Code/BF2/Platform/Gfx/Metal/Device.cpp
++++ b/Code/BF2/Platform/Gfx/Metal/Device.cpp
+@@ -1,6 +1,6 @@
+ // [CHOSEN, not recovered] Owner-requested Metal seam.
+ // Native C++ objects implement the public subset; no retail DLL/vtable is bridged.
+-#if defined(__APPLE__) && defined(BF2_IMAGE_RENDDX9)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES)) && defined(BF2_IMAGE_RENDDX9)
+ #include "../D3D9Subset.h"
+ #include "../../Host/ClientHost.h"
+ #include "MetalBridge.h"
+diff --git a/Code/BF2/Platform/Gfx/Metal/Effect.cpp b/Code/BF2/Platform/Gfx/Metal/Effect.cpp
+index 5e479cbe..e6c66bd5 100644
+--- a/Code/BF2/Platform/Gfx/Metal/Effect.cpp
++++ b/Code/BF2/Platform/Gfx/Metal/Effect.cpp
+@@ -10,9 +10,11 @@
+ #include "../Effect/Runtime.h"
+ #if defined(__APPLE__)
+ #include "../../Host/ClientHost.h" // [CHOSEN, not recovered] macOS main-thread busy service
++#include <pthread.h>
++#endif
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+ #include "EffectShaders.h"
+ #include "RefTrace.h" // [TEMP] [RETIRE-WHEN: rend-deinit-reftrace]
+-#include <pthread.h>
+ #endif
+ #include "../Unsupported.h"
+ #if !defined(BF2_FX_NATIVE)
+@@ -994,7 +996,7 @@ struct Validator final : bf2fx::Callbacks {
+             for (const auto& shader : d.shaders) if (shader.object == s.value.words[0] && !shader.selectorKind) {
+                 if (!shader.bytecode.empty()) {
+                     if (shader.major > 3) return false;
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+                     if (shader.msl.empty()) return false;
+ #endif
+                 }
+@@ -1049,7 +1051,7 @@ public:
+     ID3DXEffectPool* poolObject = nullptr; // the pool passed to D3DXCreateEffect, referenced
+     Effect(IDirect3DDevice9* d, bf2fx::Entry& entry, DWORD f, Deferred pending = {})
+         : EffectBase(entry, f), device(d), deferred(std::move(pending)), traceKey(entry.key.substr(0, 12)) {
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+         { bf2metal::reftrace::Owned o; device->AddRef(); }
+         bf2metal::reftrace::born(this, "ID3DXEffect", [](const void*) { return 1ul; });
+ #else
+@@ -1090,7 +1092,7 @@ public:
+         if (poolObject) poolObject->Release();
+         for (auto& s : shaders) if (s.second) s.second->Release();
+         if (manager) manager->Release();
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+         bf2metal::reftrace::died(this);
+         bf2metal::reftrace::Owned o;
+ #endif
+@@ -1100,7 +1102,7 @@ public:
+         bf2hitch::Scope timed(bf2hitch::ShaderCreate);
+         for (const auto& s : shaderOwner->shaders) {
+             if (s.selectorKind || s.bytecode.empty()) continue;
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+             std::shared_ptr<const bf2fx::Shader> record(shaderOwner, &s);
+             bf2metal::ShaderOffer offer(record);
+ #endif
+@@ -1461,7 +1463,7 @@ public:
+         if (!begun || active >= 0 || pass >= runtime.description().techniques[std::size_t(current)].passes.size())
+             return D3DERR_INVALIDCALL;
+         active = int(pass);
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+         if (bf2metal::drawTraceEnabled() || bf2hitch::enabled())
+             bf2metal::setDrawTraceLabel((traceKey + " " + runtime.description().techniques[std::size_t(current)].name + "#" +
+                                          std::to_string(pass)).c_str());
+@@ -1475,7 +1477,7 @@ public:
+     }
+     HRESULT STDMETHODCALLTYPE EndPass() override {
+         if (active < 0) return D3DERR_INVALIDCALL; active = -1;
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+         if (bf2metal::drawTraceEnabled()) bf2metal::setDrawTraceLabel(nullptr);
+ #endif
+         return D3D_OK;
+@@ -1604,7 +1606,7 @@ extern "C" HRESULT WINAPI D3DXCreateEffectCompiler(LPCSTR pSrcData, UINT SrcData
+     return D3D_OK;
+ }
+ 
+-#if defined(__APPLE__)
++#if (defined(__APPLE__) || defined(BF2_GFX_GLES))
+ namespace bf2metal {
+ void createFinishedEffectShaders()
+ {
+diff --git a/Code/BF2/Platform/Gfx/Metal/FFVertex.cpp b/Code/BF2/Platform/Gfx/Metal/FFVertex.cpp
+index 409f8e0d..e2408890 100644
+--- a/Code/BF2/Platform/Gfx/Metal/FFVertex.cpp
++++ b/Code/BF2/Platform/Gfx/Metal/FFVertex.cpp
+@@ -4,7 +4,7 @@
+ // row-vector product v * M.
+ // Built in the renderer image only (the engine-wide source glob also lists it; Device.cpp has the
+ // same guard). The ff_reference checks define BF2_FF_STANDALONE.
+-#if (defined(__APPLE__) && defined(BF2_IMAGE_RENDDX9)) || defined(BF2_FF_STANDALONE)
++#if ((defined(__APPLE__) || defined(BF2_GFX_GLES)) && defined(BF2_IMAGE_RENDDX9)) || defined(BF2_FF_STANDALONE)
+ #include "FFVertex.h"
+ #include <cmath>
+ #include <cstring>
+diff --git a/Code/BF2/Platform/Gfx/Metal/RefTrace.inc b/Code/BF2/Platform/Gfx/Metal/RefTrace.inc
+index 391d237d..6da25759 100644
+--- a/Code/BF2/Platform/Gfx/Metal/RefTrace.inc
++++ b/Code/BF2/Platform/Gfx/Metal/RefTrace.inc
+@@ -1,7 +1,17 @@
+ // [TEMP] [CHOSEN, not recovered] [RETIRE-WHEN: rend-deinit-reftrace] Definitions for RefTrace.h;
+ // included once by Device.cpp, outside its anonymous namespace. Main thread only, like the device.
++#if defined(__APPLE__)
+ #include <execinfo.h>
+ #include <mach-o/dyld.h>
++#define BF2_REFTRACE_IMAGE_BASE() static_cast<const void*>(_dyld_get_image_header(0))
++#else
++// [CHOSEN, not recovered] Android port (OpenGL ES device): no image header to print; Android before
++// API 33 has no execinfo, so stacks are recorded only where glibc provides backtrace().
++#if defined(__GLIBC__)
++#include <execinfo.h>
++#endif
++#define BF2_REFTRACE_IMAGE_BASE() static_cast<const void*>(nullptr)
++#endif
+ #include <cstdlib>
+ #include <unordered_map>
+ 
+@@ -41,7 +51,11 @@ int s_owned = 0;
+ Stack capture(int skip)
+ {
+     void* raw[kFrames + 4];
++#if defined(__APPLE__) || defined(__GLIBC__)
+     const int n = ::backtrace(raw, kFrames + 4);
++#else
++    const int n = 0;
++#endif
+     Stack s = {};
+     for (int i = skip; i < n && s.count < kFrames; ++i)
+         s.frames[s.count++] = raw[i];
+@@ -93,7 +107,7 @@ void report(const void* device, unsigned long deviceRefs)
+ {
+     if (!enabled()) return;
+     std::fprintf(stderr, "[REFTRACE] device %p refs %lu; image base %p (atos -o bf2_client -l <base>)\n",
+-                 device, deviceRefs, static_cast<const void*>(_dyld_get_image_header(0)));
++                 device, deviceRefs, BF2_REFTRACE_IMAGE_BASE());
+     struct Group { const char* kind; Stack stack; unsigned long refs; unsigned long objects; };
+     std::map<std::pair<std::string, Stack>, Group> groups;
+     unsigned long held = 0, objects = 0;
+diff --git a/Code/BF2/Platform/Linux/SDLHost.cpp b/Code/BF2/Platform/Linux/SDLHost.cpp
+index 66fce7d8..764d548c 100644
+--- a/Code/BF2/Platform/Linux/SDLHost.cpp
++++ b/Code/BF2/Platform/Linux/SDLHost.cpp
+@@ -475,8 +475,21 @@ bool ClientHost::initApplication()
+ bool ClientHost::createWindow(const HostWindowDesc& desc)
+ {
+     if (hasWindow() || !initApplication() || desc.width <= 0 || desc.height <= 0) return false;
++#if defined(BF2_GFX_GLES)
++    // [CHOSEN, not recovered] Android port: the OpenGL ES bridge (gles/GlesBridge.cpp) draws into an
++    // OpenGL ES 3 context on this window; it renders offscreen, so the window needs no depth.
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
++    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
++    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
++    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
++    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
++    const SDL_WindowFlags api = SDL_WINDOW_OPENGL;
++#else
++    const SDL_WindowFlags api = SDL_WINDOW_VULKAN;
++#endif
+     m_impl->window = SDL_CreateWindow(desc.title.c_str(), desc.width, desc.height,
+-                                     SDL_WINDOW_VULKAN | (desc.fullscreen ? SDL_WINDOW_FULLSCREEN : 0) |
++                                     api | (desc.fullscreen ? SDL_WINDOW_FULLSCREEN : 0) |
+                                      (m_impl->scriptedFocus ? SDL_WINDOW_NOT_FOCUSABLE : 0));
+     if (!m_impl->window) { report("create window"); return false; }
+     if (desc.fullscreen) applyFullscreenMode(m_impl->window, desc.width, desc.height);
