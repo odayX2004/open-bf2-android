@@ -38,14 +38,22 @@ The baseline DXVK client runs on the PC (`tools/build_linux_baseline.sh`); refer
 `reference/` (menu, Gulf of Oman loading, spawn screen). The GLES client is tested the same way through
 Mesa's OpenGL ES 3.2 and compared with those shots before anything runs on the phone.
 
+## MojoShader glsles3 fix-ups (gles/GlslPatch.inc)
+
+- vs_1_x `oFog` is declared `vec4 io_11_1` but written as a scalar: it becomes the float `io_11_0`.
+- vs_1_x `mov a0, r` assigns a float to `ivec4 vs_a0`: wrapped in `int(floor(...))` (D3D9/Wine SM1).
+- ps_1_1-1_3 texture coordinates are copied in a global initialiser from an undeclared `io_5_N`:
+  declared as inputs and copied at the start of `main`.
+- Vertex inputs are `vs_vN` (the device expects `vN`); VPOS reads the `vposFlip` uniform (1, 0).
+
 ## Status
 
 - [x] Baseline DXVK client on the PC with the player's data (menu, Gulf of Oman with bots)
 - [x] Device layer compiles on Linux with a stub bridge (the client reaches `bf2metal::createAdapter`)
 - [x] Bridge written: frame/present/clear, formats (DXT unpacked), textures, buffers, layouts, states,
       programs (GLSL ES 3 via MojoShader `glsles3` + `gles/GlslPatch.inc`), draws, occlusion
-- [ ] Fixed-function vertex/pixel generators emit GLSL (FFVertex.cpp, DeviceDraw.inc) instead of MSL
-- [ ] Menu renders on the PC (compare `reference/dxvk-menu-welcome.png`)
+- [x] Fixed-function vertex/pixel generators emit GLSL (FFVertex.cpp `vertexGlsl`, DeviceDraw.inc)
+- [x] Menu renders on the PC through Mesa OpenGL ES 3.2 (login screen, video background, fonts)
 - [ ] In-game rendering (Gulf of Oman)
 - [ ] Android build (NDK arm64, SDL3 Android, data import, touch controls)
 - [ ] Game options: all map sizes with bots, LAN, multiplayer with bots (co-op), bot count

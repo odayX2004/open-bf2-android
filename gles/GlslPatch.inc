@@ -24,10 +24,65 @@ inline bool mainBody(const std::string& s, std::size_t& open, std::size_t& close
 inline bool declared(const std::string& s, const std::string& name) {
     return s.find(" " + name + ";") != std::string::npos;
 }
+// A GLSL float literal (a bare "1" would be an int).
+inline std::string glslFloat(float v) {
+    char lit[48]; std::snprintf(lit, sizeof(lit), "%.9g", double(v));
+    std::string s = lit;
+    if (s.find_first_of(".eEni") == std::string::npos) s += ".0";
+    return s;
+}
+// MojoShader's varying names (io_<D3DDECLUSAGE>_<index>) for the Metal user() names the device's
+// fixed-function code uses: color0/1, texcoordN, fog (a scalar: `out highp float io_11_0`).
+inline std::string varying(const std::string& user) {
+    if (user == "fog") return "io_11_0";
+    if (user.compare(0, 5, "color") == 0) return "io_10_" + user.substr(5);
+    if (user.compare(0, 8, "texcoord") == 0) return "io_5_" + user.substr(8);
+    return user;
+}
+// Whether a GLSL vertex program writes the varying (the MSL code checks for [[user(name)]]).
+inline bool writes(const std::string& vs, const std::string& user) {
+    if (user == "fog" && vs.find("#define vs_oFog ") != std::string::npos) return true; // vs_1_x: io_11_1 (fogVarying)
+    return declared(vs, varying(user));
+}
+// vs_1_x oFog: MojoShader declares `out highp vec4 io_11_N` (N = the RASTOUT register) and assigns it a
+// scalar. It becomes a float global copied to the scalar io_11_0 that pixel programs read.
+inline bool fogVarying(std::string& s, std::string& tail, std::string& error) {
+    const std::string def = "#define vs_oFog ";
+    const std::size_t d = s.find(def);
+    if (d == std::string::npos) return true;
+    const std::size_t eol = s.find('\n', d);
+    const std::string var = s.substr(d + def.size(), eol - d - def.size());
+    std::size_t decl = std::string::npos, len = 0;
+    for (const char* type : {"out highp vec4 ", "out highp float ", "out vec4 ", "out float "}) {
+        const std::string line = type + var + ";";
+        if ((decl = s.find(line)) != std::string::npos) { len = line.size(); break; }
+    }
+    if (decl == std::string::npos || decl > d) { error = "vs_oFog declaration"; return false; }
+    s.replace(d, eol - d, "highp float vs_oFog = 0.0;");
+    s.replace(decl, len, "out highp float io_11_0;");
+    tail += "\tio_11_0 = vs_oFog;\n";
+    return true;
+}
+// vs_1_x loads a0 with mov: MojoShader assigns the float to `ivec4 vs_a0`. D3D9 floors it (Wine's SM1 mov).
+inline void addressLoads(std::string& s) {
+    std::size_t at = 0;
+    while ((at = s.find("\tvs_a0", at)) != std::string::npos) {
+        const std::size_t eq = s.find(" = ", at), end = s.find(";\n", at);
+        if (eq == std::string::npos || end == std::string::npos || eq > end) { at += 6; continue; }
+        const std::string lhs = s.substr(at + 1, eq - at - 1), rhs = s.substr(eq + 3, end - eq - 3);
+        if (rhs.compare(0, 4, "int(") == 0 || rhs.compare(0, 4, "ivec") == 0) { at = end; continue; }
+        const std::size_t dot = lhs.find('.');
+        const std::size_t n = dot == std::string::npos ? 4 : lhs.size() - dot - 1;
+        const std::string conv = n == 1 ? "int" : "ivec" + std::to_string(n);
+        const std::string line = "\t" + lhs + " = " + conv + "(floor(" + rhs + "));\n";
+        s.replace(at, end + 2 - at, line);
+        at += line.size();
+    }
+}
 // texture2D(ps_sN, a) -> texture(ps_sN, a, bias): D3DSAMP_MIPMAPLODBIAS on every implicit-LOD sample.
 inline void biasSamples(std::string& s, unsigned slot, float bias) {
     const std::string call = "texture2D(ps_s" + std::to_string(slot) + ",";
-    char lit[48]; std::snprintf(lit, sizeof(lit), "%.9g", double(bias));
+    const std::string lit = glslFloat(bias);
     for (std::size_t at = s.find(call); at != std::string::npos; at = s.find(call, at + 1)) {
         int depth = 0; std::size_t i = at + std::strlen("texture2D");
         for (; i < s.size(); ++i) {
@@ -75,8 +130,11 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
             swaps += "\tvs_v" + std::to_string(n) + " = ((bf2_bgra >> " + std::to_string(n) + ") & 1) != 0 ? bf2_in" +
                      std::to_string(n) + ".zyxw : bf2_in" + std::to_string(n) + ";\n";
         }
+        std::string fogTail;
+        if (!fogVarying(s, fogTail, error)) return false;
+        addressLoads(s);
         if (!mainBody(s, open, close)) { error = "no main"; return false; }
-        std::string tail =
+        std::string tail = fogTail +
             "\tgl_Position.xy = gl_Position.xy * bf2_fixup.zw + bf2_fixup.xy * gl_Position.w;\n"
             "\tgl_Position.y = -gl_Position.y;\n"
             "\tgl_Position.z = gl_Position.z * 2.0 - gl_Position.w;\n";
@@ -96,6 +154,22 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
         const std::size_t p = s.find(from);
         if (p != std::string::npos) s.replace(p, std::strlen(from), "precision highp float;");
     }
+    // ps_1_1-1_3: MojoShader copies TEXCOORDn into ps_tN with a global initialiser and never declares the
+    // input; GLSL ES wants it declared and the copy made in main.
+    std::string texCopies;
+    for (unsigned n = 0; n < 8; ++n) {
+        const std::string t = "ps_t" + std::to_string(n), io = "io_5_" + std::to_string(n);
+        const std::string init = "vec4 " + t + " = " + io + ";";
+        const std::size_t at = s.find(init);
+        if (at == std::string::npos) continue;
+        const bool input = s.find("in highp vec4 " + io + ";") != std::string::npos || s.find("in vec4 " + io + ";") != std::string::npos;
+        s.replace(at, init.size(), (input ? std::string() : "in highp vec4 " + io + ";\n") + "vec4 " + t + ";");
+        texCopies += "\t" + t + " = " + io + ";\n";
+    }
+    if (!texCopies.empty()) {
+        if (!mainBody(s, open, close)) { error = "no main"; return false; }
+        s.insert(open, "\n" + texCopies);
+    }
     if (variant) for (const auto& v : variant->samplers) if (!retype(s, v.first, v.second, error)) return false;
     if (variant) for (const auto& b : variant->bias) biasSamples(s, b.first, b.second);
     static bool flatReported = false;
@@ -110,8 +184,8 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
     if (fog && color) {
         std::string factor = "0.0";
         if (fog == 1) {
-            if (!declared(s, "io_11_0")) extra += "\nin highp vec4 io_11_0;";
-            factor = "io_11_0.x";
+            if (!declared(s, "io_11_0")) extra += "\nin highp float io_11_0;";
+            factor = "io_11_0";
         } else if (fog == 3) {
             factor = "(bf2_fog[1].x == 3.0 ? (bf2_fog[1].y - gl_FragCoord.z) * bf2_fog[1].z : "
                      "bf2_fog[1].x == 1.0 ? exp(-bf2_fog[1].w * gl_FragCoord.z) : "

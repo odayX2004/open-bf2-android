@@ -180,6 +180,118 @@ index e4f8bb58..10d02444 100644
  #include "../D3D9Subset.h"
  #include "../../Host/ClientHost.h"
  #include "MetalBridge.h"
+diff --git a/Code/BF2/Platform/Gfx/Metal/DeviceDraw.inc b/Code/BF2/Platform/Gfx/Metal/DeviceDraw.inc
+index 96e0ddcd..8df1e09e 100644
+--- a/Code/BF2/Platform/Gfx/Metal/DeviceDraw.inc
++++ b/Code/BF2/Platform/Gfx/Metal/DeviceDraw.inc
+@@ -19,9 +19,13 @@
+             const std::string name=std::string(method)+" (MSL interface: "+error+")"; frontier(name.c_str());
+         }
+         if(vertex) for(const auto& a:record->attributes) {
+-            if(a.name.size()<2 || a.name[0]!='v' || a.name.find_first_not_of("0123456789",1)!=std::string::npos)
++            std::string name=a.name;
++#if defined(BF2_GFX_GLES)
++            if(name.compare(0,3,"vs_")==0) name=name.substr(3); // MojoShader GLSL names inputs vs_vN
++#endif
++            if(name.size()<2 || name[0]!='v' || name.find_first_not_of("0123456789",1)!=std::string::npos)
+                 frontier("IDirect3DDevice9::CreateVertexShader (vertex input register name)");
+-            desc.inputs.push_back({unsigned(std::stoul(a.name.substr(1))),a.usage,a.index});
++            desc.inputs.push_back({unsigned(std::stoul(name.substr(1))),a.usage,a.index});
+         }
+         for(const auto& s:record->samplers) desc.samplers.push_back({s.index,s.kind});
+         auto* object=new Object(this,native,vertex,record);
+@@ -130,7 +134,11 @@
+             if(r[35]>3) frontier("IDirect3DDevice9::Draw state D3DRS_FOGTABLEMODE value");
+             return 3;
+         }
++#if defined(BF2_GFX_GLES)
++        return glslpatch::writes(vsMsl,"fog")?1:2; // Android port: GLSL varyings (gles/GlslPatch.inc)
++#else
+         return vsMsl.find("[[user(fog)]]")!=std::string::npos?1:2;
++#endif
+     }
+     // The fragment program for this draw: the shader's own, or a variant for fog and for ps_1_x
+     // samplers bound to cube/volume textures (FragmentVariant, Shaders.inc).
+@@ -160,15 +168,28 @@
+     bf2metal::Program* fixedFunctionPixel(const std::string& vsMsl,float factor[4],unsigned fog,const bf2metal::StateMapping& m,bool ffVertex=false) {
+         const auto& st=state.raw.stage; const auto& r=state.raw.render;
+         if(r[29]) frontier("IDirect3DDevice9::Draw fixed-function pixel pipeline D3DRS_SPECULARENABLE");
+-        auto output=[&](const std::string& user) { return vsMsl.find("[[user("+user+")]]")!=std::string::npos; };
+         std::string inputs, args, body;
++#if defined(BF2_GFX_GLES)
++        // Android port: GLSL ES 3 inputs named as MojoShader names the vertex outputs (gles/GlslPatch.inc).
++        auto output=[&](const std::string& user) { return glslpatch::writes(vsMsl,user); };
++        auto inputName=[&](const std::string& user) { return glslpatch::varying(user); };
++        auto declare=[&](const std::string& user) {
++            if(!output(user)) return false;
++            const std::string line="in highp vec4 "+inputName(user)+";\n";
++            if(inputs.find(line)==std::string::npos) inputs+=line;
++            return true;
++        };
++#else
++        auto output=[&](const std::string& user) { return vsMsl.find("[[user("+user+")]]")!=std::string::npos; };
++        auto inputName=[&](const std::string& user) { return "in.v_"+user; };
+         auto declare=[&](const std::string& user) {
+             if(!output(user)) return false;
+             if(inputs.find("[[user("+user+")]]")==std::string::npos) inputs+="\tfloat4 v_"+user+" [[user("+user+")]];\n";
+             return true;
+         };
+-        body+="\tfloat4 diffuse = "+std::string(declare("color0")?"in.v_color0":"float4(1.0)")+";\n";
+-        body+="\tfloat4 specular = "+std::string(declare("color1")?"in.v_color1":"float4(0.0)")+";\n";
++#endif
++        body+="\tfloat4 diffuse = "+(declare("color0")?inputName("color0"):std::string("float4(1.0)"))+";\n";
++        body+="\tfloat4 specular = "+(declare("color1")?inputName("color1"):std::string("float4(0.0)"))+";\n";
+         body+="\tfloat4 current = diffuse, tex;\n";
+         std::vector<bf2metal::ProgramSampler> samplers;
+         auto arg=[&](DWORD a,bool alpha)->std::string {
+@@ -208,17 +229,23 @@
+                 auto* t=state.textures[i].ptr;
+                 const unsigned kind=dynamic_cast<CubeTexture*>(t)?1:dynamic_cast<VolumeTexture*>(t)?2:0;
+                 const std::string user="texcoord"+std::to_string(ffVertex?i:(s[11]&0xffff)), n=std::to_string(i);
+-                std::string coord=declare(user)?"in.v_"+user:"float4(0.0)";
++                std::string coord=declare(user)?inputName(user):"float4(0.0)";
+                 if(ffVertex && (s[24]&256)) {
+                     // D3DTTFF_PROJECTED: divide by the last of the COUNT components (w without a count)
+                     const unsigned count=s[24]&255, last=count>=2 && count<=4?count-1:3;
+                     if(kind) frontier("IDirect3DDevice9::Draw fixed-function pixel projected cube/volume coordinates");
+                     coord="float4("+coord+".xy / "+coord+std::string(1,'.')+"xyzw"[last]+", 0.0, 1.0)";
+                 }
++#if defined(BF2_GFX_GLES)
++                args+=std::string("uniform ")+(kind==1?"highp samplerCube":kind==2?"highp sampler3D":"highp sampler2D")+" ps_s"+n+";\n";
++                const std::string bias=m.sampler[i].lodBias!=0?", "+glslpatch::glslFloat(m.sampler[i].lodBias):"";
++                body+="\ttex = texture(ps_s"+n+", "+coord+(kind?".xyz":".xy")+bias+");\n";
++#else
+                 args+=std::string(",\n\t")+(kind==1?"texturecube":kind==2?"texture3d":"texture2d")+"<float> t"+n+" [[texture("+n+")]], sampler s"+n+" [[sampler("+n+")]]";
+                 // D3DSAMP_MIPMAPLODBIAS as an MSL bias (Shaders.inc lodBiasSamples).
+                 const std::string bias=m.sampler[i].lodBias!=0?", bias("+biasLiteral(m.sampler[i].lodBias)+")":"";
+                 body+="\ttex = t"+n+".sample(s"+n+", "+coord+(kind?".xyz":".xy")+bias+");\n";
++#endif
+                 samplers.push_back({i,kind});
+             }
+             // D3D9 with no texture on the stage: an operation that reads D3DTA_TEXTURE as an
+@@ -239,6 +266,14 @@
+         }
+         const DWORD tf=r[60];
+         factor[0]=((tf>>16)&255)/255.0f; factor[1]=((tf>>8)&255)/255.0f; factor[2]=(tf&255)/255.0f; factor[3]=(tf>>24)/255.0f;
++#if defined(BF2_GFX_GLES)
++        // tfactor: the bf2_factor uniform patchMsl declares (the bridge sets it from fragmentFactor).
++        std::string msl="#version 300 es\nprecision highp float;\n#define float4 vec4\n"
++            "vec4 saturate(vec4 v) { return clamp(v, 0.0, 1.0); }\n"+inputs+args+
++            "layout(location = 0) out highp vec4 _gl_FragData_0;\n"
++            "void main()\n{\n\tvec4 tfactor = bf2_factor;\n"+body+
++            "\t_gl_FragData_0 = current;\n}\n";
++#else
+         std::string msl="#include <metal_stdlib>\nusing namespace metal;\nstruct bf2_ffp_in {\n"+
+             (inputs.empty()?std::string("\tfloat4 bf2_unused [[position]];\n"):inputs)+"};\n"
+             "struct bf2_ffp_out { float4 color [[color(0)]]; };\n"
+@@ -246,6 +281,7 @@
+             "\tconstant float4 &tfactor [[buffer(2)]]"+args+"\n) {\n"+body+
+             "\tbf2_ffp_out output; output.color = current;\n"
+             "\treturn output;\n}\n";
++#endif
+         // The alpha test (and its bf2_alpha argument) is patched exactly as for translated shaders.
+         FragmentVariant variant; variant.fog=fog; variant.flat=r[9]==1; // D3DRS_SHADEMODE = D3DSHADE_FLAT
+         std::string patched, error;
 diff --git a/Code/BF2/Platform/Gfx/Metal/Effect.cpp b/Code/BF2/Platform/Gfx/Metal/Effect.cpp
 index 5e479cbe..e6c66bd5 100644
 --- a/Code/BF2/Platform/Gfx/Metal/Effect.cpp
@@ -261,7 +373,7 @@ index 5e479cbe..e6c66bd5 100644
  void createFinishedEffectShaders()
  {
 diff --git a/Code/BF2/Platform/Gfx/Metal/FFVertex.cpp b/Code/BF2/Platform/Gfx/Metal/FFVertex.cpp
-index 409f8e0d..e2408890 100644
+index 409f8e0d..b51adb5b 100644
 --- a/Code/BF2/Platform/Gfx/Metal/FFVertex.cpp
 +++ b/Code/BF2/Platform/Gfx/Metal/FFVertex.cpp
 @@ -4,7 +4,7 @@
@@ -273,6 +385,101 @@ index 409f8e0d..e2408890 100644
  #include "FFVertex.h"
  #include <cmath>
  #include <cstring>
+@@ -473,5 +473,58 @@ std::string vertexMsl(const Key& k, std::vector<Input>& inputs) {
+     return out.str();
+ }
+ 
++#if defined(BF2_GFX_GLES)
++// ---- GLSL ES 3 (Android port) ---------------------------------------------------------------------
++// vertexMsl's statements with GLSL ES spellings, so the two programs cannot drift apart.
++static void replaceAll(std::string& s, const std::string& from, const std::string& to) {
++    for (std::size_t at = s.find(from); at != std::string::npos; at = s.find(from, at + to.size())) s.replace(at, from.size(), to);
++}
++std::string vertexGlsl(const Key& k, std::vector<Input>& inputs) {
++    const std::string msl = vertexMsl(k, inputs);
++    const std::string open = "\tbf2_ff_out output;\n", close = "\treturn output;\n}\n";
++    const std::size_t a = msl.find(open), b = msl.find(close, a);
++    std::string body = msl.substr(a + open.size(), b - a - open.size());
++    replaceAll(body, "input.", "bf2_input.");   // `input` and `output` are reserved words in GLSL ES
++    replaceAll(body, "output.", "bf2_output.");
++    replaceAll(body, "const ", "");              // GLSL const needs constant initialisers
++    replaceAll(body, "float w[4] = {1.0, 0.0, 0.0, 0.0};", "float w[4] = float[4](1.0, 0.0, 0.0, 0.0);");
++    replaceAll(body, "uint m = ", "int m = ");   // no implicit int/uint mixing in c[n + 4 * m]
++    replaceAll(body, "uint(", "int(");
++    // the input struct's members, in attribute order (vertexMsl: "\tfloat4 NAME [[attribute(R)]];")
++    std::vector<std::pair<std::string, unsigned>> members;
++    for (std::size_t at = msl.find("[[attribute("); at != std::string::npos; at = msl.find("[[attribute(", at + 1)) {
++        const std::size_t end = msl.rfind(' ', at - 1), start = msl.rfind(' ', end - 1);
++        members.push_back({msl.substr(start + 1, end - start - 1), unsigned(std::stoul(msl.substr(at + 12)))});
++    }
++    const Layout L(k);
++    std::ostringstream s;
++    s << "#version 300 es\nprecision highp float;\nprecision highp int;\n"
++         "#define float4 vec4\n#define float3 vec3\n#define float4x4 mat4\n#define float3x3 mat3\n"
++         "float saturate(float v) { return clamp(v, 0.0, 1.0); }\n"
++         "vec4 saturate(vec4 v) { return clamp(v, 0.0, 1.0); }\n"
++         "invariant gl_Position;\n"
++         "uniform highp vec4 vs_uniforms_vec4[" << (L.size ? L.size : 1) << "];\n#define c vs_uniforms_vec4\n"
++         "uniform highp vec4 bf2_fixup;\nuniform highp int bf2_bgra;\n"
++         "struct bf2_ff_in {";
++    for (const auto& m : members) s << " vec4 " << m.first << ";";
++    s << " };\nstruct bf2_ff_out { vec4 position; vec4 color0; vec4 color1;";
++    for (unsigned i = 0; i < k.outputs; ++i) s << " vec4 texcoord" << i << ";";
++    s << " vec4 fog; };\n";
++    for (const auto& m : members) s << "in vec4 bf2_in" << m.second << ";\n";
++    s << "out highp vec4 io_10_0;\nout highp vec4 io_10_1;\n";
++    for (unsigned i = 0; i < k.outputs; ++i) s << "out highp vec4 io_5_" << i << ";\n";
++    s << "out highp float io_11_0;\nvoid main()\n{\n\tbf2_ff_in bf2_input;\n\tbf2_ff_out bf2_output;\n";
++    for (const auto& m : members)
++        s << "\tbf2_input." << m.first << " = ((bf2_bgra >> " << m.second << ") & 1) != 0 ? bf2_in" << m.second << ".zyxw : bf2_in" << m.second << ";\n";
++    s << body
++      << "\tgl_Position = bf2_output.position;\n\tgl_Position.y = -gl_Position.y;\n"
++         "\tgl_Position.z = gl_Position.z * 2.0 - gl_Position.w;\n"
++         "\tio_10_0 = bf2_output.color0;\n\tio_10_1 = bf2_output.color1;\n";
++    for (unsigned i = 0; i < k.outputs; ++i) s << "\tio_5_" << i << " = bf2_output.texcoord" << i << ";\n";
++    s << "\tio_11_0 = bf2_output.fog.x;\n}\n";
++    return s.str();
++}
++#endif
++
+ } // namespace bf2ff
+ #endif
+diff --git a/Code/BF2/Platform/Gfx/Metal/FFVertex.h b/Code/BF2/Platform/Gfx/Metal/FFVertex.h
+index 328b322c..c81650f6 100644
+--- a/Code/BF2/Platform/Gfx/Metal/FFVertex.h
++++ b/Code/BF2/Platform/Gfx/Metal/FFVertex.h
+@@ -88,6 +88,13 @@ struct Input { unsigned reg, usage, index; };
+ // user(texcoordN), user(fog)), constants at buffer(0) laid out by pack(), the draw's viewport fixup
+ // at buffer(20) (as patchMsl adds to programmable vertex shaders). No #include line.
+ std::string vertexMsl(const Key& k, std::vector<Input>& inputs);
++#if defined(BF2_GFX_GLES)
++// [CHOSEN, not recovered] Android port: the same program as GLSL ES 3 (complete text, `#version 300 es`).
++// Inputs `bf2_in<reg>`; outputs MojoShader's varyings (io_10_0/1, io_5_N, float io_11_0); constants
++// `vs_uniforms_vec4` as pack() lays them out; bf2_fixup/bf2_bgra and the clip-space conventions of
++// gles/GlslPatch.inc.
++std::string vertexGlsl(const Key& k, std::vector<Input>& inputs);
++#endif
+ // The constant buffer for vertexMsl's program.
+ void pack(const Key& k, const Constants& c, std::vector<std::uint8_t>& out);
+ // CPU model of the same program.
+diff --git a/Code/BF2/Platform/Gfx/Metal/FixedFunctionDraw.inc b/Code/BF2/Platform/Gfx/Metal/FixedFunctionDraw.inc
+index a437d19b..571c7a45 100644
+--- a/Code/BF2/Platform/Gfx/Metal/FixedFunctionDraw.inc
++++ b/Code/BF2/Platform/Gfx/Metal/FixedFunctionDraw.inc
+@@ -97,8 +97,13 @@
+         if(!cached.program) {
+             bf2metal::ProgramDesc desc; desc.vertex=true;
+             std::vector<bf2ff::Input> inputs;
++#if defined(BF2_GFX_GLES)
++            cached.msl=bf2ff::vertexGlsl(k,inputs); // Android port: GLSL ES 3 (FFVertex.cpp)
++            desc.msl=cached.msl;
++#else
+             cached.msl=bf2ff::vertexMsl(k,inputs);
+             desc.msl="#include <metal_stdlib>\nusing namespace metal;\n"+cached.msl;
++#endif
+             for(const auto& i:inputs) desc.inputs.push_back({i.reg,i.usage,i.index});
+             cached.program=bf2metal::createProgram(native,desc);
+         }
 diff --git a/Code/BF2/Platform/Gfx/Metal/RefTrace.inc b/Code/BF2/Platform/Gfx/Metal/RefTrace.inc
 index 391d237d..6da25759 100644
 --- a/Code/BF2/Platform/Gfx/Metal/RefTrace.inc
@@ -339,6 +546,30 @@ index 216c2150..d19b0ef5 100644
  static bool patchMsl(const bf2fx::Shader& s,bool vertex,std::string& out,std::string& error) {
      return patchMsl(s.msl,vertex,out,error,nullptr,vertex && s.major<3);
  }
+diff --git a/Code/BF2/Platform/Linux/FrameCapture.cpp b/Code/BF2/Platform/Linux/FrameCapture.cpp
+index 74e472ca..6e2a0959 100644
+--- a/Code/BF2/Platform/Linux/FrameCapture.cpp
++++ b/Code/BF2/Platform/Linux/FrameCapture.cpp
+@@ -45,6 +45,19 @@ void bf2LinuxCaptureBeforePresent(IDirect3DSwapChain9* chain)
+     if (SUCCEEDED(result))
+         result = D3DXLoadSurfaceFromSurface(opaque, nullptr, nullptr, surface, nullptr, nullptr,
+                                           D3DX_FILTER_NONE, 0);
++    // [CHOSEN, not recovered] Android port: the native device (BF2_GFX_GLES) refuses to lock the
++    // back buffer, as the D3D9 runtime does; read it back into system memory first.
++    if (FAILED(result) && opaque) {
++        IDirect3DSurface9* readback = nullptr;
++        result = device->CreateOffscreenPlainSurface(description.Width, description.Height,
++            description.Format, D3DPOOL_SYSTEMMEM, &readback, nullptr);
++        if (SUCCEEDED(result))
++            result = device->GetRenderTargetData(surface, readback);
++        if (SUCCEEDED(result))
++            result = D3DXLoadSurfaceFromSurface(opaque, nullptr, nullptr, readback, nullptr, nullptr,
++                                              D3DX_FILTER_NONE, 0);
++        if (readback) readback->Release();
++    }
+     if (SUCCEEDED(result))
+         result = D3DXSaveSurfaceToFileA(path.c_str(), D3DXIFF_PNG, opaque, nullptr, nullptr);
+     if (opaque) opaque->Release();
 diff --git a/Code/BF2/Platform/Linux/SDLHost.cpp b/Code/BF2/Platform/Linux/SDLHost.cpp
 index 66fce7d8..764d548c 100644
 --- a/Code/BF2/Platform/Linux/SDLHost.cpp

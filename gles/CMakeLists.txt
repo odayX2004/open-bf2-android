@@ -11,4 +11,10 @@ target_compile_features(bf2_gles_device PRIVATE cxx_std_17)
 target_compile_definitions(bf2_gles_device PRIVATE DEDICATED=0 BF2_IMAGE_RENDDX9=1 BF2_FX_NATIVE=1)
 target_compile_options(bf2_gles_device PRIVATE
     "SHELL:-include ${CMAKE_SOURCE_DIR}/Code/BF2/Core/BuildConfig.h" -Wall -Wextra -Wno-unused-parameter)
-target_link_libraries(bf2_gles_device PUBLIC SDL3::SDL3 bf2_dxvk_effect)
+# OpenGL ES 3: libGLESv3 on Android, libGLESv2 (Mesa / the GPU driver) on Linux.
+if(ANDROID)
+    set(BF2_GLES_LIBRARY GLESv3)
+else()
+    find_library(BF2_GLES_LIBRARY NAMES GLESv2 REQUIRED)
+endif()
+target_link_libraries(bf2_gles_device PUBLIC SDL3::SDL3 bf2_dxvk_effect ${BF2_GLES_LIBRARY})

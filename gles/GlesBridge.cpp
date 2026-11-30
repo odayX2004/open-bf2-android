@@ -403,8 +403,9 @@ static GLuint framebuffer(Frame* f, const Texture* color, unsigned cl, unsigned 
     glReadBuffer(buffer);
     const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     if (status != GL_FRAMEBUFFER_COMPLETE)
-        glesLog("framebuffer incomplete 0x%04x (colour format %u, depth format %u)", unsigned(status), color ? color->format : 0u,
-                depth ? depth->format : 0u);
+        glesLog("framebuffer incomplete 0x%04x: colour format %u %ux%u kind %u levels %u (level %u slice %u), depth format %u %ux%u",
+                unsigned(status), color ? color->format : 0u, color ? color->width : 0u, color ? color->height : 0u, color ? color->kind : 0u,
+                color ? color->levels : 0u, cl, cs, depth ? depth->format : 0u, depth ? depth->width : 0u, depth ? depth->height : 0u);
     f->fbos[key] = fbo;
     return fbo;
 }
@@ -435,8 +436,18 @@ static void makeTexture(Texture& t)
     glTexParameteri(t.target, GL_TEXTURE_MAX_LEVEL, GLint(t.levels) - 1);
     glCheck("texture storage");
 }
+// D3D9: a windowed back buffer of width or height 0 takes the window's client size.
+static void windowSize(Frame* f)
+{
+    if (f->width && f->height) return;
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(f->window, &w, &h);
+    if (!f->width) f->width = unsigned(std::max(1, w));
+    if (!f->height) f->height = unsigned(std::max(1, h));
+}
 static void backTargets(Frame* f)
 {
+    windowSize(f);
     for (Texture* t : {&f->color, &f->depthTex})
         if (t->id) { forgetTexture(f, t->id); glDeleteTextures(1, &t->id); t->id = 0; }
     const unsigned colorFormat = f->color.format ? f->color.format : 22;
@@ -986,6 +997,8 @@ static const Linked* link(Frame* f, const Program* vs, const Program* fs, std::s
     l.pf = loc("ps_uniforms_vec4"); l.pi = loc("ps_uniforms_ivec4"); l.pb = loc("ps_uniforms_bool");
     l.fixup = loc("bf2_fixup"); l.bgra = loc("bf2_bgra"); l.alpha = loc("bf2_alpha"); l.factor = loc("bf2_factor"); l.fog = loc("bf2_fog");
     glUseProgram(l.program);
+    // MojoShader's VPOS reads gl_FragCoord.y * vposFlip.x + vposFlip.y: rows are stored top first already.
+    if (const GLint vp = loc("vposFlip"); vp >= 0) glUniform2f(vp, 1.0f, 0.0f);
     for (const auto& s : vs->desc.samplers) {
         const GLint at = loc(("vs_s" + std::to_string(s.slot)).c_str());
         if (at >= 0) glUniform1i(at, GLint(16 + s.slot));
