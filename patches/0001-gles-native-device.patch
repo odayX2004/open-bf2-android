@@ -590,6 +590,53 @@ index 31dc5cbf..b9a018bf 100644
          // Debug primitives are indexed by the old roster. Clear them before reindexing.
          if (AIRenderUtil::m_instance)
          {
+diff --git a/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp b/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
+index 1daf04d8..296218ee 100644
+--- a/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
++++ b/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
+@@ -8,6 +8,7 @@
+ #include <algorithm>     // std::remove - deleteMap uses the erase-remove idiom
+ #include <cmath>       // traceKnown's line length
+ #include <cstddef>
++#include <cstdio>        // [CHOSEN, not recovered] port diagnostic
+ #include <sstream>
+ #include "../../../../Core/Debug.h"
+ #include "../../../../IO/File/File.h"
+@@ -780,11 +781,32 @@ void AIPathfinding::MapContainer::init()
+ 
+     const std::vector<int>& settingsClusterCostTypes = settings->getClusterCostTypes();
+     m_clusterCostTypes.resize(settingsClusterCostTypes.size());
++    std::string unmapped;
+     for (unsigned int i = 0; i < m_clusterCostTypes.size(); ++i)
+     {
+-        // Retail dereferences find without comparing it to end. Preserve that missing guard.
+-        m_clusterCostTypes[i] = vehicleIndices.find(settingsClusterCostTypes[i])->second;
++        // Retail dereferences find without comparing it to end, so a vehicle whose cluster mapping
++        // is not one of this map's cost types gets whatever lies past the map's header node.
++        // [CHOSEN, not recovered] Android port crash fix: on arm64 that is the low half of a saved
++        // return address, and a bot steering such a vehicle (a boat, LandingCraft, on a map whose
++        // Vehicle graph lists only Tank and ArmedCar, such as Gulf_of_Oman 32/64) searches with a
++        // cost type in the thousands and reads far outside the cluster graph. Use the map's first
++        // cost type instead: such a vehicle gets the route that cost type's portal costs allow,
++        // or none.
++        const std::map<int, int>::const_iterator found =
++            vehicleIndices.find(settingsClusterCostTypes[i]);
++        if (found != vehicleIndices.end())
++        {
++            m_clusterCostTypes[i] = found->second;
++            continue;
++        }
++        m_clusterCostTypes[i] = 0;
++        if (settingsClusterCostTypes[i] != -1)
++            unmapped += (unmapped.empty() ? "" : ", ") + settings->getVehicle(static_cast<int>(i));
+     }
++    if (!unmapped.empty())   // [CHOSEN, not recovered] port diagnostic
++        std::fprintf(stderr, "[AI] %s map has no route cost type for %s; they use %s's\n",
++                     m_name.c_str(), unmapped.c_str(),
++                     m_clusterCostVehicles.empty() ? "the first" : m_clusterCostVehicles[0].c_str());
+ }
+ 
+ // ELF 0x3A0F30. A position is valid when it lies on a polygon; unless `ignoreMaterial` is set, the
 diff --git a/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c b/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c
 index 7a036638..1d1854a0 100644
 --- a/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c

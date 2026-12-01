@@ -155,6 +155,21 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       7444. Infantry.clb has the same case (cluster 2073, cost type 0, record 8854). The function now
       answers "no portal" for an index at or past the cluster's portal count; every caller discards the
       answer for such an index, so routes are unchanged.
+- [x] Bot boats on maps without a boat cost type (engine patch, AIPathfinding::MapContainer::init). Each
+      route map lists its cost types in the level's ai/AI.ai (`aiPathfinding.map.addVehicleForClusterCost`),
+      and each vehicle type maps to one (AIBehaviours.ai: Boat and LandingCraft to LandingCraft). Retail
+      takes `find(...)->second` without comparing it to `end()`; in this build that reads the saved return
+      address next to the map on the stack, so a bot steering a boat (boat_rib: Vehicle map, LandingCraft)
+      on a map whose Vehicle graph lists only Tank and ArmedCar would search with a cost type in the
+      thousands. A vehicle type the map has no cost type for now uses the map's first one, and the load
+      prints `[AI] Vehicle map has no route cost type for Boat, Infantery, LandingCraft; they use Tank's`.
+      Checked offline on every level archive (29 Battlefield 2, 8 Special Forces, the 27-map pack): the
+      maps whose bot layers place boats without a LandingCraft cost type are Gulf of Oman (coop 32/64,
+      sp2, sp3), Sharqi Peninsula and Zatar Wetlands (the same layers), and in Special Forces Devils Perch,
+      Ghost Town and Mass Destruction (in their conquest layouts, which bot layers can be made from).
+      The same check found no other problem in the .clb graphs: every file reads whole, the cost types in
+      the file match AI.ai, no 16-bit offset wraps, and the only out-of-range neighbours (Great Wall,
+      Sharqi Peninsula) are the 0xFFFF "no neighbour" mark, which every reader compares or checks.
 - [x] Bot count and skill: the launcher writes the documented override block into mods/bf2/AI/AIDefault.ai
       (aiSettings.overrideMenuSettings 1, setMaxNBots, maxBotsIncludeHumans 0, setBotSkill) and
       sv.coopBotCount/Difficulty (tools/bot_settings.py on a PC). Without the override, singleplayer at 16
