@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.view.Gravity;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -101,12 +102,11 @@ public class SetupActivity extends Activity {
         finish();
     }
 
-    // ---- launcher: bot settings for co-op games (singleplayer, LAN and internet hosting) -----------
+    // ---- launcher: bots and weapons for the games the phone hosts (singleplayer, co-op, LAN) --------
     private static final String[][] BOTS = {
-        // setting, label, min, max
-        {"sv.coopBotCount", "Bots", "0", "63"},
-        {"sv.coopBotRatio", "Bot share of the players (%)", "0", "100"},
-        {"sv.coopBotDifficulty", "Bot skill (%)", "0", "100"},
+        // label, min, max
+        {"Number of bots", "0", "63"},
+        {"Bot skill (%)", "0", "100"},
     };
 
     private void launcher() {
@@ -114,7 +114,6 @@ public class SetupActivity extends Activity {
             MapSizes.apply(game, msg -> {});   // copies placed over USB get every map size too
         } catch (Exception ignored) {
         }
-        final File settings = new File(game, "mods/bf2/Settings/ServerSettings.con");
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -127,20 +126,20 @@ public class SetupActivity extends Activity {
         title.setGravity(Gravity.CENTER);
         root.addView(title);
         TextView hint = new TextView(this);
-        hint.setText("Bots play in co-op games: Singleplayer, or Multiplayer > Create Game (LAN or internet) with "
-                + "game mode Co-op, at 16, 32 or 64 players on every map.");
+        hint.setText("Bots fight in Singleplayer and in Multiplayer > Create Game (LAN or internet) with game "
+                + "mode Co-op, at 16, 32 or 64 players on every map. Many bots slow the phone down.");
         hint.setTextColor(Color.LTGRAY);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(0, 16, 0, 24);
         root.addView(hint);
-        final int[] values = new int[BOTS.length];
+        final int[] values = BotSettings.current(game, 15, 50);
         for (int i = 0; i < BOTS.length; i++) {
             final int index = i;
-            final int min = Integer.parseInt(BOTS[i][2]), max = Integer.parseInt(BOTS[i][3]);
-            values[i] = Math.max(min, Math.min(max, setting(settings, BOTS[i][0], (min + max) / 2)));
+            final int min = Integer.parseInt(BOTS[i][1]), max = Integer.parseInt(BOTS[i][2]);
+            values[i] = Math.max(min, Math.min(max, values[i]));
             final TextView label = new TextView(this);
             label.setTextColor(Color.WHITE);
-            label.setText(BOTS[i][1] + ": " + values[i]);
+            label.setText(BOTS[i][0] + ": " + values[i]);
             root.addView(label);
             SeekBar bar = new SeekBar(this);
             bar.setMax(max - min);
@@ -148,17 +147,23 @@ public class SetupActivity extends Activity {
             bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override public void onProgressChanged(SeekBar b, int p, boolean user) {
                     values[index] = p + min;
-                    label.setText(BOTS[index][1] + ": " + values[index]);
+                    label.setText(BOTS[index][0] + ": " + values[index]);
                 }
                 @Override public void onStartTrackingTouch(SeekBar b) {}
                 @Override public void onStopTrackingTouch(SeekBar b) {}
             });
             root.addView(bar);
         }
+        final CheckBox unlocks = new CheckBox(this);
+        unlocks.setText("All weapons unlocked (every kit's second weapon, offline and LAN)");
+        unlocks.setTextColor(Color.WHITE);
+        unlocks.setChecked(Unlocks.enabled(game));   // on by default
+        root.addView(unlocks);
         Button play = new Button(this);
         play.setText("Play");
         play.setOnClickListener(v -> {
-            for (int i = 0; i < BOTS.length; i++) setSetting(settings, BOTS[i][0], values[i]);
+            BotSettings.apply(game, values[0], values[1]);
+            Unlocks.set(game, unlocks.isChecked());
             startGame();
         });
         root.addView(play);

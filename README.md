@@ -14,6 +14,15 @@ Status: work in progress. No APK yet. Progress is tracked in [docs/gles-backend.
 - `gles/`: the OpenGL ES 3 bridge (`GlesBridge.cpp`) and the GLSL shader fix-ups (`GlslPatch.inc`).
 - `tools/`: container builds of the DXVK reference client and the OpenGL ES client on Linux.
 
+## In the app
+
+- Bots in singleplayer and in co-op games you host (LAN or internet), on every map at 16, 32 and 64
+  players. The bot layers for 32/64 are made from the conquest layouts on your own copy at import.
+- Launcher options: number of bots, bot skill, all weapons unlocked.
+- Touch controls while playing (stick, look, fire/aim/jump/crouch/prone/reload/vehicle/weapon buttons);
+  touch is the mouse in the menus; a KEYS button opens the keyboard.
+- Log for bug reports: Android/data/io.github.sami16kazah.openbf2/files/openbf2.log
+
 ## Game data
 
 This repository contains no game files. You need your own Battlefield 2 installation (version 1.50).

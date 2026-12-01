@@ -63,6 +63,8 @@ public class GameActivity extends SDLActivity {
             Os.setenv("XDG_CACHE_HOME", new File(files, "cache").getAbsolutePath(), true);
             // SDLHost starts text input for the whole session: the keyboard opens from the pad instead
             Os.setenv("SDL_ENABLE_SCREEN_KEYBOARD", "0", true);
+            // the launcher's "all weapons unlocked" (the engine's unlock-all mode)
+            Os.setenv("BF2_UNLOCK_ALL", Unlocks.enabled(SetupActivity.gameDir(this)) ? "1" : "0", true);
         } catch (Exception ignored) {
         }
         super.onCreate(state);

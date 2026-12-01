@@ -76,5 +76,11 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       layouts; conquest 32/64 ship empty AI strategic areas, so they are generated from the control points
       (tools/map_sizes.py on a PC copy, MapSizes.java on the phone at import). Tested on the PC: Gulf of
       Oman singleplayer at 32 players with bots (7 control points).
-- [x] Bot count/ratio/skill: the app's launcher writes sv.coopBot* to ServerSettings.con
+- [x] Bot count and skill: the launcher writes the documented override block into mods/bf2/AI/AIDefault.ai
+      (aiSettings.overrideMenuSettings 1, setMaxNBots, maxBotsIncludeHumans 0, setBotSkill) and
+      sv.coopBotCount/Difficulty (tools/bot_settings.py on a PC). Without the override, singleplayer at 16
+      forces 16 bots and the menu's profile values win.
+- [x] All weapons unlocked: BF2_UNLOCK_ALL=1 turns on ServerGameLogic's unlock-all mode (engine patch).
+      Editing unlocks.py does nothing: pers_plrSetUnlocks stores 0 for every slot (a retail defect that
+      OpenBF2 keeps).
 - [ ] LAN and multiplayer tested phone-to-phone / phone-to-PC
