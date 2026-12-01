@@ -545,6 +545,25 @@ index 50859d44..6a4188fb 100644
          }
      }
  
+diff --git a/Code/BF2/AI/AIDLL/AI/AIPathFinding/Cluster/ClusterNodeManager.cpp b/Code/BF2/AI/AIDLL/AI/AIPathFinding/Cluster/ClusterNodeManager.cpp
+index c6ba4d6a..2558410a 100644
+--- a/Code/BF2/AI/AIDLL/AI/AIPathFinding/Cluster/ClusterNodeManager.cpp
++++ b/Code/BF2/AI/AIDLL/AI/AIPathFinding/Cluster/ClusterNodeManager.cpp
+@@ -445,6 +445,14 @@ float ClusterNodeManager::findBestPortalAndCost(unsigned short& bestPortal,
+ {
+     const Cluster& record = m_clusterGraph->m_clusters[cluster];
+     const unsigned short costType = static_cast<unsigned short>(m_costType);
++    // [CHOSEN, not recovered] Android port crash fix. getNeighbourOfNode steps `portal` one past
++    // the cluster's last portal and calls here before its own bound check, and updateNode can
++    // pass 0xFFFF; retail then reads a record outside the cluster's block, and every caller
++    // discards the answer. For the graph's last cluster and last cost type that record lies past
++    // the end of m_portals, and Android's allocator places large blocks against a guard page, so
++    // the read faults (seen on Gulf_of_Oman's Vehicle graph). Answer "no portal" instead.
++    if (portal >= record.m_numberOfPortals)
++        return -1.0f;
+     const unsigned int neighbour =
+         m_clusterGraph->getClusterPortal(cluster, costType, portal)->m_neighbourCluster;
+     if (neighbour >= m_clusterGraph->m_numberOfClusters ||
 diff --git a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp b/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
 index 31dc5cbf..b9a018bf 100644
 --- a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp

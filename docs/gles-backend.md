@@ -143,6 +143,18 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       replaced since the last pass (copied over USB, or with Add maps) gets its layers at the next start.
       Checked offline: a pack map copied over a retail one and a new map are each processed alone, a
       start with nothing new processes nothing, and the result equals one full pass.
+- [x] Bot route-finder crash on whole-map layers (engine patch, ClusterNodeManager::findBestPortalAndCost).
+      When getNeighbourOfNode has tried a cluster's last portal it steps one further and asks for that
+      portal's neighbour before its own bound check; retail reads the record after the cluster's block
+      and throws the answer away. For the graph's last cluster and last cost type that record is one
+      past the end of the portal array. Windows reads heap memory there; Android's allocator (Scudo)
+      places a large block against a guard page, so the read faults. Seen after a minute on the pack's
+      Gulf of Oman sp3/64 (fault address page + 0xC, the neighbour field of a record starting on the
+      page): Vehicle.clb is 7444 records (148,880 bytes, a multiple of 16, so the array ends on the page);
+      cluster 1087, the last, has 4 portals at 7436, and with cost type 1 (ArmedCar) portal 4 is record
+      7444. Infantry.clb has the same case (cluster 2073, cost type 0, record 8854). The function now
+      answers "no portal" for an index at or past the cluster's portal count; every caller discards the
+      answer for such an index, so routes are unchanged.
 - [x] Bot count and skill: the launcher writes the documented override block into mods/bf2/AI/AIDefault.ai
       (aiSettings.overrideMenuSettings 1, setMaxNBots, maxBotsIncludeHumans 0, setBotSkill) and
       sv.coopBotCount/Difficulty (tools/bot_settings.py on a PC). Without the override, singleplayer at 16
