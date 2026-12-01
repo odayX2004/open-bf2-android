@@ -31,7 +31,7 @@ import java.util.zip.ZipFile;
 final class MapSizes {
     interface Progress { void report(String message); }
 
-    private static final String DONE = ".mapsizes-v5";
+    private static final String DONE = ".mapsizes-v6";
     private static final String[] SIZES = {"16", "32", "64"};
 
     /** The modes a conquest layout of this size is copied to. */
@@ -209,6 +209,11 @@ final class MapSizes {
         // ai="1" on conquest's sizes too: the Singleplayer screen lists those (16 only, as shipped), and
         // its 32/64 picks are played as sp2/sp3
         String flagged = cq;
+        for (String size : sizes) {
+            // the Singleplayer screen's picture for a size: Info/sp1_<size>_menuMap.png
+            File png = new File(info, "gpm_cq_" + size + "_menuMap.png"), spPng = new File(info, "sp1_" + size + "_menuMap.png");
+            if (png.isFile() && !spPng.exists()) copy(png, spPng);
+        }
         for (String size : sizes)
             flagged = flagged.replaceAll("<maptype(?![^>]*\\bai=)([^>]*players=\"" + size + "\")", "<maptype ai=\"1\"$1");
         if (!flagged.equals(cq)) {

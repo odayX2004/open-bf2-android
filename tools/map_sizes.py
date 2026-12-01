@@ -16,7 +16,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-MARK = ".mapsizes-v5"
+MARK = ".mapsizes-v6"
 SP = {"32": "sp2", "64": "sp3"}          # sp1 (16) ships with the game
 MAPTYPE = re.compile(r"<maptype([^>]*)>(.*?)</maptype>", re.S)
 
@@ -122,6 +122,10 @@ def desc(path, info, sizes):
     # 32/64 picks are played as sp2/sp3
     flagged = cq
     for size in sizes:
+        # the Singleplayer screen's picture for a size: Info/sp1_<size>_menuMap.png
+        png, sp_png = info / f"gpm_cq_{size}_menuMap.png", info / f"sp1_{size}_menuMap.png"
+        if png.is_file() and not sp_png.exists():
+            shutil.copyfile(png, sp_png)
         flagged = re.sub(r'<maptype(?![^>]*\bai=)([^>]*players="%s")' % size, r'<maptype ai="1"\1', flagged)
     if flagged != cq:
         text = text.replace(cq, flagged)

@@ -1,8 +1,20 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index a74642ee..e3ae62e5 100644
+index a74642ee..871a684b 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -14,8 +14,16 @@ option(BF2_GFX_SEAM "Compile the renderer against the D3D9/D3DX subset headers"
+@@ -8,14 +8,28 @@ if(POLICY CMP0141)
+ endif()
+ 
+ project(BF2Rebuilt LANGUAGES C CXX)
++# [CHOSEN, not recovered] Android port: BF2's code assumes a signed plain char (x86, and Apple's arm64
++# ABI, where the macOS port runs). Linux/Android AArch64 make it unsigned: Skeleton::Bone's
++# m_ikHandleIndex = -1 read back as 255 and posed every bone through a missing IK handle.
++if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$" AND NOT APPLE)
++    add_compile_options(-fsigned-char)
++endif()
+ # [CHOSEN, not recovered] Header-selection preparation for the G2w forwarding backend.
+ option(BF2_GFX_SEAM "Compile the renderer against the D3D9/D3DX subset headers" OFF)
+ # [CHOSEN, not recovered] https://github.com/kr4uzi/OpenBF2/issues/36.
  option(BF2_LINUX_VULKAN_CHECKS "Build the SDL3/DXVK Native presentation and ABI checks" OFF)
  option(BF2_LINUX_EFFECT_CHECKS "Build native Linux D3D9 effect compiler and CPU checks" OFF)
  option(BF2_LINUX_CLIENT "Build the native SDL3/DXVK Linux client (issue #36)" OFF)
@@ -20,7 +32,7 @@ index a74642ee..e3ae62e5 100644
          message(FATAL_ERROR "BF2_LINUX_CLIENT requires a 64-bit Linux toolchain")
      endif()
      if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64)$")
-@@ -27,6 +35,16 @@ if(BF2_LINUX_CLIENT)
+@@ -27,6 +41,16 @@ if(BF2_LINUX_CLIENT)
      find_package(OpenSSL REQUIRED COMPONENTS Crypto)
      find_package(Python3 REQUIRED COMPONENTS Interpreter)
  endif()
@@ -37,7 +49,7 @@ index a74642ee..e3ae62e5 100644
  # [CHOSEN, not recovered] Release packaging (owner decision 2026-11-14): CI's release configure steps
  # turn this ON so the plugin kit's frontier trap (Code/RendDX9Abi/Frontier.cpp) logs and continues
  # when its env var is unset. OFF - dev builds and every gate - keeps the armed (abort) default. An
-@@ -64,7 +82,7 @@ set(BF2_BUILD_MACOS OFF)
+@@ -64,7 +88,7 @@ set(BF2_BUILD_MACOS OFF)
  set(BF2_BUILD_POSIX OFF)
  if(MSVC)
      # The two Windows configurations, selected by pointer width below.
@@ -46,7 +58,7 @@ index a74642ee..e3ae62e5 100644
      set(BF2_BUILD_LINUX ON)
      set(BF2_BUILD_POSIX ON)
  elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-@@ -637,9 +655,15 @@ if(BF2_BUILD_LINUX)
+@@ -637,9 +661,15 @@ if(BF2_BUILD_LINUX)
      # the narrow libncurses.so.6 is a separate package on Debian-family systems and its dev symlink
      # is a linker script that fails when only the wide runtime exists. The status screen calls the
      # same functions in both.
@@ -65,7 +77,7 @@ index a74642ee..e3ae62e5 100644
  elseif(BF2_BUILD_MACOS)
      # [CHOSEN, not recovered] The macOS SDK's system ncurses (libncurses.tbd) carries the same
      # entry points; the SDK has no separate libncursesw, so the wide variant is not requested.
-@@ -2183,7 +2207,8 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+@@ -2183,7 +2213,8 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
      endif()
      set_property(TARGET bf2_voipserver_client_objects PROPERTY FOLDER "BF2")
  
@@ -75,7 +87,7 @@ index a74642ee..e3ae62e5 100644
          "${CMAKE_CURRENT_SOURCE_DIR}/Code/StaticPlugins/StaticPlugins.cpp"
          $<TARGET_OBJECTS:bf2_client_objects>
          $<TARGET_OBJECTS:bf2_voipserver_client_objects>
-@@ -2234,7 +2259,11 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
+@@ -2234,7 +2265,11 @@ if(BF2_BUILD_MACOS OR BF2_LINUX_CLIENT)
          # [CHOSEN, not recovered] System JPEG decoding in the prelinked renderer image.
          target_link_libraries(bf2_client PRIVATE "-framework ImageIO" "-framework CoreGraphics")
      else()
@@ -88,7 +100,7 @@ index a74642ee..e3ae62e5 100644
      endif()
      target_compile_definitions(bf2_client PRIVATE BF2_STATIC_SWIFFPLAYER=1 BF2_STATIC_BF2AUDIO=1)
      bf2_prelink_static_plugin(bf2_client bf2_swiffplayer_static "${BF2_STATIC_PLUGIN_PRIVATE_SYMBOLS}")
-@@ -2422,6 +2451,9 @@ if(BF2_LINUX_CLIENT)
+@@ -2422,6 +2457,9 @@ if(BF2_LINUX_CLIENT)
      get_filename_component(BF2_CLIENT_DXVK_LIBDIR "${BF2_DXVK_LIBRARY}" DIRECTORY)
      set_property(TARGET bf2_client APPEND PROPERTY BUILD_RPATH "${BF2_CLIENT_DXVK_LIBDIR}")
      add_subdirectory(Code/Tests/linux_d3dx)
