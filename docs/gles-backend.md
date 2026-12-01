@@ -61,6 +61,13 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
 
 ## Phone GPUs (Mali) - what differs from Mesa on the PC
 
+- Undefined registers: GLSL ES leaves globals without an initialiser undefined when `main` starts, and
+  MojoShader declares every temporary that way (`vec4 vs_r0;`); BF2's hand-written vertex programs write
+  registers and outputs a component at a time. Mesa starts them at zero (as D3D9 hardware does), Mali
+  with leftovers: soldiers and vehicles (skinned and bundled meshes) flickered, a tank was drawn in half
+  with a streak following it. `GlslPatch.inc` initialises every temporary and vertex output to zero.
+  Checked by patching all 922 distinct shaders of a Gulf of Oman run and compiling them with glslang.
+
 - Precision: MojoShader writes `precision mediump int` and leaves samplers at GLSL ES's default `lowp`.
   Mali runs both at 16 bits (Mesa ignores precision), so float textures (shadow-map depths, glow
   targets) came back at half precision. `GlslPatch.inc` puts float, int and every sampler type at

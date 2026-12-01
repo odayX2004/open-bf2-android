@@ -92,6 +92,11 @@ public class FpsPad extends View {
         add("CHAT", 0.43f, 0.075f, 0.05f, KeyEvent.KEYCODE_K, PLAY, TAP).chat = true;
         add("MORE", 0.495f, 0.075f, 0.05f, KEY_MORE, PLAY, TAP);
         add("KEYS", 0.56f, 0.075f, 0.05f, KEY_KEYBOARD, PLAY, TAP);
+        // accept / decline (squad invites, commander requests): PageUp / PageDown
+        add("PG UP", 0.625f, 0.075f, 0.05f, KeyEvent.KEYCODE_PAGE_UP, PLAY, TAP);
+        add("PG DN", 0.69f, 0.075f, 0.05f, KeyEvent.KEYCODE_PAGE_DOWN, PLAY, TAP);
+        add("PG UP", 0.035f, 0.21f, 0.05f, KeyEvent.KEYCODE_PAGE_UP, HUD, TAP);
+        add("PG DN", 0.035f, 0.345f, 0.05f, KeyEvent.KEYCODE_PAGE_DOWN, HUD, TAP);
         // menus and HUD screens: the right edge, beside the HUD's centred 4:3 layout
         add("KEYS", 0.965f, 0.075f, 0.05f, KEY_KEYBOARD, MENU | HUD, TAP);
         add("R-CLICK", 0.965f, 0.21f, 0.05f, KEY_RCLICK, HUD, TAP);

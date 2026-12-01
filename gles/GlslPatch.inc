@@ -10,6 +10,12 @@
 //    gl_PointSize is written (OpenGL ES leaves the size of a point undefined otherwise; D3D9's is 1).
 //  - fragment: high float precision (Mali's mediump is 16-bit), the fog variant and D3DRS_ALPHATEST* as a
 //    discard on the 8-bit colour-0 alpha (bf2_alpha = {func, ref}), as the Metal version does.
+//  - both: every temporary register starts at zero, and vertex outputs too. GLSL ES leaves a global
+//    without an initialiser undefined when main starts (GLSL ES 3.00, 4.3) and MojoShader declares all
+//    temporaries that way (`vec4 vs_r0;`); BF2's hand-written vertex programs write registers and
+//    outputs a component at a time. Mesa starts them at zero, as D3D9 hardware does; Mali starts them
+//    with whatever its registers held, which threw vertices of soldiers and vehicles (the skinned and
+//    bundled meshes) across the screen: flickering, half a tank, a streak following it.
 //  - both: high int and sampler precision. MojoShader declares `precision mediump int` and leaves
 //    samplers at GLSL ES's default lowp, which on Mali returns 16-bit texels: float textures (the
 //    shadow-map depths, the glow targets) lost their precision there.
@@ -22,6 +28,43 @@ inline void highPrecision(std::string& s) {
     if (prec == std::string::npos) return;
     s.insert(prec + std::strlen("precision highp float;"),
              "\nprecision highp int;\nprecision highp sampler2D;\nprecision highp samplerCube;\nprecision highp sampler3D;");
+}
+// `vec4 vs_r0;` -> `vec4 vs_r0 = vec4(0.0);` for every register declared before main (vs_/ps_ names).
+inline void zeroTemporaries(std::string& s) {
+    const std::size_t end = s.find("void main()");
+    if (end == std::string::npos) return;
+    static const char* const kinds[][2] = {{"vec4 ", "vec4(0.0)"}, {"ivec4 ", "ivec4(0)"}, {"bvec4 ", "bvec4(false)"},
+                                           {"float ", "0.0"}, {"int ", "0"}};
+    std::string head;
+    std::size_t at = 0;
+    while (at < end) {
+        std::size_t eol = s.find('\n', at);
+        if (eol == std::string::npos || eol > end) eol = end;
+        std::string line = s.substr(at, eol - at);
+        for (const auto& k : kinds) {
+            const std::size_t n = std::strlen(k[0]);
+            if (line.compare(0, n, k[0]) != 0 || line.size() < n + 4 || line.back() != ';') continue;
+            const std::string name = line.substr(n, line.size() - n - 1);
+            if ((name.compare(0, 3, "vs_") == 0 || name.compare(0, 3, "ps_") == 0) && name.find_first_of(" =[") == std::string::npos)
+                line = k[0] + name + " = " + k[1] + ";";
+            break;
+        }
+        head += line;
+        if (eol < end) head += '\n';
+        at = eol + 1;
+    }
+    s = head + s.substr(end);
+}
+// Statements setting every `out highp vec4 io_N_M` of a vertex program to zero (see above).
+inline std::string zeroOutputs(const std::string& s) {
+    std::string code;
+    const std::string decl = "out highp vec4 io_";
+    for (std::size_t at = s.find(decl); at != std::string::npos; at = s.find(decl, at + 1)) {
+        const std::size_t name = at + decl.size() - 3, semi = s.find(';', at);
+        if (semi == std::string::npos) break;
+        code += "\t" + s.substr(name, semi - name) + " = vec4(0.0);\n";
+    }
+    return code;
 }
 inline bool startsWithAt(const std::string& s, std::size_t at, const char* t) { return s.compare(at, std::strlen(t), t) == 0; }
 // The position just after "void main()\n{" and the position of main's closing brace.
@@ -166,11 +209,12 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
         if (clampColors) for (const char* c : {"io_10_0", "io_10_1"})
             if (declared(s, c)) tail += std::string("\t") + c + " = clamp(" + c + ", 0.0, 1.0);\n";
         s.insert(close, tail);
-        s.insert(open, "\n" + swaps);
+        s.insert(open, "\n" + zeroOutputs(s) + swaps);
         const std::size_t prec = s.find("precision highp float;");
         if (prec == std::string::npos) { error = "no vertex precision line"; return false; }
         s.insert(prec + std::strlen("precision highp float;"),
                  "\ninvariant gl_Position;\nuniform highp vec4 bf2_fixup;\nuniform highp int bf2_bgra;");
+        zeroTemporaries(s);
         highPrecision(s);
         out = s;
         return true;
@@ -251,6 +295,7 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
     const std::size_t prec = s.find("precision highp float;");
     if (prec == std::string::npos) { error = "no fragment precision line"; return false; }
     s.insert(prec + std::strlen("precision highp float;"), extra);
+    zeroTemporaries(s);
     highPrecision(s);
     out = s;
     return true;
