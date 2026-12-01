@@ -117,7 +117,16 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       repairs an imported copy at the next launcher start. Checked offline on every level archive (the
       Java and Python generators, read back as the engine reads them): 148 of 151 layers resolve every area
       to a placed control point; the rest are Kubra Dam (no navigation data, so no bots) and the retail
-      Highway Tampa singleplayer 16 layer, which names control points it does not define. Not yet played.
+      Highway Tampa singleplayer 16 layer, which names control points it does not define.
+      v9: on the phone the bots then spawned at 32/64 but could not move. The shipped AIPathFinding
+      navigation data covers only the 16-player area, and the 32/64 conquest layouts reach far outside it
+      (regenerating it needs the Windows BF2 Editor). 32/64-player bot layers now copy the level's
+      16-player bot layout (sp1/16 or gpm_coop/16 with DICE's areas; conquest 16 with its own or generated
+      areas otherwise), so more bots play the area they can move in. Generated areas are written on layer
+      1, because AIStrategicObjectManager::addNeighbour links areas only within one layer. Checked offline
+      on every level archive (Java and Python): 82 of 96 bot layers copy a hand-made 16-player layout,
+      4 keep DICE's 32-player areas (Taraba Quarry, Zatar Wetlands), 8 use conquest 16 with generated
+      areas (Highway Tampa, Mashtuur City), Kubra Dam has no navigation data; a second pass changes nothing.
 - [x] Bot count and skill: the launcher writes the documented override block into mods/bf2/AI/AIDefault.ai
       (aiSettings.overrideMenuSettings 1, setMaxNBots, maxBotsIncludeHumans 0, setBotSkill) and
       sv.coopBotCount/Difficulty (tools/bot_settings.py on a PC). Without the override, singleplayer at 16

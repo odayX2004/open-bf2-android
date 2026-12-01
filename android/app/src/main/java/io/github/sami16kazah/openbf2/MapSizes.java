@@ -33,11 +33,18 @@ import java.util.zip.ZipFile;
  * generated 32/64 layer (and the few generated co-op 16 ones) had no areas and its bots never spawned. A v7
  * pass replaces what an earlier version generated (the areas files carry {@link #GENERATED}) and the empty
  * layouts some levels ship for sizes they never had (Dragon Valley, Highway Tampa: no control points).
+ * <p>
+ * v9: bots could not move at 32/64 players. The shipped navigation data (AIPathFinding) covers only the
+ * 16-player area, and the 32/64 conquest layouts reach far outside it. 32/64-player bot layers (singleplayer
+ * and co-op) now copy the level's 16-player bot layout with DICE's own areas, so more bots play the area they
+ * can move in (the community "64 SP" packs do the same). Generated areas remain only for levels without a
+ * usable 16-player bot layout; they all go on layer 1, because the engine links neighbours only within one
+ * layer (AIStrategicObjectManager::addNeighbour).
  */
 final class MapSizes {
     interface Progress { void report(String message); }
 
-    private static final String DONE = ".mapsizes-v7";
+    private static final String DONE = ".mapsizes-v9";
     /** The line every generated areas file carries: such a file is ours to regenerate. */
     static final String GENERATED = "generated from the control points (OpenBF2 Android port)";
     private static final String[] SIZES = {"16", "32", "64"};
@@ -114,20 +121,40 @@ final class MapSizes {
                     String oldAreas = names.get(areasName.toLowerCase(Locale.ROOT));
                     byte[] oldObjectData = oldObjects != null ? read(z, oldObjects) : null;
                     byte[] oldAreaData = oldAreas != null ? read(z, oldAreas) : null;
-                    // a layout without control points is an empty placeholder: the conquest copy replaces it
+                    // a layout without control points is an empty placeholder (Dragon Valley, Highway Tampa)
                     final boolean stub = oldObjectData != null && !hasControlPoints(oldObjectData);
-                    final boolean keepObjects = oldObjectData != null && !stub;
-                    final boolean keepAreas = oldAreaData != null && !stub && !generated(oldAreaData);
-                    if (keepObjects && keepAreas) { listed = true; continue; }   // shipped, or already right
-                    byte[] layout = keepObjects ? oldObjectData : objects;
-                    byte[] areas = keepAreas ? oldAreaData
-                            : !keepObjects && retailAreas ? cqAreaData : strategicAreas(layout);
-                    if (areas == null) continue;               // no usable layer of this size: left as it was
-                    // our own output that is already what this version writes stays (a second pass is a no-op)
-                    final boolean sameAreas = oldAreaData != null && java.util.Arrays.equals(oldAreaData, areas);
+                    // an earlier version copied the conquest layout here, and generated its areas
+                    final boolean ourObjects = oldObjectData != null && java.util.Arrays.equals(oldObjectData, objects);
+                    final boolean ourAreas = oldAreaData != null && generated(oldAreaData);
+                    byte[] newObjects, newAreas;
+                    if (oldObjectData != null && !stub && !ourObjects) {
+                        // a layout the level ships (or this version's own copy): kept, with its areas
+                        if (oldAreaData != null && !ourAreas) { listed = true; continue; }
+                        newObjects = oldObjectData;
+                        newAreas = strategicAreas(oldObjectData);
+                    } else if (retailAreas) {
+                        newObjects = objects;                  // DICE made bot areas for this conquest size
+                        newAreas = cqAreaData;
+                    } else {
+                        byte[][] bots = botLayout16(z, names, mode, size);
+                        if (bots != null) {
+                            // the shipped navigation data (AIPathFinding) covers only the 16-player area:
+                            // outside it bots cannot find a path and stand still. 32/64-player bot games
+                            // therefore play the 16-player bot layout, DICE's areas included, with more bots.
+                            newObjects = bots[0];
+                            newAreas = bots[1];
+                        } else {
+                            newObjects = objects;              // no bot layout to use: generated areas
+                            newAreas = strategicAreas(objects);
+                        }
+                    }
+                    if (newAreas == null) continue;            // no usable layer of this size: left as it was
+                    // what this version would write already there stays (a second pass is a no-op)
+                    final boolean sameObjects = oldObjectData != null && java.util.Arrays.equals(oldObjectData, newObjects);
+                    final boolean sameAreas = oldAreaData != null && java.util.Arrays.equals(oldAreaData, newAreas);
                     // a replaced entry leaves the zip directory: the zip readers would see the first of two
-                    if (!keepObjects) { add.put(objectsName, objects); if (oldObjects != null) drop.add(oldObjects.toLowerCase(Locale.ROOT)); }
-                    if (!keepAreas && !sameAreas) { add.put(areasName, areas); if (oldAreas != null) drop.add(oldAreas.toLowerCase(Locale.ROOT)); }
+                    if (!sameObjects) { add.put(objectsName, newObjects); if (oldObjects != null) drop.add(oldObjects.toLowerCase(Locale.ROOT)); }
+                    if (!sameAreas) { add.put(areasName, newAreas); if (oldAreas != null) drop.add(oldAreas.toLowerCase(Locale.ROOT)); }
                     listed = true;
                 }
                 if (listed) sizes.add(size);
@@ -148,6 +175,45 @@ final class MapSizes {
 
     private static boolean generated(byte[] areas) {
         return new String(areas, StandardCharsets.ISO_8859_1).contains(GENERATED);
+    }
+
+    private static final Pattern AREA_ID = Pattern.compile("createFromControlPoint\\s+\\S+\\s+(-?\\d+)", Pattern.CASE_INSENSITIVE);
+
+    /** The level's 16-player bot layout to play at 32/64 players: {objects, areas} of singleplayer sp1/16 or
+     *  co-op gpm_coop/16 (co-op first for co-op), when it ships hand-made areas that all name control points
+     *  of that layout; null when there is none. Never the layer being written itself. */
+    private static byte[][] botLayout16(ZipFile z, Map<String, String> names, String mode, String size) throws Exception {
+        String[] order = mode.equals("gpm_coop") ? new String[] {"gpm_coop", "sp1"} : new String[] {"sp1", "gpm_coop"};
+        for (String from : order) {
+            if (from.equals(mode) && size.equals("16")) continue;
+            String o = names.get("gamemodes/" + from + "/16/gameplayobjects.con"), a = names.get("gamemodes/" + from + "/16/ai/strategicareas.ai");
+            if (o == null || a == null) continue;
+            byte[] objects = read(z, o), areas = read(z, a);
+            if (!generated(areas) && hasControlPoints(objects) && resolves(objects, areas)) return new byte[][] {objects, areas};
+        }
+        // no hand-made 16-player bot layer: conquest's 16-player layout, which lies inside the navigation data
+        // too, with its own areas when they hold, otherwise generated ones
+        String o = names.get("gamemodes/gpm_cq/16/gameplayobjects.con");
+        if (o == null || size.equals("16")) return null;
+        byte[] objects = read(z, o);
+        String a = names.get("gamemodes/gpm_cq/16/ai/strategicareas.ai");
+        byte[] areas = a != null ? read(z, a) : null;
+        if (areas == null || generated(areas) || !resolves(objects, areas)) areas = strategicAreas(objects);
+        return areas != null ? new byte[][] {objects, areas} : null;
+    }
+
+    /** Every control-point area names a control point the layout defines, and there is at least one area. */
+    private static boolean resolves(byte[] objects, byte[] areas) {
+        java.util.Collection<Integer> ids =
+                controlPointIds(new String(objects, StandardCharsets.ISO_8859_1).replace("\r", "")).values();
+        String text = new String(areas, StandardCharsets.ISO_8859_1);
+        Matcher m = AREA_ID.matcher(text);
+        boolean any = false;
+        while (m.find()) {
+            if (!ids.contains(Integer.parseInt(m.group(1)))) return false;
+            any = true;
+        }
+        return any || text.toLowerCase(Locale.ROOT).contains("aistrategicarea.create ");
     }
 
     private static boolean hasControlPoints(byte[] objects) {
@@ -232,8 +298,10 @@ final class MapSizes {
         }
         StringBuilder out = new StringBuilder("rem *** Create strategic areas ***\r\nrem generated from the control points (OpenBF2 Android port)\r\n");
         for (int i = 0; i < n; i++)
+            // AIStrategicObjectManager::addNeighbour drops edges whose areas have different layer
+            // tags; keep every generated area in a mode on layer 1 so 32/64 graphs stay connected.
             out.append("aiStrategicArea.createFromControlPoint ").append(names.get(i)).append(' ').append(ids.get(i))
-               .append(" 50\r\naiStrategicArea.layer ").append(layers.get(i)).append("\r\n\r\n");
+               .append(" 50\r\naiStrategicArea.layer 1\r\n\r\n");
         for (int i = 0; i < n; i++) {
             double[] p = at.get(i);
             String pos = fmt(p[0]) + "/" + fmt(p[1]) + "/" + fmt(p[2]);

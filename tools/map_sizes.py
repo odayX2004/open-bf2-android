@@ -14,6 +14,11 @@ of every generated layer never spawned. A v7 run replaces what an earlier versio
 with GENERATED in them) and layouts without control points (the stubs some levels ship), rewriting
 server.zip without the old entries (the engine reads the first entry of a name).
 
+v9: the shipped navigation data (AIPathFinding) covers only the 16-player area, so bots could not move on
+the 32/64 conquest layouts. 32/64-player bot layers now copy the level's 16-player bot layout (DICE's areas)
+and more bots play the area they can move in. Generated areas (all on layer 1: the engine links neighbours
+only within one layer) remain only for levels without one.
+
     tools/map_sizes.py out/content
 """
 import re
@@ -22,7 +27,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-MARK = ".mapsizes-v7"
+MARK = ".mapsizes-v9"
 GENERATED = b"generated from the control points (OpenBF2 Android port)"
 SP = {"32": "sp2", "64": "sp3"}          # sp1 (16) ships with the game
 MAPTYPE = re.compile(r"<maptype([^>]*)>(.*?)</maptype>", re.S)
@@ -77,8 +82,9 @@ def strategic_areas(objects):
         for q in sorted((q for q in points if q is not p), key=lambda q: dist(p, q))[:2]:
             links[p[0]].add(q[0]); links[q[0]].add(p[0])
     out = ["rem *** Create strategic areas ***", "rem generated from the control points (OpenBF2 Android port)"]
-    for name, _, layer, cp in points:
-        out += [f"aiStrategicArea.createFromControlPoint {name} {cp} 50", f"aiStrategicArea.layer {layer}", ""]
+    for name, _, _layer, cp in points:
+        # AIStrategicObjectManager::addNeighbour drops links between differing layers; use layer 1.
+        out += [f"aiStrategicArea.createFromControlPoint {name} {cp} 50", "aiStrategicArea.layer 1", ""]
     for name, (x, y, z), _, _ in points:
         out.append(f"aiStrategicArea.setActive {name}")
         out += [f"AIStrategicArea.addNeighbour {n}" for n in sorted(links[name])]
@@ -100,6 +106,40 @@ def mode_block(text, mode):
 
 def has_control_points(objects):
     return re.search(rb"ObjectTemplate\.create\s+ControlPoint\s+\S", objects) is not None
+
+
+def resolves(objects, areas):
+    """Every control-point area names a control point the layout defines, and there is at least one area."""
+    ids = set(control_point_ids(objects.decode("latin-1").replace("\r", "")).values())
+    text = areas.decode("latin-1")
+    found = [int(i) for i in re.findall(r"createFromControlPoint\s+\S+\s+(-?\d+)", text, re.I)]
+    if any(i not in ids for i in found):
+        return False
+    return bool(found) or "aistrategicarea.create " in text.lower()
+
+
+def bot_layout16(z, names, mode, size):
+    """The 16-player bot layout to play at 32/64 players: (objects, areas) of sp1/16 or gpm_coop/16 (co-op first
+    for co-op) when its hand-made areas all name its control points; else conquest's 16-player layout with its
+    own areas when they hold, otherwise generated ones. Never the layer being written itself."""
+    for src in (("gpm_coop", "sp1") if mode == "gpm_coop" else ("sp1", "gpm_coop")):
+        if src == mode and size == "16":
+            continue
+        o, a = names.get(f"gamemodes/{src}/16/gameplayobjects.con"), names.get(f"gamemodes/{src}/16/ai/strategicareas.ai")
+        if not o or not a:
+            continue
+        objects, areas = z.read(o), z.read(a)
+        if GENERATED not in areas and has_control_points(objects) and resolves(objects, areas):
+            return objects, areas
+    o = names.get("gamemodes/gpm_cq/16/gameplayobjects.con")
+    if not o or size == "16":
+        return None
+    objects = z.read(o)
+    a = names.get("gamemodes/gpm_cq/16/ai/strategicareas.ai")
+    areas = z.read(a) if a else None
+    if areas is None or GENERATED in areas or not resolves(objects, areas):
+        areas = strategic_areas(objects)
+    return (objects, areas) if areas else None
 
 
 def level(path):
@@ -130,23 +170,31 @@ def level(path):
                 old_objects, old_areas = names.get(target_objects.lower()), names.get(target_areas.lower())
                 old_object_data = z.read(old_objects) if old_objects else None
                 old_area_data = z.read(old_areas) if old_areas else None
-                # a layout without control points is an empty placeholder: the conquest copy replaces it
+                # a layout without control points is an empty placeholder (Dragon Valley, Highway Tampa)
                 stub = old_object_data is not None and not has_control_points(old_object_data)
-                keep_objects = old_object_data is not None and not stub
-                keep_areas = old_area_data is not None and not stub and GENERATED not in old_area_data
-                if keep_objects and keep_areas:   # shipped, or already right
-                    listed = True
-                    continue
-                layout = old_object_data if keep_objects else object_data
-                new_areas = old_area_data if keep_areas else \
-                    cq_areas if (not keep_objects and retail_areas) else strategic_areas(layout)
+                # an earlier version copied the conquest layout here, and generated its areas
+                our_objects = old_object_data is not None and old_object_data == object_data
+                our_areas = old_area_data is not None and GENERATED in old_area_data
+                if old_object_data is not None and not stub and not our_objects:
+                    # a layout the level ships (or this version's own copy): kept, with its areas
+                    if old_area_data is not None and not our_areas:
+                        listed = True
+                        continue
+                    new_objects, new_areas = old_object_data, strategic_areas(old_object_data)
+                elif retail_areas:
+                    new_objects, new_areas = object_data, cq_areas   # DICE made bot areas for this size
+                else:
+                    # the shipped navigation data covers only the 16-player area: 32/64-player bot games play
+                    # the 16-player bot layout with more bots (generated areas only as the last resort)
+                    bots = bot_layout16(z, names, mode, size)
+                    new_objects, new_areas = bots if bots else (object_data, strategic_areas(object_data))
                 if new_areas is None:             # no usable layer of this size: left as it was
                     continue
-                if not keep_objects:
-                    add[target_objects] = object_data
+                if new_objects != old_object_data:
+                    add[target_objects] = new_objects
                     if old_objects:
                         drop.add(old_objects.lower())
-                if not keep_areas and new_areas != old_area_data:   # our own current output stays
+                if new_areas != old_area_data:    # what this version writes already there stays
                     add[target_areas] = new_areas
                     if old_areas:
                         drop.add(old_areas.lower())

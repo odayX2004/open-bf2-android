@@ -176,6 +176,7 @@ public class FpsPad extends View {
     private int fpsC0;
 
     // controls state
+    private long skydiveSince;
     private boolean drawerOpen, scoreLatched, crouchLatch, rclickArmed, sprintBlocked;
     private int lock = LOCK_NONE;
     private Track stick, fanTrack, chipsTrack;
@@ -339,7 +340,7 @@ public class FpsPad extends View {
         if (controlMap == 4) return driver ? BOAT : GUNNER;
         int seatCount = (pw >>> 20) & 15, vtype = (cw >>> 16) & 15;
         // aircraft gunners use the land map; stationary TOW/AA/MG have a single seat
-        if (!driver || seatCount <= 1 || air()) return GUNNER;
+        if (!driver || air() || (seatCount <= 1 && vtype == 15)) return GUNNER;
         // the jeep driver's fire weapon is only the horn
         boolean gun = bit(pw, 9) && vtype != 3 && (bit(pw, 10) || bit(pw, 11) || vtype == 0 || vtype == 1 || vtype == 5);
         return gun ? TANK : CAR;
@@ -378,7 +379,10 @@ public class FpsPad extends View {
     private void poll() {
         now = SystemClock.uptimeMillis();
         measureFps();
-        int target = !inGame ? MODE_MENU : hudMode >= 0 && !isRose(hudMode) ? MODE_HUD : MODE_PLAY;
+        // HUD mode 0 with the pointer on is the game HUD itself (an attack helicopter's co-gunner keeps it
+        // on); it is a clickable screen only while the scoreboard is held open
+        boolean screen = (hudMode > 0 || (hudMode == 0 && scoreLatched)) && !isRose(hudMode);
+        int target = !inGame ? MODE_MENU : screen ? MODE_HUD : MODE_PLAY;
         if (target != mode) {
             // menus and HUD screens release everything; play starts fresh
             releaseAll(false);
@@ -394,8 +398,12 @@ public class FpsPad extends View {
                 changeSituation(s);
             } else if (s == sit) {
                 pendingSit = 0;
-            } else if (s == SKYDIVE || s == DEAD) {
-                changeSituation(s);              // the parachute and death cannot wait
+            } else if (s == DEAD) {
+                changeSituation(s);              // death cannot wait
+            } else if (s == SKYDIVE) {
+                // the engine flags any fall faster than 10 m/s; a real dive lasts, a roof jump does not
+                if (pendingSit != SKYDIVE) { pendingSit = SKYDIVE; pendingCount = 1; skydiveSince = now; }
+                else if (now - skydiveSince >= 400) changeSituation(s);
             } else if (s == pendingSit) {
                 if (++pendingCount >= 2) changeSituation(s);
             } else {
@@ -469,6 +477,7 @@ public class FpsPad extends View {
             boolean left = t.x0 < ZONE_X * w && t.y0 > BAR_Y * h && sit != SKYDIVE;
             if (left && stickMode() != SM_NONE && stick == null) {
                 t.kind = T_STICK;
+                t.drag = D_NONE;                 // a gunner's second aim area must not keep aiming
                 stick = t;
                 t.ax = t.x;
                 t.ay = t.y;
@@ -630,7 +639,10 @@ public class FpsPad extends View {
             GameActivity.keyUp(k.code);
         }
         // sprinting lowers the weapon and ends a zoom: the AIM wish follows
-        if (down && k.code == SHIFT && sit == FOOT) aimWish = zoomed;
+        if (down && k.code == SHIFT && sit == FOOT) {
+            aimWish = zoomed;
+            lastFirePress = 0;                           // the zoom sprint drops is not re-zoomed
+        }
         invalidate();
     }
 
@@ -1420,6 +1432,7 @@ public class FpsPad extends View {
             if (y <= BAR_Y * h) return;                  // the top bar's strip and BF2's chat lines
             if (stickMode() != SM_NONE) stickDown(t);
             else if (sit == GUNNER || sit == PASSENGER) zone(t, rightDrag());   // a second aim area
+            else zone(t, D_NONE);                        // becomes the stick when the situation has one
             return;
         }
         zone(t, rightDrag());
