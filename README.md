@@ -26,6 +26,7 @@ Status: work in progress. No APK yet. Progress is tracked in [docs/gles-backend.
   Wake Island 2007, Operation Blue Pearl, Iron Gator and Leviathan, which shipped without it).
 - Touch controls while playing (stick, look, fire/aim/jump/crouch/prone/reload/vehicle/weapon buttons);
   touch is the mouse in the menus; a KEYS button opens the keyboard.
+- Voice chat plays other players but does not record: the app has no microphone permission.
 - Log for bug reports: Android/data/io.github.sami16kazah.openbf2/files/openbf2.log
 
 ## Game data

@@ -110,6 +110,27 @@ index a74642ee..871a684b 100644
      add_subdirectory(Code/Tests/linux_host)
      add_subdirectory(Code/Tests/native_host)
      add_subdirectory(Code/Tests/linux_audio)
+diff --git a/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c b/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c
+index 7a036638..1d1854a0 100644
+--- a/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c
++++ b/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c
+@@ -306,6 +306,16 @@ GVDevice gviHardwareNewDevice(GVDeviceID id, GVDeviceType type)
+        || !((id == GVI_DEFAULT_PLAYBACK && type == GV_PLAYBACK)
+             || (id == GVI_DEFAULT_CAPTURE && type == GV_CAPTURE)))
+         return NULL;
++#if defined(__ANDROID__)
++    /* [CHOSEN, not recovered] Android port: the app does not hold the microphone permission, and
++       SDL asks for it when a recording device opens. The request leaves the game for the system's
++       permission screen, which loses the full-screen device mid-load; voice chat stays listen-only. */
++    if(type == GV_CAPTURE)
++    {
++        fprintf(stderr, "Voice2 SDL: no microphone on Android; voice chat plays but does not record\n");
++        return NULL;
++    }
++#endif
+     device = gviNewDevice(id, GVHardwareSDL, type, sizeof(GVISDLData));
+     if(!device)
+         return NULL;
 diff --git a/Code/BF2/External/GameSpy/common/linux/gsThreadLinux.c b/Code/BF2/External/GameSpy/common/linux/gsThreadLinux.c
 index d5656dcf..fff3d344 100644
 --- a/Code/BF2/External/GameSpy/common/linux/gsThreadLinux.c
@@ -889,6 +910,36 @@ index c68095c8..f1144c2e 100644
  #else
      // [CHOSEN, not recovered] The native CRT spells the same conversion gcvt.
      return std::string(::gcvt(static_cast<double>(value), 12, buffer));
+diff --git a/Code/BF2/RendDX9/ShaderManager.cpp b/Code/BF2/RendDX9/ShaderManager.cpp
+index e4626da1..822923f1 100644
+--- a/Code/BF2/RendDX9/ShaderManager.cpp
++++ b/Code/BF2/RendDX9/ShaderManager.cpp
+@@ -579,10 +579,14 @@ inline ShaderManager* smFromListener(void* listener)
+ }
+ 
+ // PE 0x10022B90 / 0x10022CE0: each generated effect owns the map at retail +0x9C.
++// [CHOSEN, not recovered] Android port: an effect whose compile failed (the retail retry dialog
++// answered Cancel) stays cached without an ID3DXEffect. Retail calls through it unguarded and a
++// device loss (Alt-Tab, or on a phone any trip away from the game) then crashes; it is skipped.
+ void forEachSubEffect(DiceEffect* object, EffectDeviceNotifyFn notify)
+ {
+     for (const auto& node : object->effects)
+-        (node.second.first->*notify)();
++        if (node.second.first)
++            (node.second.first->*notify)();
+ }
+ 
+ void forEachShaderManagerEffect(ShaderManager* sm, EffectDeviceNotifyFn notify)
+@@ -592,7 +596,8 @@ void forEachShaderManagerEffect(ShaderManager* sm, EffectDeviceNotifyFn notify)
+     {
+         ID3DXEffect* const d3dx = static_cast<ID3DXEffect*>(
+             effectD3dxHandle(node->second));                                    // wrapper+0x08
+-        (d3dx->*notify)();
++        if (d3dx)
++            (d3dx->*notify)();
+     }
+     for (std::map<std::string, DiceEffect*>::iterator node = sm->map48.begin();
+          node != sm->map48.end(); ++node)
 diff --git a/Code/BF2/RendDX9/VideoOptions.cpp b/Code/BF2/RendDX9/VideoOptions.cpp
 index 9e7a3155..16cd6af4 100644
 --- a/Code/BF2/RendDX9/VideoOptions.cpp

@@ -1,6 +1,40 @@
---- profiles/mojoshader_profile_glsl.c	2026-11-30 20:44:55.702283766 +0100
-+++ profiles/mojoshader_profile_glsl.c	2026-11-30 20:44:55.747780781 +0100
-@@ -1801,7 +1801,26 @@
+--- profiles/mojoshader_profile_glsl.c
++++ profiles/mojoshader_profile_glsl.c
+@@ -301,13 +301,10 @@
+             break;
+ 
+         case SRCMOD_DZ:
+-            fail(ctx, "SRCMOD_DZ unsupported"); return buf; // !!! FIXME
+-            postmod_str = "_dz";
+-            break;
+-
+         case SRCMOD_DW:
+-            fail(ctx, "SRCMOD_DW unsupported"); return buf; // !!! FIXME
+-            postmod_str = "_dw";
++            // [CHOSEN, not recovered] OpenBF2 Android port (the Metal profile's SM1.4 projection):
++            // ps_1_4 texld/texcrd t#_dz / t#_dw divide the coordinate by its z / w before use.
++            premod_str = "(";
+             break;
+ 
+         case SRCMOD_ABSNEGATE:
+@@ -411,10 +408,14 @@
+         return buf;
+     } // if
+ 
+-    snprintf(buf, buflen, "%s%s%s%s%s%s%s%s%s",
++    char projection[96] = { '\0' };
++    if (arg->src_mod == SRCMOD_DZ || arg->src_mod == SRCMOD_DW)
++        snprintf(projection, sizeof (projection), " / %s.%c)", regtype_str,
++                 arg->src_mod == SRCMOD_DZ ? 'z' : 'w');
++    snprintf(buf, buflen, "%s%s%s%s%s%s%s%s%s%s",
+              premod_str, regtype_str, rel_lbracket, rel_offset,
+              rel_regtype_str, rel_swizzle, rel_rbracket, swiz_str,
+-             postmod_str);
++             postmod_str, projection);
+     // !!! FIXME: make sure the scratch buffer was large enough.
+     return buf;
+ } // make_GLSL_srcarg_string
+@@ -1801,7 +1802,26 @@
      pop_output(ctx);
  } // emit_GLSL_DEFI
  
@@ -28,7 +62,7 @@
  
  void emit_GLSL_TEXKILL(Context *ctx)
  {
-@@ -1854,9 +1873,31 @@
+@@ -1854,9 +1874,31 @@
  
      else if (!shader_version_atleast(ctx, 2, 0))
      {
