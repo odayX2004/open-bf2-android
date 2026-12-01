@@ -546,11 +546,18 @@ index 50859d44..6a4188fb 100644
      }
  
 diff --git a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp b/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
-index 31dc5cbf..2a45ff2f 100644
+index 31dc5cbf..b9a018bf 100644
 --- a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
 +++ b/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
-@@ -266,6 +266,14 @@ void AIStrategicObjectManager::postLoadInitAreas()
+@@ -264,8 +264,21 @@ void AIStrategicObjectManager::postLoadInitAreas()
+         entry = m_strategicAreaMap.erase(entry);
+     }
  
++    // [CHOSEN, not recovered] Port diagnostic: how many areas the bots have on this layer.
++    std::fprintf(stderr, "[AI] %u strategic areas (%u rejected)\n", static_cast<unsigned>(m_strategicAreaMap.size()),
++                 static_cast<unsigned>(rejected.size()));
++    std::fflush(stderr);
++
      if (!rejected.empty())
      {
 +        // [CHOSEN, not recovered] Diagnostic only: with no area left the strategic AI skips its update
@@ -623,11 +630,376 @@ index dfa5812e..0fa52cf9 100644
          message(FATAL_ERROR
              "dice_py/linux: pyconfig.h here is configure's output for Linux x86-64 (LP64, "
              "little-endian, 16-byte fpos_t); this is ${CMAKE_SYSTEM_PROCESSOR} with "
+diff --git a/Code/BF2/Game/GameLogic/GameLogic.cpp b/Code/BF2/Game/GameLogic/GameLogic.cpp
+index ecc8820c..4b22fa54 100644
+--- a/Code/BF2/Game/GameLogic/GameLogic.cpp
++++ b/Code/BF2/Game/GameLogic/GameLogic.cpp
+@@ -569,6 +569,16 @@ bool GameLogic::load(const std::string& levelPath)
+         }
+     }
+     game->setCurrentMapSize(chosenSize);                       // +0x104
++    {
++        // [CHOSEN, not recovered] Port diagnostic: the layer this level plays and the layers it has,
++        // for bug reports from phones. Reads only.
++        std::string layers;
++        for (unsigned i = 0; i < found.size(); ++i)
++            layers += formatString(i ? " %d" : "%d", found[i]);
++        std::fprintf(stderr, "[level] %s%s%d (players %d; layers: %s; bots %s)\n", levelPath.c_str(),
++                     modeDir.c_str(), chosenSize, maxPlayers, layers.empty() ? "none" : layers.c_str(),
++                     ai::g_aiInstance && ai::aiInstance()->isBotsGame() ? "yes" : "no");
++    }
+     settings->stringSet(std::string("GLGameLevelPath"), levelPath);
+ 
+     // stats, sun, and the first scripted phase (0x80CEC4A-0x80CEE12)
 diff --git a/Code/BF2/Game/GameLogic/ServerGameLogic.cpp b/Code/BF2/Game/GameLogic/ServerGameLogic.cpp
-index 88923cef..7d4dd56d 100644
+index 88923cef..57fe3c9f 100644
 --- a/Code/BF2/Game/GameLogic/ServerGameLogic.cpp
 +++ b/Code/BF2/Game/GameLogic/ServerGameLogic.cpp
-@@ -317,6 +317,10 @@ ServerGameLogic::ServerGameLogic()
+@@ -147,6 +147,343 @@ static_assert(sizeof(AiPlayerExitPayload) == 8, "retail AI exit payload");
+ static_assert(sizeof(AiPlayerVehiclePayload) == 12, "retail AI vehicle payload");
+ #endif
+ 
++// [CHOSEN, not recovered] Port diagnostic: "[bots]" lines on stderr, which the Android and iOS apps
++// write to the log file a player sends with a bug report (on a phone the log is the only view into a
++// game). It reads game state and changes nothing: no writes outside this block and no rand() (a spawn
++// group's getSpawnPoint draws one, so only getActive is asked). Event lines are capped per round; a
++// summary follows every 20 s of play.
++struct BotTrack
++{
++    BotTrack() : alive(false), down(false), lastPosValid(false), spawnTick(0), outside(0.0f), refusal(0)
++    {
++        spawnPos.x = spawnPos.y = spawnPos.z = 0.0f;
++        pos = lastPos = spawnPos;
++    }
++    bool alive;               // at the last poll
++    bool down;                // man down at the last poll
++    bool lastPosValid;        // lastPos belongs to this life
++    unsigned int spawnTick;
++    Vec3 spawnPos;
++    Vec3 pos;                 // at the last poll while up
++    Vec3 lastPos;             // at the last summary
++    float outside;            // seconds outside the combat area at the last poll
++    const char* refusal;      // the last spawn refusal logged, until the next spawn
++};
++
++struct BotLog
++{
++    std::map<int, BotTrack> tracks;   // by player id, cleared each round
++    unsigned int roundTick;
++    unsigned int nextSummary;
++    int events;
++    int spawns, downs, deaths, revives, refused;
++    bool waitLogged, noBotsLogged;
++};
++BotLog g_botLog;
++
++const int kBotEventCap = 300;
++const unsigned int kBotSummaryTicks = 600;   // 20 s at 30 ticks per second
++
++unsigned int botLogTick()
++{
++    return static_cast<unsigned int>(WorldPref::getTickCount());
++}
++
++void botLogReset()
++{
++    g_botLog.tracks.clear();
++    g_botLog.roundTick = botLogTick();
++    g_botLog.nextSummary = g_botLog.roundTick + 300;   // the first summary 10 s into the round
++    g_botLog.events = 0;
++    g_botLog.spawns = g_botLog.downs = g_botLog.deaths = g_botLog.revives = g_botLog.refused = 0;
++    g_botLog.waitLogged = g_botLog.noBotsLogged = false;
++}
++
++// Counts an event line; false once the round's cap is reached.
++bool botLogEvent()
++{
++    if (g_botLog.events > kBotEventCap)
++        return false;
++    if (++g_botLog.events > kBotEventCap)
++    {
++        std::fprintf(stderr, "[bots] %d events this round: only the summaries from here\n", kBotEventCap);
++        return false;
++    }
++    return true;
++}
++
++const char* botLogTemplate(const world::IObject* object)
++{
++    if (!object)
++        return "nothing";
++    const world::IObjectTemplate* const objectTemplate =
++        world::object_detail::LayoutAccess::objectTemplate(object);
++    return objectTemplate ? objectTemplate->getName().c_str() : "?";
++}
++
++bool botLogPosition(world::IPlayer* player, Vec3& out)
++{
++    world::IObject* const vehicle = player->getVehicle();
++    if (!vehicle)
++        return false;
++    out = vehicle->getAbsolutePosition();
++    return true;
++}
++
++float botLogDistance(const Vec3& a, const Vec3& b)
++{
++    const float dx = a.x - b.x;
++    const float dy = a.y - b.y;
++    const float dz = a.z - b.z;
++    return std::sqrt(dx * dx + dy * dy + dz * dz);
++}
++
++// What the soldier's armor last recorded: who hit it, with what, and the health left.
++void botLogHit(world::IPlayer* player, char* out, std::size_t size)
++{
++    world::IArmorGLComp* armor = 0;
++    for (world::IObject* o = player->getDefaultVehicle(); o && !armor; o = o->getParent())
++        armor = static_cast<world::IArmorGLComp*>(world::object_detail::LayoutAccess::armorComponent(o));
++    if (!armor)
++    {
++        std::snprintf(out, size, "no armor");
++        return;
++    }
++    world::IPlayer* const by = armor->getLastHitPlayer();
++    std::snprintf(out, size, "last hit by %s%s with %s, health %.0f of %.0f",
++                  by ? by->getName().c_str() : "nobody",
++                  by == player ? " (self)" : by && by->getTeam() == player->getTeam() ? " (own team)" : "",
++                  botLogTemplate(armor->getLastHitWeapon()), armor->getHitPoints(), armor->getMaxHitPoints());
++}
++
++// Singleplayer's first spawn wave: bots wait until a human has spawned.
++void botLogWaiting()
++{
++    if (g_botLog.waitLogged)
++        return;
++    g_botLog.waitLogged = true;
++    std::fprintf(stderr, "[bots] the bots wait until a player has spawned (first spawn wave, UseAI)\n");
++}
++
++// A bot's spawn that spawnPlayer refused; each bot's reason is logged once until it spawns.
++void botLogRefused(world::IPlayer* player, const char* why)
++{
++    if (!player->getIsAIPlayer())
++        return;
++    ++g_botLog.refused;
++    BotTrack& track = g_botLog.tracks[player->getId()];
++    if (track.refusal == why)
++        return;
++    track.refusal = why;
++    if (botLogEvent())
++        std::fprintf(stderr, "[bots] cannot spawn %s (team %d, spawn group %d): %s\n",
++                     player->getName().c_str(), player->getTeam(), player->getSpawnGroup(), why);
++}
++
++void botLogSpawned(world::IPlayer* player, const Vec3& position, const world::IObjectTemplate* soldier)
++{
++    if (!player->getIsAIPlayer())
++        return;
++    ++g_botLog.spawns;
++    BotTrack& track = g_botLog.tracks[player->getId()];
++    track.spawnTick = botLogTick();
++    track.spawnPos = track.pos = track.lastPos = position;
++    track.lastPosValid = true;
++    track.outside = 0.0f;
++    track.refusal = 0;
++    if (botLogEvent())
++        std::fprintf(stderr, "[bots] spawn %s team %d kit %d spawn group %d at (%.0f, %.0f, %.0f) as %s\n",
++                     player->getName().c_str(), player->getTeam(), player->getKit(),
++                     player->getSpawnGroup(), position.x, position.y, position.z,
++                     soldier ? soldier->getName().c_str() : "?");
++}
++
++// The summary: per team the bots up, down and dead, how many moved since the last summary, the
++// spawn groups open to bots, and the events since the last summary.
++void botLogSummary(unsigned int tick, unsigned int tickets1, unsigned int tickets2)
++{
++    struct Count { int bots, up, down, dead, noGroup, moved, stuck, outside; };
++    Count count[3] = {};
++    int humans = 0, humansUp = 0;
++    char stuck[320];
++    int stuckLength = 0, stuckShown = 0;
++    stuck[0] = 0;
++
++    const std::list<world::IPlayer*>& players = world::playerManager->getPlayers();
++    for (std::list<world::IPlayer*>::const_iterator it = players.begin(); it != players.end(); ++it)
++    {
++        world::IPlayer* const player = *it;
++        const bool alive = player->getIsAlive();
++        const bool down = alive && player->getIsManDown();
++        if (!player->getIsAIPlayer())
++        {
++            ++humans;
++            if (alive && !down)
++                ++humansUp;
++            continue;
++        }
++        const int team = player->getTeam() == 1 || player->getTeam() == 2 ? player->getTeam() : 0;
++        Count& k = count[team];
++        ++k.bots;
++        if (!alive)
++        {
++            ++k.dead;
++            if (player->getSpawnGroup() <= 0)
++                ++k.noGroup;
++            continue;
++        }
++        if (down)
++        {
++            ++k.down;
++            continue;
++        }
++        ++k.up;
++        if (player->getTimeOutSideWorld() > 0.0f)
++            ++k.outside;
++        BotTrack& track = g_botLog.tracks[player->getId()];
++        Vec3 position;
++        if (!botLogPosition(player, position))
++            continue;
++        if (track.lastPosValid && tick - track.spawnTick >= 300)   // alive for 10 s at least
++        {
++            if (botLogDistance(position, track.lastPos) >= 3.0f)
++                ++k.moved;
++            else
++            {
++                ++k.stuck;
++                if (stuckShown < 4 && stuckLength < 240)
++                {
++                    stuckLength += std::snprintf(stuck + stuckLength, sizeof(stuck) - stuckLength,
++                                                 "%s%s at (%.0f, %.0f, %.0f) in %s", stuckShown ? ", " : "",
++                                                 player->getName().c_str(), position.x, position.y,
++                                                 position.z, botLogTemplate(player->getVehicle()));
++                    ++stuckShown;
++                }
++            }
++        }
++        track.lastPos = position;
++        track.lastPosValid = true;
++    }
++
++    if (count[0].bots + count[1].bots + count[2].bots == 0)
++    {
++        if (!g_botLog.noBotsLogged)
++            std::fprintf(stderr, "[bots] no bots in this game (%d players)\n", humans);
++        g_botLog.noBotsLogged = true;
++        return;
++    }
++
++    int groups[3] = {}, botGroups[3] = {};
++    if (spawnManager)
++    {
++        const std::map<int, ISpawnGroup*>& all = static_cast<SpawnManager*>(spawnManager)->getSpawnGroups();
++        for (std::map<int, ISpawnGroup*>::const_iterator it = all.begin(); it != all.end(); ++it)
++        {
++            ISpawnGroup* const group = it->second;
++            if (!group || (group->getTeam() != 1 && group->getTeam() != 2))
++                continue;
++            ++groups[group->getTeam()];
++            if (group->getActive(true))
++                ++botGroups[group->getTeam()];
++        }
++    }
++
++    char line[900];
++    int length = std::snprintf(line, sizeof(line), "[bots] %.0f s:",
++                               static_cast<float>(tick - g_botLog.roundTick) / 30.0f);
++    const unsigned int tickets[3] = { 0, tickets1, tickets2 };
++    for (int team = 0; team <= 2 && length < static_cast<int>(sizeof(line)); ++team)
++    {
++        const Count& k = count[team];
++        if (team == 0 && !k.bots)
++            continue;
++        length += std::snprintf(line + length, sizeof(line) - length,
++                                " team %d: %d bots, %d up (moved %d, stuck %d, outside the area %d), %d down,"
++                                " %d dead (%d without a spawn group), %u tickets, bot spawn groups %d of %d;",
++                                team, k.bots, k.up, k.moved, k.stuck, k.outside, k.down, k.dead, k.noGroup,
++                                tickets[team], botGroups[team], groups[team]);
++    }
++    if (length < static_cast<int>(sizeof(line)))
++        std::snprintf(line + length, sizeof(line) - length,
++                      " humans %d (%d up); since the last: %d spawns, %d down, %d dead, %d revived, %d refused\n",
++                      humans, humansUp, g_botLog.spawns, g_botLog.downs, g_botLog.deaths, g_botLog.revives,
++                      g_botLog.refused);
++    std::fputs(line, stderr);
++    if (stuckShown)
++        std::fprintf(stderr, "[bots] not moving: %s\n", stuck);
++    g_botLog.spawns = g_botLog.downs = g_botLog.deaths = g_botLog.revives = g_botLog.refused = 0;
++}
++
++// Every tick of play: logs each bot whose life ended (man down or dead) or who was revived, then
++// the summary when it is due.
++void botLogPoll(unsigned int tickets1, unsigned int tickets2)
++{
++    const unsigned int tick = botLogTick();
++    const std::list<world::IPlayer*>& players = world::playerManager->getPlayers();
++    for (std::list<world::IPlayer*>::const_iterator it = players.begin(); it != players.end(); ++it)
++    {
++        world::IPlayer* const player = *it;
++        if (!player->getIsAIPlayer())
++            continue;
++        BotTrack& track = g_botLog.tracks[player->getId()];
++        const bool alive = player->getIsAlive();
++        const bool down = alive && player->getIsManDown();
++        const bool up = alive && !down;
++        if (up && !track.alive && track.spawnTick != tick)
++        {
++            // up without a spawnPlayer this tick (another spawn path): start the life here
++            track.spawnTick = tick;
++            if (botLogPosition(player, track.spawnPos))
++            {
++                track.pos = track.lastPos = track.spawnPos;
++                track.lastPosValid = true;
++            }
++        }
++        if (up && track.alive && track.down)
++        {
++            ++g_botLog.revives;
++            if (botLogEvent())
++                std::fprintf(stderr, "[bots] revived %s\n", player->getName().c_str());
++        }
++        else if (!up && track.alive && !track.down)
++        {
++            if (down)
++                ++g_botLog.downs;
++            else
++                ++g_botLog.deaths;
++            if (botLogEvent())
++            {
++                Vec3 position = track.pos;
++                if (down)
++                    botLogPosition(player, position);
++                char hit[200];
++                botLogHit(player, hit, sizeof(hit));
++                std::fprintf(stderr,
++                             "[bots] %s %s after %.1f s at (%.0f, %.0f, %.0f), %.0f m from the spawn%s; %s\n",
++                             down ? "down" : "dead", player->getName().c_str(),
++                             static_cast<float>(tick - track.spawnTick) / 30.0f, position.x, position.y,
++                             position.z, botLogDistance(position, track.spawnPos),
++                             track.outside > 0.0f ? ", outside the combat area" : "", hit);
++            }
++        }
++        else if (!alive && track.alive)
++        {
++            ++g_botLog.deaths;   // man down, then dead: the down line covered it
++        }
++        track.alive = alive;
++        track.down = down;
++        if (up)
++        {
++            botLogPosition(player, track.pos);
++            track.outside = player->getTimeOutSideWorld();
++        }
++    }
++    if (tick >= g_botLog.nextSummary)
++    {
++        g_botLog.nextSummary = tick + kBotSummaryTicks;
++        botLogSummary(tick, tickets1, tickets2);
++    }
++}
+ 
+ } // namespace
+ 
+@@ -317,6 +654,10 @@ ServerGameLogic::ServerGameLogic()
      m_currentLevel          = 0;                     // +0x278
      m_byte269               = false;                 // +0x269
      m_unlockAll             = false;                 // +0x26A
@@ -638,6 +1010,96 @@ index 88923cef..7d4dd56d 100644
      m_byte26B               = false;                 // +0x26B
      m_outputPlayerStats     = false;                 // +0x270
      m_shouldUpdateTicketSystem = false;              // +0x28C
+@@ -576,6 +917,7 @@ void ServerGameLogic::uPlaying(float deltaTime)
+     uPlayingSpawning(deltaTime);
+     world::GameLogicExplosion::serverUpdateExplosionDamage();
+     uPlayingInsideGameArea(deltaTime);
++    botLogPoll(getNumberOfTickets(1), getNumberOfTickets(2));   // [CHOSEN, not recovered] port diagnostic
+ 
+ #if !DEDICATED
+     // BF2.exe 0x4E0A24..0x4E0A4E: rendering workers skip the entire ticket gate.
+@@ -835,6 +1177,7 @@ void ServerGameLogic::uFirstPreGame()
+ void ServerGameLogic::uFirstPlaying()
+ {
+     m_firstPlaying = false;                                                    // +0x1F1
++    botLogReset();                                    // [CHOSEN, not recovered] port diagnostic
+ }
+ 
+ // Starts the end-of-round countdown, adding endDelay on the last round. Expiry
+@@ -2051,7 +2394,10 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
+ #endif
+     }
+     if (refuseBecauseAI)
++    {
++        botLogWaiting();   // [CHOSEN, not recovered] port diagnostic
+         return;
++    }
+ 
+     m_shouldUpdateTicketSystem = true;
+ 
+@@ -2064,7 +2410,10 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
+     world::TeamScore* teamScore =
+         reinterpret_cast<world::ScoreManager*>(world::scoreManager)->getTeamScore(player->getTeam());   // VMT +0x10
+     if (teamScore->m_tickets <= 0)
++    {
++        botLogRefused(player, "no tickets left");   // [CHOSEN, not recovered] port diagnostic
+         return;
++    }
+ 
+     player->allocateFreeCamera();                                       // +0x308
+ 
+@@ -2106,13 +2455,13 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
+     {
+         ISpawnGroup* group = static_cast<SpawnManager*>(spawnManager)
+                                  ->getSpawnGroup(player->getSpawnGroup());   // +0x28
+-        if (!group)                                    { player->setSpawnGroup(0); return; }
+-        if (!group->getActive(player->getIsAIPlayer())) { player->setSpawnGroup(0); return; }   // +0x2C
+-        if (group->getTeam() != player->getTeam())      { player->setSpawnGroup(0); return; }   // +0x1C
++        if (!group)                                    { botLogRefused(player, "the spawn group does not exist"); player->setSpawnGroup(0); return; }
++        if (!group->getActive(player->getIsAIPlayer())) { botLogRefused(player, "the spawn group is closed to bots"); player->setSpawnGroup(0); return; }   // +0x2C
++        if (group->getTeam() != player->getTeam())      { botLogRefused(player, "the spawn group is the other team's"); player->setSpawnGroup(0); return; }   // +0x1C
+         if (group->getSquad() > 0 &&                                                            // +0x24
+-            group->getSquad() != player->getSquadId())  { player->setSpawnGroup(0); return; }   // +0x10C
++            group->getSquad() != player->getSquadId())  { botLogRefused(player, "another squad's spawn group"); player->setSpawnGroup(0); return; }   // +0x10C
+         spawnPoint = group->getSpawnPoint(player->getIsAIPlayer());                              // +0x44
+-        if (!spawnPoint)                               { player->setSpawnGroup(0); return; }
++        if (!spawnPoint)                               { botLogRefused(player, "no spawn point open to bots"); player->setSpawnGroup(0); return; }
+     }
+ 
+     Vec3 rotation; rotation.x = 0.0f; rotation.y = 0.0f; rotation.z = 0.0f;
+@@ -2143,7 +2492,7 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
+     {
+         world::IObject* spawnObject =
+             static_cast<world::IObject*>(spawnPoint->queryInterface(world::IID_IObject));
+-        if (!spawnObject)                                                 { player->setSpawnGroup(0); return; }
++        if (!spawnObject)                                                 { botLogRefused(player, "the spawn point has no object"); player->setSpawnGroup(0); return; }
+ 
+         ISpawnPoint* point = getSpawnPoint(spawnObject);
+         point->getSpawnPosition(position, player->getIsAIPlayer());       // +0x34
+@@ -2152,7 +2501,7 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
+         const float dx = -4000.0f - position.x;
+         const float dy = -4000.0f - position.y;
+         const float dz = -4000.0f - position.z;
+-        if (dx * dx + dy * dy + dz * dz < 0.001f)                         { player->setSpawnGroup(0); return; }
++        if (dx * dx + dy * dy + dz * dz < 0.001f)                         { botLogRefused(player, "the spawn point has no position"); player->setSpawnGroup(0); return; }
+ 
+         rotation = point->getSpawnRotation();                             // +0x38
+ 
+@@ -2170,12 +2519,13 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
+     // build the body
+     world::IObject* body = game->createObjectOnAllClients(soldierTemplate, position, rotation,
+                                                          true, 0, 0);     // IGame +0x78
+-    if (!body)                                                            { player->setSpawnGroup(0); return; }
++    if (!body)                                                            { botLogRefused(player, "the soldier could not be created"); player->setSpawnGroup(0); return; }
+ 
+     body->setName(objectName);
+     player->setFreeCameraEnabled(false);                                  // +0xAC
+     game->enterVehicle(player, body, true);                               // IGame +0xA4
+     player->setIsAlive(true);                                             // +0x68  alive AT last
++    botLogSpawned(player, position, soldierTemplate);   // [CHOSEN, not recovered] port diagnostic
+ 
+     // and the kit at its feet
+     const int kitKey2 = player->getKit() + (player->getTeam() << 8);
 diff --git a/Code/BF2/Game/Main/BF2.cpp b/Code/BF2/Game/Main/BF2.cpp
 index e0a89056..ab4fb70c 100644
 --- a/Code/BF2/Game/Main/BF2.cpp

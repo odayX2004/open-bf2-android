@@ -58,7 +58,11 @@ Status: work in progress. No APK yet. Progress is tracked in [docs/gles-backend.
   press, button size and visibility, the crouch toggle, re-zoom, auto-reload, the forward lock, the left
   FIRE, hints, the flight stick direction and vibration.
 - Voice chat plays other players but does not record: the app has no microphone permission.
-- Log for bug reports: Android/data/io.github.sami16kazah.openbf2/files/openbf2.log
+- Log for bug reports: Android/data/io.github.sami16kazah.openbf2/files/openbf2.log (the run before it
+  is openbf2.prev.log). Besides the engine's own lines it names the layer each level plays
+  (`[level]`), the bots' strategic areas (`[AI]`) and what the bots do (`[bots]`): spawns, refused
+  spawns with the reason, deaths with who hit them and with what, revives, and every 20 s a summary
+  per team (bots up, down and dead, moving or not, tickets, spawn groups open to bots).
 
 ## Game data
 
