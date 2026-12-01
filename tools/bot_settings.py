@@ -15,8 +15,13 @@ BEGIN, END = "rem [OpenBF2 Android: bot settings]", "rem [/OpenBF2 Android: bot 
 
 
 def apply(game, bots, skill):
-    game = Path(game)
-    ai = game / "mods/bf2/AI/AIDefault.ai"
+    for mod in sorted(Path(game, "mods").iterdir()):     # bf2 and xpack (Special Forces) alike
+        if (mod / "AI/AIDefault.ai").is_file():
+            apply_mod(mod, bots, skill)
+
+
+def apply_mod(mod, bots, skill):
+    ai = mod / "AI/AIDefault.ai"
     text = ai.read_text(encoding="latin-1").replace("\r\n", "\n")
     text = re.sub(re.escape(BEGIN) + r".*?" + re.escape(END) + r"\n?", "", text, flags=re.S)
     block = (f"{BEGIN}\naiSettings.overrideMenuSettings 1\naiSettings.setMaxNBots {bots}\n"
@@ -24,7 +29,9 @@ def apply(game, bots, skill):
     # after the stock defaults, so it wins
     at = text.index("run BotNames.ai") if "run BotNames.ai" in text else len(text)
     ai.write_text((text[:at] + block + "\n" + text[at:]).replace("\n", "\r\n"), encoding="latin-1")
-    server = game / "mods/bf2/Settings/ServerSettings.con"
+    server = mod / "Settings/ServerSettings.con"
+    if not server.is_file():
+        return
     lines = server.read_text(encoding="latin-1").replace("\r\n", "\n").split("\n")
     values = {"sv.coopBotCount": str(bots), "sv.coopBotDifficulty": str(skill)}
     out = []

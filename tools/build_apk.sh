@@ -21,6 +21,7 @@ mkdir -p out/android/dotandroid out/android/gradle-home
   cmake -S engine -B /w/out/android/engine -G Ninja \
       -DCMAKE_TOOLCHAIN_FILE=$TC -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$API \
       -DANDROID_STL=c++_shared -DANDROID_DISABLE_FORMAT_STRING_CHECKS=ON \
+      -DBF2_FRONTIER_DEFAULT_CONTINUE=ON \
       -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF -DCMAKE_FIND_ROOT_PATH=$P \
       -DBF2_LINUX_CLIENT=ON -DBF2_LINUX_GLES=ON -DBF2_GLES_DIR=/w/gles -DBF2_ANDROID_COMPAT_DIR=/w/android/compat \
       -DBF2_ANDROID_SOURCES=/w/android/jni/AndroidJni.cpp \

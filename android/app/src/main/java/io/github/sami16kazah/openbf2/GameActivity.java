@@ -49,8 +49,11 @@ public class GameActivity extends SDLActivity {
         int w = Math.max(m.widthPixels, m.heightPixels), h = Math.min(m.widthPixels, m.heightPixels);
         int height = Math.min(h, 720);
         int width = Math.round(height * (float) w / h) & ~1;
-        return new String[] { "+modPath", "mods/bf2", "+fullscreen", "1",
-                "+szx", Integer.toString(width), "+szy", Integer.toString(height) };
+        java.util.List<String> args = new java.util.ArrayList<>(java.util.Arrays.asList("+modPath", "mods/" + mod(SetupActivity.gameDir(this)),
+                "+fullscreen", "1", "+szx", Integer.toString(width), "+szy", Integer.toString(height)));
+        // +restart 1: the engine's skipMovies (the EA/DICE logos cannot be skipped with ESC otherwise)
+        if (!new File(SetupActivity.gameDir(this), ".play-intros").exists()) { args.add("+restart"); args.add("1"); }
+        return args.toArray(new String[0]);
     }
 
     @Override
@@ -63,6 +66,9 @@ public class GameActivity extends SDLActivity {
             Os.setenv("XDG_CACHE_HOME", new File(files, "cache").getAbsolutePath(), true);
             // SDLHost starts text input for the whole session: the keyboard opens from the pad instead
             Os.setenv("SDL_ENABLE_SCREEN_KEYBOARD", "0", true);
+            // a draw the phone's GPU driver refuses (a shader it will not compile) is logged and skipped
+            // instead of ending the game; the log names it
+            Os.setenv("BF2_METAL_SKIP_REFUSED_DRAWS", "1", true);
             // the launcher's "all weapons unlocked" (the engine's unlock-all mode)
             Os.setenv("BF2_UNLOCK_ALL", Unlocks.enabled(SetupActivity.gameDir(this)) ? "1" : "0", true);
         } catch (Exception ignored) {
@@ -115,6 +121,25 @@ public class GameActivity extends SDLActivity {
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    /** The mod the launcher picked (game folder's .mod): "bf2" or "xpack" (Special Forces). */
+    static String mod(File game) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(new File(game, ".mod"))) {
+            byte[] b = new byte[32];
+            int n = in.read(b);
+            String m = n > 0 ? new String(b, 0, n, "ISO-8859-1").trim() : "";
+            if (m.matches("[A-Za-z0-9_]+") && new File(game, "mods/" + m).isDirectory()) return m;
+        } catch (Exception ignored) {
+        }
+        return "bf2";
+    }
+
+    static void setMod(File game, String mod) {
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(new File(game, ".mod"))) {
+            out.write(mod.getBytes("ISO-8859-1"));
+        } catch (Exception ignored) {
+        }
     }
 
     static void keyDown(int code) { onNativeKeyDown(code); }

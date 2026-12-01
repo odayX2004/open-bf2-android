@@ -16,7 +16,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-MARK = ".mapsizes-v3"
+MARK = ".mapsizes-v5"
 SP = {"32": "sp2", "64": "sp3"}          # sp1 (16) ships with the game
 MAPTYPE = re.compile(r"<maptype([^>]*)>(.*?)</maptype>", re.S)
 
@@ -76,12 +76,16 @@ def level(path):
     add, sizes = {}, []
     with zipfile.ZipFile(server) as z:
         names = {n.lower(): n for n in z.namelist()}
+        # bots need the level's navigation data (AIPathFinding/ or GTSData/); without it they cannot move
+        if not any(n.startswith(("aipathfinding/", "gtsdata/")) for n in names):
+            return []
         for size in ("16", "32", "64"):
             objects = names.get(f"gamemodes/gpm_cq/{size}/gameplayobjects.con")
-            areas = names.get(f"gamemodes/gpm_cq/{size}/ai/strategicareas.ai")
-            if not objects or not areas:
+            if not objects:
                 continue
-            area_data = z.read(areas)
+            areas = names.get(f"gamemodes/gpm_cq/{size}/ai/strategicareas.ai") or \
+                objects[:-len("GamePlayObjects.con")] + "AI/StrategicAreas.ai"
+            area_data = z.read(areas) if areas.lower() in names else b""
             if b"createfromcontrolpoint" not in area_data.lower():
                 area_data = strategic_areas(z.read(objects))   # conquest 32/64 ships empty areas
                 if area_data is None:
@@ -92,7 +96,7 @@ def level(path):
                 if f"gamemodes/{mode}/{size}/gameplayobjects.con" in names and existing and \
                         b"createfromcontrolpoint" in z.read(existing).lower():
                     continue
-                for name, data in ((objects, z.read(objects)), (areas, area_data)):
+                for name, data in ((objects, z.read(objects)), (areas, area_data)):   # areas may be new
                     at = name.lower().index("gpm_cq/")
                     target = name[:at] + mode + "/" + name[at + 7:]
                     if target.lower() in names:      # never a second entry of the same name
@@ -114,6 +118,14 @@ def desc(path, info, sizes):
     cq = mode_block(text, "gpm_cq")
     if not cq:
         return
+    # ai="1" on conquest's sizes too: the Singleplayer screen lists those (16 only, as shipped), and its
+    # 32/64 picks are played as sp2/sp3
+    flagged = cq
+    for size in sizes:
+        flagged = re.sub(r'<maptype(?![^>]*\bai=)([^>]*players="%s")' % size, r'<maptype ai="1"\1', flagged)
+    if flagged != cq:
+        text = text.replace(cq, flagged)
+        cq = flagged
     for mode in ("gpm_coop", "sp2", "sp3"):
         block, entries = mode_block(text, mode), ""
         for size in sizes:

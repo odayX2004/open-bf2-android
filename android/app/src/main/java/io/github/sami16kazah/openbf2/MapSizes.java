@@ -31,7 +31,7 @@ import java.util.zip.ZipFile;
 final class MapSizes {
     interface Progress { void report(String message); }
 
-    private static final String DONE = ".mapsizes-v3";
+    private static final String DONE = ".mapsizes-v5";
     private static final String[] SIZES = {"16", "32", "64"};
 
     /** The modes a conquest layout of this size is copied to. */
@@ -71,14 +71,20 @@ final class MapSizes {
                 names.put(n.toLowerCase(Locale.ROOT), n);
             }
         }
+        // bots need the level's navigation data (AIPathFinding/ or GTSData/); without it they cannot move
+        boolean navigation = false;
+        for (String n : names.keySet()) navigation |= n.startsWith("aipathfinding/") || n.startsWith("gtsdata/");
+        if (!navigation) return;
         Map<String, byte[]> add = new LinkedHashMap<>();
         List<String> sizes = new ArrayList<>();
         try (ZipFile z = new ZipFile(server)) {
             for (String size : SIZES) {
                 String cqObjects = names.get("gamemodes/gpm_cq/" + size + "/gameplayobjects.con");
+                if (cqObjects == null) continue; // no conquest layout of this size
                 String cqAreas = names.get("gamemodes/gpm_cq/" + size + "/ai/strategicareas.ai");
-                if (cqObjects == null || cqAreas == null) continue; // no conquest layout
-                byte[] objects = read(z, cqObjects), areas = read(z, cqAreas);
+                byte[] objects = read(z, cqObjects), areas = cqAreas != null ? read(z, cqAreas) : new byte[0];
+                if (cqAreas == null)   // a layout without an AI file: a new one beside its objects
+                    cqAreas = cqObjects.substring(0, cqObjects.length() - "GamePlayObjects.con".length()) + "AI/StrategicAreas.ai";
                 if (!hasAreas(areas)) {
                     areas = strategicAreas(objects);           // conquest 32/64 ship empty areas
                     if (areas == null) continue;
@@ -200,6 +206,16 @@ final class MapSizes {
         String cq = modeBlock(text, "gpm_cq");
         if (cq == null) return;
         boolean changed = false;
+        // ai="1" on conquest's sizes too: the Singleplayer screen lists those (16 only, as shipped), and
+        // its 32/64 picks are played as sp2/sp3
+        String flagged = cq;
+        for (String size : sizes)
+            flagged = flagged.replaceAll("<maptype(?![^>]*\\bai=)([^>]*players=\"" + size + "\")", "<maptype ai=\"1\"$1");
+        if (!flagged.equals(cq)) {
+            text = text.replace(cq, flagged);
+            cq = flagged;
+            changed = true;
+        }
         for (String mode : new String[] {"gpm_coop", "sp2", "sp3"}) {
             String block = modeBlock(text, mode);
             StringBuilder entries = new StringBuilder();

@@ -62,7 +62,7 @@ public class FpsPad extends View {
         add("WEAPON", 0.66f, 0.66f, 0.06f, KEY_WHEEL, false);
         add("CHUTE", 0.84f, 0.32f, 0.055f, KeyEvent.KEYCODE_9, false);
         // top row
-        add("MENU", 0.04f, 0.08f, 0.05f, KeyEvent.KEYCODE_ESCAPE, false);
+        add("ESC", 0.04f, 0.08f, 0.05f, KeyEvent.KEYCODE_ESCAPE, true);   // also in menus and videos
         add("MAP", 0.12f, 0.08f, 0.05f, KeyEvent.KEYCODE_M, false);
         add("SCORE", 0.20f, 0.08f, 0.05f, KeyEvent.KEYCODE_TAB, false);
         add("Q", 0.28f, 0.08f, 0.05f, KeyEvent.KEYCODE_Q, false);
@@ -121,10 +121,15 @@ public class FpsPad extends View {
         final int action = e.getActionMasked();
         final int index = e.getActionIndex();
         if (!playing) {
-            // menus: only the keyboard button is ours, everything else is a mouse click for SDL
+            // menus: only ESC and the keyboard are ours, everything else is a mouse click for SDL. A tap
+            // holds the key briefly: the engine polls the keyboard once a frame (skipping a video too).
             if (action == MotionEvent.ACTION_DOWN) {
-                for (Button b : buttons)
-                    if (b.menu && b.hit(e.getX(), e.getY())) { press(b, true); press(b, false); return true; }
+                for (final Button b : buttons)
+                    if (b.menu && b.hit(e.getX(), e.getY())) {
+                        press(b, true);
+                        postDelayed(() -> press(b, false), 150);
+                        return true;
+                    }
             }
             return false;
         }

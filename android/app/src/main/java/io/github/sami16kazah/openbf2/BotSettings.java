@@ -17,9 +17,16 @@ import java.nio.charset.StandardCharsets;
 final class BotSettings {
     private static final String BEGIN = "rem [OpenBF2 Android: bot settings]", END = "rem [/OpenBF2 Android: bot settings]";
 
+    /** Every installed mod (bf2, xpack = Special Forces) gets the same settings. */
     static void apply(File game, int bots, int skill) {
+        File[] mods = new File(game, "mods").listFiles();
+        if (mods != null) for (File mod : mods) applyMod(mod, bots, skill);
+    }
+
+    private static void applyMod(File mod, int bots, int skill) {
         try {
-            File ai = new File(game, "mods/bf2/AI/AIDefault.ai");
+            File ai = new File(mod, "AI/AIDefault.ai");
+            if (!ai.isFile()) return;
             String text = read(ai).replace("\r\n", "\n");
             int b = text.indexOf(BEGIN);
             if (b >= 0) {
@@ -36,9 +43,11 @@ final class BotSettings {
             int at = text.indexOf("run BotNames.ai");   // after the stock defaults, so it wins
             if (at < 0) at = text.length();
             write(ai, (text.substring(0, at) + block + "\n" + text.substring(at)).replace("\n", "\r\n"));
-            File server = new File(game, "mods/bf2/Settings/ServerSettings.con");
-            setLine(server, "sv.coopBotCount", Integer.toString(bots));
-            setLine(server, "sv.coopBotDifficulty", Integer.toString(skill));
+            File server = new File(mod, "Settings/ServerSettings.con");
+            if (server.isFile()) {
+                setLine(server, "sv.coopBotCount", Integer.toString(bots));
+                setLine(server, "sv.coopBotDifficulty", Integer.toString(skill));
+            }
         } catch (Exception ignored) {
         }
     }

@@ -11,6 +11,8 @@ import android.view.Gravity;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -154,16 +156,43 @@ public class SetupActivity extends Activity {
             });
             root.addView(bar);
         }
+        // the game: Battlefield 2 (mods/bf2) or the Special Forces expansion (mods/xpack)
+        final RadioGroup mods = new RadioGroup(this);
+        mods.setOrientation(RadioGroup.HORIZONTAL);
+        final String[][] choices = {{"bf2", "Battlefield 2"}, {"xpack", "Special Forces"}};
+        final String current = GameActivity.mod(game);
+        for (int i = 0; i < choices.length; i++) {
+            if (!new File(game, "mods/" + choices[i][0]).isDirectory()) continue;
+            RadioButton r = new RadioButton(this);
+            r.setId(100 + i);
+            r.setText(choices[i][1]);
+            r.setTextColor(Color.WHITE);
+            r.setChecked(choices[i][0].equals(current));
+            mods.addView(r);
+        }
+        root.addView(mods);
         final CheckBox unlocks = new CheckBox(this);
         unlocks.setText("All weapons unlocked (every kit's second weapon, offline and LAN)");
         unlocks.setTextColor(Color.WHITE);
         unlocks.setChecked(Unlocks.enabled(game));   // on by default
         root.addView(unlocks);
+        final CheckBox intros = new CheckBox(this);
+        intros.setText("Play the intro videos");
+        intros.setTextColor(Color.WHITE);
+        final File introMark = new File(game, ".play-intros");
+        intros.setChecked(introMark.exists());       // off by default
+        root.addView(intros);
         Button play = new Button(this);
         play.setText("Play");
         play.setOnClickListener(v -> {
             BotSettings.apply(game, values[0], values[1]);
+            int picked = mods.getCheckedRadioButtonId() - 100;
+            GameActivity.setMod(game, picked >= 0 && picked < choices.length ? choices[picked][0] : "bf2");
             Unlocks.set(game, unlocks.isChecked());
+            try {
+                if (intros.isChecked()) new FileOutputStream(introMark).close(); else introMark.delete();
+            } catch (Exception ignored) {
+            }
             startGame();
         });
         root.addView(play);
