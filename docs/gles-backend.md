@@ -139,6 +139,10 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       30 retail levels give byte-identical archives and descs in both (bar number formatting in generated
       areas), a second pass changes nothing, and on top of v10's output only those two descs change; on
       five maps of the pack every layer the pack brings is kept and a second pass changes nothing.
+      The launcher stamps each level's server.zip (length and time, in .mapsizes-levels): a map added or
+      replaced since the last pass (copied over USB, or with Add maps) gets its layers at the next start.
+      Checked offline: a pack map copied over a retail one and a new map are each processed alone, a
+      start with nothing new processes nothing, and the result equals one full pass.
 - [x] Bot count and skill: the launcher writes the documented override block into mods/bf2/AI/AIDefault.ai
       (aiSettings.overrideMenuSettings 1, setMaxNBots, maxBotsIncludeHumans 0, setBotSkill) and
       sv.coopBotCount/Difficulty (tools/bot_settings.py on a PC). Without the override, singleplayer at 16

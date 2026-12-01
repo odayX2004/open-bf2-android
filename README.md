@@ -25,7 +25,9 @@ Status: work in progress. No APK yet. Progress is tracked in [docs/gles-backend.
   older import is repaired at the next launcher start.
 - Add maps (launcher): pick a folder on the phone that holds maps (folders with a server.zip, such as a
   pack's Levels folder). Each map replaces the one of the same name once its copy is complete, and then
-  gets its bot layers.
+  gets its bot layers. Maps can also be copied from a PC over USB straight into
+  Android/data/io.github.sami16kazah.openbf2/files/game/mods/bf2/Levels (Android keeps the phone's own
+  file apps out of Android/data): the launcher sets up the new or replaced ones at its next start.
 - Launcher options: Battlefield 2 or Special Forces, number of bots, bot skill, all weapons unlocked,
   intro videos (off by default; the ESC button skips videos and closes menus), graphics Low / Medium /
   High. The phone's GPU has no DXT (S3TC) support, so textures are unpacked when loaded: Medium (the

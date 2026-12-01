@@ -413,8 +413,9 @@ public class SetupActivity extends Activity {
      * Copies the maps of a picked folder into the game: every folder holding a server.zip, the picked folder
      * itself or up to three folders below it (a pack's Levels folder, or a single map). A map the game already
      * has is replaced where it is (Battlefield 2 or Special Forces), any other map goes to mods/bf2/Levels. The
-     * old map is moved away only once the new copy is complete. Each added map then gets its bot layers
-     * ({@link MapSizes#level}), which keep the 32/64-player layers a pack brings.
+     * old map is moved away only once the new copy is complete. The added maps then get their bot layers
+     * ({@link MapSizes#apply}, as a launcher start does for maps copied in over USB), which keep the 32/64-player
+     * layers a pack brings.
      */
     private void addMaps(Uri tree) {
         final Button maps = mapsButton;
@@ -448,14 +449,16 @@ public class SetupActivity extends Activity {
                         throw new Exception("cannot move the copy to " + placed);
                     }
                     deleteTree(old);
-                    final String name = current;
-                    runOnUiThread(() -> maps.setText("Adding bots to " + name + "..."));
-                    try {
-                        MapSizes.level(placed);
-                    } catch (Exception e) {
-                        // the map is in place; without bot layers it still plays with people
-                    }
                     added++;
+                }
+                if (added > 0) {
+                    // the bot layers of the maps that are new or replaced: the step a launcher start takes
+                    // for maps copied in over USB
+                    try {
+                        MapSizes.apply(game, msg -> runOnUiThread(() -> maps.setText(msg.replace('\n', ' '))));
+                    } catch (Exception e) {
+                        // the maps are in place; the next launcher start tries again
+                    }
                 }
                 result = levels.isEmpty()
                         ? "No maps in that folder (a map is a folder with server.zip). Tap to choose another one."

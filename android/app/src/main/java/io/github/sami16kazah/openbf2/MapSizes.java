@@ -51,13 +51,61 @@ final class MapSizes {
     interface Progress { void report(String message); }
 
     private static final String DONE = ".mapsizes-v11";
+    /** Each level's server.zip (length and time) as the last apply left it: a map copied in later (over USB or
+     *  with Add maps), or replaced, differs and gets its bot layers at the next apply. */
+    private static final String STAMPS = ".mapsizes-levels";
     /** The line every generated areas file carries: such a file is ours to regenerate. */
     static final String GENERATED = "generated from the control points (OpenBF2 Android port)";
     private static final String[] SIZES = {"16", "32", "64"};
 
-    /** Whether the bot layers are up to date (a launch then has nothing to do). */
+    /** Whether the bot layers are up to date: this version ran, and no map was added or replaced since. */
     static boolean done(File game) {
-        return new File(game, DONE).exists();
+        return new File(game, DONE).exists() && changed(game).isEmpty();
+    }
+
+    /** Every level folder of the game: mods/&lt;mod&gt;/Levels/&lt;level&gt;. */
+    private static List<File> levels(File game) {
+        List<File> out = new ArrayList<>();
+        File[] mods = new File(game, "mods").listFiles();
+        if (mods != null) for (File mod : mods) {
+            File[] levels = new File(mod, "Levels").listFiles();
+            if (levels != null) for (File level : levels) if (level.isDirectory()) out.add(level);
+        }
+        return out;
+    }
+
+    private static String key(File level) {
+        return (level.getParentFile().getParentFile().getName() + "/" + level.getName()).toLowerCase(Locale.ROOT);
+    }
+
+    private static String stamp(File level) {
+        File server = new File(level, "server.zip");
+        return server.isFile() ? server.length() + " " + server.lastModified() : "-";
+    }
+
+    /** The levels whose server.zip differs from what the last apply left: new, replaced or never stamped. */
+    private static List<File> changed(File game) {
+        Map<String, String> stamps = new java.util.HashMap<>();
+        File file = new File(game, STAMPS);
+        if (file.isFile()) try {
+            for (String line : new String(readAll(new FileInputStream(file)), StandardCharsets.UTF_8).split("\n")) {
+                int tab = line.indexOf('\t');
+                if (tab > 0) stamps.put(line.substring(0, tab), line.substring(tab + 1));
+            }
+        } catch (Exception e) {
+            // unreadable: every level counts as changed, and the next apply writes it again
+        }
+        List<File> out = new ArrayList<>();
+        for (File level : levels(game)) if (!stamp(level).equals(stamps.get(key(level)))) out.add(level);
+        return out;
+    }
+
+    private static void writeStamps(File game) throws Exception {
+        StringBuilder text = new StringBuilder();
+        for (File level : levels(game)) text.append(key(level)).append('\t').append(stamp(level)).append('\n');
+        try (OutputStream out = new FileOutputStream(new File(game, STAMPS))) {
+            out.write(text.toString().getBytes(StandardCharsets.UTF_8));
+        }
     }
 
     /** Forgets every version's marker: a new copy of the game files is regenerated on the next apply. */
@@ -73,27 +121,24 @@ final class MapSizes {
         return new String[] {"gpm_coop"};
     }
 
+    /** The bot layers of every level when this version has not run yet, otherwise of the levels added or
+     *  replaced since the last apply; then every level is stamped. */
     static void apply(File game, Progress progress) throws Exception {
-        if (new File(game, DONE).exists()) return;
-        File mods = new File(game, "mods");
-        File[] modDirs = mods.listFiles();
-        if (modDirs != null) for (File mod : modDirs) {
-            File[] levels = new File(mod, "Levels").listFiles();
-            if (levels == null) continue;
-            for (File level : levels) {
-                if (!level.isDirectory()) continue;
-                progress.report("Adding bots to every map size...\n" + mod.getName() + " / " + level.getName());
-                try {
-                    level(level);
-                } catch (Exception e) {
-                    // one broken level must not stop the others
-                }
+        final boolean all = !new File(game, DONE).exists();
+        for (File level : all ? levels(game) : changed(game)) {
+            progress.report((all ? "Adding bots to every map size...\n" : "Adding bots to new maps...\n")
+                    + level.getParentFile().getParentFile().getName() + " / " + level.getName());
+            try {
+                level(level);
+            } catch (Exception e) {
+                // one broken level must not stop the others
             }
         }
+        writeStamps(game);
         new FileOutputStream(new File(game, DONE)).close();
     }
 
-    /** The bot layers of one level folder (also for a map added from the launcher). Idempotent. */
+    /** The bot layers of one level folder. Idempotent. */
     static void level(File level) throws Exception {
         File server = new File(level, "server.zip");
         if (!server.isFile()) return;
