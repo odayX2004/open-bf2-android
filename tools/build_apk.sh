@@ -36,7 +36,7 @@ mkdir -p out/android/dotandroid out/android/gradle-home
   BIN=/w/out/android/engine/bin_linux
   L=/w/out/android/jniLibs/arm64-v8a; S=/w/out/android/symbols; rm -rf $L; mkdir -p $L $S
   STRIP=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip
-  for lib in $P/lib/libSDL3.so $P/lib/libopenal.so $BIN/libdice_py.so $BIN/libaidll.so $BIN/libbf2_client.so \
+  for lib in $P/lib/libSDL3.so $P/lib/libopenal.so $BIN/libdice_py.so $BIN/libaidll.so /w/out/android/engine/libbf2_client.so \
              $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so; do
     cp "$lib" $S/; $STRIP --strip-unneeded -o $L/$(basename "$lib") "$lib"
   done

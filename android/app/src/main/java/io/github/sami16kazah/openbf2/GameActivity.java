@@ -21,7 +21,8 @@ import java.io.File;
  * keeps profiles and the shader cache under the app's private files.
  */
 public class GameActivity extends SDLActivity {
-    private static native boolean nativeSetGameDir(String dir);
+    /** Working directory = the game folder; the engine's output goes to the log file (crash backtraces too). */
+    private static native boolean nativeSetGameDir(String dir, String log);
     /** 1 while the game holds the mouse (playing), 0 in menus. */
     private static native int nativeInGame();
 
@@ -66,7 +67,8 @@ public class GameActivity extends SDLActivity {
         }
         super.onCreate(state);
         if (mBrokenLibraries || mLayout == null) return;
-        nativeSetGameDir(SetupActivity.gameDir(this).getAbsolutePath());
+        nativeSetGameDir(SetupActivity.gameDir(this).getAbsolutePath(),
+                new File(getExternalFilesDir(null), "openbf2.log").getAbsolutePath());
         try {
             // LAN games are found by broadcast; Wi-Fi drivers drop those without this lock
             WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);

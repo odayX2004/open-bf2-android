@@ -98,6 +98,23 @@ index a74642ee..e3ae62e5 100644
      add_subdirectory(Code/Tests/linux_host)
      add_subdirectory(Code/Tests/native_host)
      add_subdirectory(Code/Tests/linux_audio)
+diff --git a/Code/BF2/External/GameSpy/common/linux/gsThreadLinux.c b/Code/BF2/External/GameSpy/common/linux/gsThreadLinux.c
+index d5656dcf..fff3d344 100644
+--- a/Code/BF2/External/GameSpy/common/linux/gsThreadLinux.c
++++ b/Code/BF2/External/GameSpy/common/linux/gsThreadLinux.c
+@@ -53,7 +53,12 @@ void gsiCancelThread(GSIThreadID id)
+ 	//should i destroy the attributes here?
+ 	pthread_attr_destroy(&id.attr);
+ 
++#if defined(__ANDROID__)
++	/* [CHOSEN, not recovered] Android port: bionic has no pthread_cancel; the worker is left to finish. */
++	if (pthread_detach(id.thread) != PTHREAD_NO_ERROR) {
++#else
+ 	if (pthread_cancel(id.thread) != PTHREAD_NO_ERROR) {
++#endif
+ 		//there was an error - how should we handle these? or should we?
+ 		gsDebugFormat(GSIDebugCat_Common, GSIDebugType_Misc, GSIDebugLevel_WarmError,
+ 			"Failed to cancel thread\r\n");
 diff --git a/Code/BF2/External/python-embedded/linux/CMakeLists.txt b/Code/BF2/External/python-embedded/linux/CMakeLists.txt
 index dfa5812e..0fa52cf9 100644
 --- a/Code/BF2/External/python-embedded/linux/CMakeLists.txt

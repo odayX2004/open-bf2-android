@@ -20,18 +20,26 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * Bots on every map size. BF2 ships co-op (bots) only at 16 players, conquest at 16/32/64. For each level
- * of the imported copy (mods/*&#47;Levels/*) the 32- and 64-player conquest layouts and their AI strategic
- * areas are added as co-op layers to the level's server.zip (appended in place: the existing data is kept,
- * only the zip directory is rewritten), and the level's Info/*.desc lists them with ai="1", so the
- * multiplayer/LAN co-op host offers every size with bots. Runs once on the player's own copy; the same
- * steps as tools/map_sizes.py on a PC.
+ * Bots on every map size. BF2 ships bot layers (co-op, singleplayer sp1) only at 16 players, conquest at
+ * 16/32/64. For each level of the imported copy (mods/*&#47;Levels/*) every conquest size is copied to co-op
+ * (gpm_coop/size: multiplayer and LAN games with bots) and to singleplayer sp2 (32 players) / sp3 (64) - the
+ * engine picks sp1/sp2/sp3 by player count. Conquest 32/64 ship empty AI strategic areas: they are generated
+ * from the layout's control points (see {@link #strategicAreas}). The layers are appended to the level's
+ * server.zip in place (existing data kept, only the zip directory rewritten) and the level's Info/*.desc
+ * lists them with ai="1". Idempotent; the same steps as tools/map_sizes.py on a PC.
  */
 final class MapSizes {
     interface Progress { void report(String message); }
 
-    private static final String DONE = ".mapsizes-v1";
+    private static final String DONE = ".mapsizes-v3";
     private static final String[] SIZES = {"16", "32", "64"};
+
+    /** The modes a conquest layout of this size is copied to. */
+    private static String[] targets(String size) {
+        if (size.equals("32")) return new String[] {"gpm_coop", "sp2"};
+        if (size.equals("64")) return new String[] {"gpm_coop", "sp3"};
+        return new String[] {"gpm_coop"};
+    }
 
     static void apply(File game, Progress progress) throws Exception {
         if (new File(game, DONE).exists()) return;
@@ -69,11 +77,19 @@ final class MapSizes {
             for (String size : SIZES) {
                 String cqObjects = names.get("gamemodes/gpm_cq/" + size + "/gameplayobjects.con");
                 String cqAreas = names.get("gamemodes/gpm_cq/" + size + "/ai/strategicareas.ai");
-                if (cqObjects == null || cqAreas == null) continue; // no conquest layout or no AI areas
+                if (cqObjects == null || cqAreas == null) continue; // no conquest layout
+                byte[] objects = read(z, cqObjects), areas = read(z, cqAreas);
+                if (!hasAreas(areas)) {
+                    areas = strategicAreas(objects);           // conquest 32/64 ship empty areas
+                    if (areas == null) continue;
+                }
                 sizes.add(size);
-                if (names.containsKey("gamemodes/gpm_coop/" + size + "/gameplayobjects.con")) continue;
-                add.put(coopName(cqObjects), read(z, cqObjects));
-                add.put(coopName(cqAreas), read(z, cqAreas));
+                for (String mode : targets(size)) {
+                    String objectsName = modeName(cqObjects, mode), areasName = modeName(cqAreas, mode);
+                    // never a second entry of the same name (the zip readers would see the first)
+                    if (!names.containsKey(objectsName.toLowerCase(Locale.ROOT))) add.put(objectsName, objects);
+                    if (!names.containsKey(areasName.toLowerCase(Locale.ROOT))) add.put(areasName, areas);
+                }
             }
         }
         if (!add.isEmpty()) {
@@ -85,15 +101,96 @@ final class MapSizes {
         if (!sizes.isEmpty()) desc(level, sizes);
     }
 
-    /** GameModes/gpm_cq/32/... -> GameModes/gpm_coop/32/... keeping the archive's spelling. */
-    private static String coopName(String cq) {
+    private static boolean hasAreas(byte[] areas) {
+        return new String(areas, StandardCharsets.ISO_8859_1).toLowerCase(Locale.ROOT).contains("createfromcontrolpoint");
+    }
+
+    private static final Pattern CP_TEMPLATE = Pattern.compile("ObjectTemplate\\.create\\s+ControlPoint\\s+(\\S+)");
+    private static final Pattern PLACED = Pattern.compile("Object\\.create\\s+(\\S+)\\s*\\n(.*?)(?=\\n\\s*\\n|\\n\\s*rem|\\z)", Pattern.DOTALL);
+    private static final Pattern POSITION = Pattern.compile("Object\\.absolutePosition\\s+(\\S+)/(\\S+)/(\\S+)");
+    private static final Pattern LAYER = Pattern.compile("Object\\.layer\\s+(\\d+)");
+
+    /** AI strategic areas for a layout that ships none: one per control point, on the point's layer, linked
+     *  to its neighbours (a spanning tree, so every area is reachable, plus each point's two nearest). */
+    static byte[] strategicAreas(byte[] objects) {
+        String text = new String(objects, StandardCharsets.ISO_8859_1).replace("\r", "");
+        java.util.Set<String> templates = new java.util.HashSet<>();
+        Matcher t = CP_TEMPLATE.matcher(text);
+        while (t.find()) templates.add(t.group(1).toLowerCase(Locale.ROOT));
+        List<String> names = new ArrayList<>(), layers = new ArrayList<>();
+        List<double[]> at = new ArrayList<>();
+        Matcher m = PLACED.matcher(text);
+        while (m.find()) {
+            if (!templates.contains(m.group(1).toLowerCase(Locale.ROOT))) continue;
+            Matcher p = POSITION.matcher(m.group(2));
+            if (!p.find()) continue;
+            Matcher l = LAYER.matcher(m.group(2));
+            names.add(m.group(1));
+            layers.add(l.find() ? l.group(1) : "1");
+            at.add(new double[] {Double.parseDouble(p.group(1)), Double.parseDouble(p.group(2)), Double.parseDouble(p.group(3))});
+        }
+        int n = names.size();
+        if (n < 2) return null;
+        java.util.List<java.util.TreeSet<String>> links = new ArrayList<>();
+        for (int i = 0; i < n; i++) links.add(new java.util.TreeSet<>());
+        boolean[] inside = new boolean[n];
+        inside[0] = true;
+        for (int added = 1; added < n; added++) {              // Prim's spanning tree
+            int bi = -1, bj = -1; double best = Double.MAX_VALUE;
+            for (int i = 0; i < n; i++) if (inside[i]) for (int j = 0; j < n; j++) if (!inside[j]) {
+                double d = dist(at.get(i), at.get(j));
+                if (d < best) { best = d; bi = i; bj = j; }
+            }
+            inside[bj] = true;
+            links.get(bi).add(names.get(bj)); links.get(bj).add(names.get(bi));
+        }
+        for (int i = 0; i < n; i++) {                           // and the two nearest, both ways
+            Integer[] order = new Integer[n];
+            for (int j = 0; j < n; j++) order[j] = j;
+            final int from = i;
+            java.util.Arrays.sort(order, (a, b) -> Double.compare(dist(at.get(from), at.get(a)), dist(at.get(from), at.get(b))));
+            int taken = 0;
+            for (Integer j : order) {
+                if (j == i) continue;
+                links.get(i).add(names.get(j)); links.get(j).add(names.get(i));
+                if (++taken == 2) break;
+            }
+        }
+        StringBuilder out = new StringBuilder("rem *** Create strategic areas ***\r\nrem generated from the control points (OpenBF2 Android port)\r\n");
+        for (int i = 0; i < n; i++)
+            out.append("aiStrategicArea.createFromControlPoint ").append(names.get(i)).append(' ').append(601 + i)
+               .append(" 50\r\naiStrategicArea.layer ").append(layers.get(i)).append("\r\n\r\n");
+        for (int i = 0; i < n; i++) {
+            double[] p = at.get(i);
+            String pos = fmt(p[0]) + "/" + fmt(p[1]) + "/" + fmt(p[2]);
+            out.append("aiStrategicArea.setActive ").append(names.get(i)).append("\r\n");
+            for (String nb : links.get(i)) out.append("AIStrategicArea.addNeighbour ").append(nb).append("\r\n");
+            out.append("aiStrategicArea.addObjectTypeFlag ControlPoint\r\n")
+               .append("AIStrategicArea.setOrderPosition Infantry ").append(pos).append("\r\n")
+               .append("AIStrategicArea.setOrderPosition Vehicle ").append(pos).append("\r\n")
+               .append("aiStrategicArea.setSide 0\r\naiStrategicArea.vehicleSearchRadius 10\r\n\r\n");
+        }
+        return out.toString().getBytes(StandardCharsets.ISO_8859_1);
+    }
+
+    private static double dist(double[] a, double[] b) {
+        double dx = a[0] - b[0], dz = a[2] - b[2];
+        return Math.sqrt(dx * dx + dz * dz);
+    }
+
+    private static String fmt(double v) {
+        return String.format(Locale.ROOT, "%.3f", v);
+    }
+
+    /** GameModes/gpm_cq/32/... -> GameModes/<mode>/32/... keeping the archive's spelling. */
+    private static String modeName(String cq, String mode) {
         int at = cq.toLowerCase(Locale.ROOT).indexOf("gpm_cq/");
-        return cq.substring(0, at) + "gpm_coop/" + cq.substring(at + "gpm_cq/".length());
+        return cq.substring(0, at) + mode + "/" + cq.substring(at + "gpm_cq/".length());
     }
 
     private static final Pattern MAPTYPE = Pattern.compile("<maptype([^>]*)>(.*?)</maptype>", Pattern.DOTALL);
 
-    /** Info/<level>.desc: co-op maptype entries (ai="1") for every size conquest has AI areas for. */
+    /** Info/<level>.desc: maptype entries (ai="1") of every bot mode for every size conquest has AI areas for. */
     private static void desc(File level, List<String> sizes) throws Exception {
         File info = new File(level, "Info");
         File[] descs = info.listFiles((d, n) -> n.toLowerCase(Locale.ROOT).endsWith(".desc"));
@@ -102,31 +199,36 @@ final class MapSizes {
         String text = new String(readAll(new FileInputStream(f)), StandardCharsets.ISO_8859_1);
         String cq = modeBlock(text, "gpm_cq");
         if (cq == null) return;
-        String coop = modeBlock(text, "gpm_coop");
-        StringBuilder entries = new StringBuilder();
-        for (String size : sizes) {
-            if (coop != null && Pattern.compile("players=\"" + size + "\"").matcher(coop).find()) continue;
-            Matcher m = MAPTYPE.matcher(cq);
-            String attrs = null, body = null;
-            while (m.find()) if (m.group(1).contains("players=\"" + size + "\"")) { attrs = m.group(1); body = m.group(2); break; }
-            if (attrs == null) continue;
-            attrs = attrs.replaceAll("\\s*ai=\"[^\"]*\"", "");
-            entries.append("\t\t\t<maptype ai=\"1\"").append(attrs).append('>').append(body).append("</maptype>\n");
-            // the menu's map picture for the size
-            File png = new File(info, "gpm_cq_" + size + "_menuMap.png"), coopPng = new File(info, "gpm_coop_" + size + "_menuMap.png");
-            if (png.isFile() && !coopPng.exists()) copy(png, coopPng);
+        boolean changed = false;
+        for (String mode : new String[] {"gpm_coop", "sp2", "sp3"}) {
+            String block = modeBlock(text, mode);
+            StringBuilder entries = new StringBuilder();
+            for (String size : sizes) {
+                boolean wanted = false;
+                for (String t : targets(size)) wanted |= t.equals(mode);
+                if (!wanted || (block != null && block.contains("players=\"" + size + "\""))) continue;
+                Matcher m = MAPTYPE.matcher(cq);
+                while (m.find()) {
+                    if (!m.group(1).contains("players=\"" + size + "\"")) continue;
+                    String attrs = m.group(1).replaceAll("\\s*ai=\"[^\"]*\"", "");
+                    entries.append("\t\t\t<maptype ai=\"1\"").append(attrs).append('>').append(m.group(2)).append("</maptype>\n");
+                    File png = new File(info, "gpm_cq_" + size + "_menuMap.png"), copy = new File(info, mode + "_" + size + "_menuMap.png");
+                    if (png.isFile() && !copy.exists()) copy(png, copy);
+                    break;
+                }
+            }
+            if (entries.length() == 0) continue;
+            if (block != null) {
+                int end = text.indexOf("</mode>", text.indexOf(block) + 1);
+                text = text.substring(0, end) + entries + "\t\t" + text.substring(end);
+            } else {
+                int end = text.indexOf("</modes>");
+                if (end < 0) continue;
+                text = text.substring(0, end) + "\t\t<mode type=\"" + mode + "\">\n" + entries + "\t\t</mode>\n\t" + text.substring(end);
+            }
+            changed = true;
         }
-        if (entries.length() == 0) return;
-        String updated;
-        if (coop != null) {
-            int end = text.indexOf("</mode>", text.indexOf(coop) + 1);
-            updated = text.substring(0, end) + entries + "\t\t" + text.substring(end);
-        } else {
-            int end = text.indexOf("</modes>");
-            if (end < 0) return;
-            updated = text.substring(0, end) + "\t\t<mode type=\"gpm_coop\">\n" + entries + "\t\t</mode>\n\t" + text.substring(end);
-        }
-        try (OutputStream out = new FileOutputStream(f)) { out.write(updated.getBytes(StandardCharsets.ISO_8859_1)); }
+        if (changed) try (OutputStream out = new FileOutputStream(f)) { out.write(text.getBytes(StandardCharsets.ISO_8859_1)); }
     }
 
     private static String modeBlock(String text, String mode) {

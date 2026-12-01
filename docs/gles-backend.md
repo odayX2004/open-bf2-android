@@ -70,8 +70,11 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
 - [x] In-game rendering on the PC (Gulf of Oman with bots: world, spawn screen, HUD)
 - [x] MojoShader GLSL: SM1.4 TEXCRD/TEXLD (patches/mojoshader-glsl-sm14.patch, ported from OpenBF2's
       Metal profile); the ATI shader path (adapter reports AMD, as under DXVK)
-- [ ] Android build (NDK arm64, SDL3 Android, data import, touch controls) - building
-- [x] Bots on every map size: co-op layers 16/32/64 from the conquest layouts (tools/map_sizes.py on a
-      PC copy, MapSizes.java on the phone at import)
+- [x] Android build: out/android/OpenBF2.apk (NDK arm64, SDL3, data import, touch controls, crash log)
+- [ ] Android: first run on the phone (Galaxy A25) - not yet tested on a device
+- [x] Bots on every map size: co-op 16/32/64 and singleplayer sp2 (32) / sp3 (64) layers from the conquest
+      layouts; conquest 32/64 ship empty AI strategic areas, so they are generated from the control points
+      (tools/map_sizes.py on a PC copy, MapSizes.java on the phone at import). Tested on the PC: Gulf of
+      Oman singleplayer at 32 players with bots (7 control points).
 - [x] Bot count/ratio/skill: the app's launcher writes sv.coopBot* to ServerSettings.con
 - [ ] LAN and multiplayer tested phone-to-phone / phone-to-PC

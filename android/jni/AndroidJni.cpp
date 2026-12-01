@@ -2,16 +2,87 @@
 // Linked into libbf2_client.so (BF2_ANDROID_SOURCES).
 #include <jni.h>
 #include <SDL3/SDL.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 #include <unistd.h>
+#include <unwind.h>
+#include <string>
+
+namespace {
+
+// The engine's stdout/stderr (its whole diagnostic log) go to a file the player can send: on Android
+// they would otherwise be discarded. The previous run's log is kept beside it.
+void openLog(const std::string& path)
+{
+    rename(path.c_str(), (path.substr(0, path.size() - 4) + ".prev.log").c_str());
+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+    dup2(fd, 1);
+    dup2(fd, 2);
+    close(fd);
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+}
+
+struct Frames { int depth; };
+_Unwind_Reason_Code frame(struct _Unwind_Context* context, void* arg)
+{
+    Frames* f = static_cast<Frames*>(arg);
+    const uintptr_t pc = _Unwind_GetIP(context);
+    if (!pc) return _URC_END_OF_STACK;
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<void*>(pc), &info) && info.dli_fname) {
+        const char* lib = strrchr(info.dli_fname, '/');
+        dprintf(2, "  #%02d pc %p %s+0x%lx %s\n", f->depth, reinterpret_cast<void*>(pc), lib ? lib + 1 : info.dli_fname,
+                static_cast<unsigned long>(pc - reinterpret_cast<uintptr_t>(info.dli_fbase)), info.dli_sname ? info.dli_sname : "");
+    } else {
+        dprintf(2, "  #%02d pc %p\n", f->depth, reinterpret_cast<void*>(pc));
+    }
+    return ++f->depth < 48 ? _URC_NO_REASON : _URC_END_OF_STACK;
+}
+
+// A crash prints its stack to the log (library + offset: symbolised against out/android/symbols).
+void crashed(int sig, siginfo_t* info, void*)
+{
+    dprintf(2, "\n[crash] signal %d (%s), fault address %p\n", sig, strsignal(sig), info ? info->si_addr : nullptr);
+    Frames f{0};
+    _Unwind_Backtrace(frame, &f);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+void crashReports()
+{
+    struct sigaction action {};
+    action.sa_sigaction = crashed;
+    action.sa_flags = SA_SIGINFO;
+    for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(sig, &action, nullptr);
+}
+
+} // namespace
 
 extern "C" {
 
-// The engine reads its data relative to the working directory (mods/, python/, Settings/).
-JNIEXPORT jboolean JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativeSetGameDir(JNIEnv* env, jclass, jstring dir)
+// The working directory becomes the game folder (the engine reads mods/, python/, Settings/ relative to
+// it) and the log file opens.
+JNIEXPORT jboolean JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativeSetGameDir(JNIEnv* env, jclass, jstring dir, jstring log)
 {
+    if (const char* logPath = env->GetStringUTFChars(log, nullptr)) {
+        openLog(logPath);
+        env->ReleaseStringUTFChars(log, logPath);
+    }
+    crashReports();
     const char* path = env->GetStringUTFChars(dir, nullptr);
     const bool ok = path && chdir(path) == 0;
-    if (path) env->ReleaseStringUTFChars(dir, path);
+    if (path) {
+        fprintf(stderr, "[android] game folder %s: %s\n", path, ok ? "ok" : strerror(errno));
+        env->ReleaseStringUTFChars(dir, path);
+    }
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
