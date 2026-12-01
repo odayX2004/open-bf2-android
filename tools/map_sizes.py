@@ -19,6 +19,9 @@ the 32/64 conquest layouts. 32/64-player bot layers now copy the level's 16-play
 and more bots play the area they can move in. Generated areas (all on layer 1: the engine links neighbours
 only within one layer) remain only for levels without one.
 
+v10: a 32/64 bot layer that came with the level or an addon (community 64-player co-op maps bring their own
+navigation data for the whole map) is never replaced, and singleplayer at that size copies it.
+
     tools/map_sizes.py out/content
 """
 import re
@@ -27,7 +30,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-MARK = ".mapsizes-v9"
+MARK = ".mapsizes-v10"
 GENERATED = b"generated from the control points (OpenBF2 Android port)"
 SP = {"32": "sp2", "64": "sp3"}          # sp1 (16) ships with the game
 MAPTYPE = re.compile(r"<maptype([^>]*)>(.*?)</maptype>", re.S)
@@ -118,6 +121,30 @@ def resolves(objects, areas):
     return bool(found) or "aistrategicarea.create " in text.lower()
 
 
+def copy_of16(z, names, objects):
+    """The objects are a copy of one of the level's 16-player layouts (what v9 wrote for 32/64)."""
+    for src in ("sp1", "gpm_coop", "gpm_cq"):
+        o = names.get(f"gamemodes/{src}/16/gameplayobjects.con")
+        if o and z.read(o) == objects:
+            return True
+    return False
+
+
+def shipped_layer(z, names, mode, size):
+    """The other bot mode's layer of this size (sp2/sp3 for co-op, co-op for singleplayer) when the level or
+    an addon ships it with hand-made areas that hold; None otherwise."""
+    if size == "16":
+        return None
+    other = ("sp2" if size == "32" else "sp3") if mode == "gpm_coop" else "gpm_coop"
+    o, a = names.get(f"gamemodes/{other}/{size}/gameplayobjects.con"), names.get(f"gamemodes/{other}/{size}/ai/strategicareas.ai")
+    if not o or not a:
+        return None
+    objects, areas = z.read(o), z.read(a)
+    if GENERATED in areas or not has_control_points(objects) or copy_of16(z, names, objects) or not resolves(objects, areas):
+        return None
+    return objects, areas
+
+
 def bot_layout16(z, names, mode, size):
     """The 16-player bot layout to play at 32/64 players: (objects, areas) of sp1/16 or gpm_coop/16 (co-op first
     for co-op) when its hand-made areas all name its control points; else conquest's 16-player layout with its
@@ -172,12 +199,13 @@ def level(path):
                 old_area_data = z.read(old_areas) if old_areas else None
                 # a layout without control points is an empty placeholder (Dragon Valley, Highway Tampa)
                 stub = old_object_data is not None and not has_control_points(old_object_data)
-                # an earlier version copied the conquest layout here, and generated its areas
-                our_objects = old_object_data is not None and old_object_data == object_data
-                our_areas = old_area_data is not None and GENERATED in old_area_data
-                if old_object_data is not None and not stub and not our_objects:
-                    # a layout the level ships (or this version's own copy): kept, with its areas
-                    if old_area_data is not None and not our_areas:
+                # what an earlier version wrote here: generated areas, or at 32/64 a copy of a 16-player
+                # layout. Anything else came with the level or an addon (a community 32/64 layer brings its
+                # own navigation data) and is kept.
+                ours = (old_area_data is not None and GENERATED in old_area_data) or \
+                    (size != "16" and old_object_data is not None and copy_of16(z, names, old_object_data))
+                if old_object_data is not None and not stub and not ours:
+                    if old_area_data is not None:
                         listed = True
                         continue
                     new_objects, new_areas = old_object_data, strategic_areas(old_object_data)
@@ -186,7 +214,7 @@ def level(path):
                 else:
                     # the shipped navigation data covers only the 16-player area: 32/64-player bot games play
                     # the 16-player bot layout with more bots (generated areas only as the last resort)
-                    bots = bot_layout16(z, names, mode, size)
+                    bots = shipped_layer(z, names, mode, size) or bot_layout16(z, names, mode, size)
                     new_objects, new_areas = bots if bots else (object_data, strategic_areas(object_data))
                 if new_areas is None:             # no usable layer of this size: left as it was
                     continue

@@ -40,11 +40,13 @@ import java.util.zip.ZipFile;
  * can move in (the community "64 SP" packs do the same). Generated areas remain only for levels without a
  * usable 16-player bot layout; they all go on layer 1, because the engine links neighbours only within one
  * layer (AIStrategicObjectManager::addNeighbour).
+ * v10: a 32/64 bot layer that came with the level or an addon (community 64-player co-op maps bring their own
+ * navigation data for the whole map) is never replaced, and singleplayer at that size copies it.
  */
 final class MapSizes {
     interface Progress { void report(String message); }
 
-    private static final String DONE = ".mapsizes-v9";
+    private static final String DONE = ".mapsizes-v10";
     /** The line every generated areas file carries: such a file is ours to regenerate. */
     static final String GENERATED = "generated from the control points (OpenBF2 Android port)";
     private static final String[] SIZES = {"16", "32", "64"};
@@ -123,20 +125,24 @@ final class MapSizes {
                     byte[] oldAreaData = oldAreas != null ? read(z, oldAreas) : null;
                     // a layout without control points is an empty placeholder (Dragon Valley, Highway Tampa)
                     final boolean stub = oldObjectData != null && !hasControlPoints(oldObjectData);
-                    // an earlier version copied the conquest layout here, and generated its areas
-                    final boolean ourObjects = oldObjectData != null && java.util.Arrays.equals(oldObjectData, objects);
-                    final boolean ourAreas = oldAreaData != null && generated(oldAreaData);
+                    // what an earlier version wrote here: generated areas, or at 32/64 a copy of a
+                    // 16-player layout. Anything else came with the level or an addon (a community 32/64
+                    // layer brings its own navigation data) and is kept.
+                    final boolean ours = (oldAreaData != null && generated(oldAreaData))
+                            || (!size.equals("16") && oldObjectData != null && copyOf16(z, names, oldObjectData));
                     byte[] newObjects, newAreas;
-                    if (oldObjectData != null && !stub && !ourObjects) {
-                        // a layout the level ships (or this version's own copy): kept, with its areas
-                        if (oldAreaData != null && !ourAreas) { listed = true; continue; }
-                        newObjects = oldObjectData;
+                    if (oldObjectData != null && !stub && !ours) {
+                        if (oldAreaData != null) { listed = true; continue; }
+                        newObjects = oldObjectData;            // shipped objects without areas
                         newAreas = strategicAreas(oldObjectData);
                     } else if (retailAreas) {
                         newObjects = objects;                  // DICE made bot areas for this conquest size
                         newAreas = cqAreaData;
                     } else {
-                        byte[][] bots = botLayout16(z, names, mode, size);
+                        // an addon's bot layer of this size in the other bot mode (co-op <-> singleplayer)
+                        // comes with navigation data for it; otherwise the 16-player bot layout
+                        byte[][] bots = shippedLayer(z, names, mode, size);
+                        if (bots == null) bots = botLayout16(z, names, mode, size);
                         if (bots != null) {
                             // the shipped navigation data (AIPathFinding) covers only the 16-player area:
                             // outside it bots cannot find a path and stand still. 32/64-player bot games
@@ -200,6 +206,28 @@ final class MapSizes {
         byte[] areas = a != null ? read(z, a) : null;
         if (areas == null || generated(areas) || !resolves(objects, areas)) areas = strategicAreas(objects);
         return areas != null ? new byte[][] {objects, areas} : null;
+    }
+
+    /** The objects are a copy of one of the level's 16-player layouts (what v9 wrote for 32/64). */
+    private static boolean copyOf16(ZipFile z, Map<String, String> names, byte[] objects) throws Exception {
+        for (String from : new String[] {"sp1", "gpm_coop", "gpm_cq"}) {
+            String o = names.get("gamemodes/" + from + "/16/gameplayobjects.con");
+            if (o != null && java.util.Arrays.equals(read(z, o), objects)) return true;
+        }
+        return false;
+    }
+
+    /** The other bot mode's layer of this size (sp2/sp3 for co-op, co-op for singleplayer), when the level or an
+     *  addon ships it with hand-made areas that hold: {objects, areas}; null otherwise. */
+    private static byte[][] shippedLayer(ZipFile z, Map<String, String> names, String mode, String size) throws Exception {
+        if (size.equals("16")) return null;
+        String other = mode.equals("gpm_coop") ? (size.equals("32") ? "sp2" : "sp3") : "gpm_coop";
+        String o = names.get("gamemodes/" + other + "/" + size + "/gameplayobjects.con");
+        String a = names.get("gamemodes/" + other + "/" + size + "/ai/strategicareas.ai");
+        if (o == null || a == null) return null;
+        byte[] objects = read(z, o), areas = read(z, a);
+        if (generated(areas) || !hasControlPoints(objects) || copyOf16(z, names, objects) || !resolves(objects, areas)) return null;
+        return new byte[][] {objects, areas};
     }
 
     /** Every control-point area names a control point the layout defines, and there is at least one area. */
