@@ -4,7 +4,9 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
+import android.os.Build;
 import android.os.SystemClock;
 import android.util.SparseArray;
 import android.view.HapticFeedbackConstants;
@@ -16,559 +18,2553 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Touch controls over the game picture, sending BF2's default key bindings (mods/bf2/Settings/Controls.con).
+ * Touch controls over the game picture. They follow what the player is doing, from the state GameActivity
+ * polls every 50 ms (the control map, the HUD pointer mode and the player, weapon, seat and context words
+ * documented in the engine's Menu/BF2HudManagerUpdate.cpp), and send BF2's default key bindings
+ * (mods/bf2/Settings/Controls.con).
  * <ul>
- * <li>Menus (the game does not hold the mouse): touches fall through to SDL, which turns them into
- *     left clicks. ESC and KEYS are drawn.</li>
- * <li>HUD screens (the game holds the mouse and shows its own pointer: spawn screen, commander screen
- *     and its targeting, squad screens): a tap puts the HUD pointer under the finger and clicks
- *     (GameActivity.nativePlaceHudPointer). R-CLICK makes the next tap a right click (the commander
- *     gives orders with it); ZOOM +/- are the mouse wheel; CMDR closes the commander screen.</li>
- * <li>Playing: the layout follows the control map the engine selected (GameActivity.nativeControlMap):
- *     on foot, land vehicle or boat, jet or helicopter. A floating stick on the left drives W/A/S/D;
- *     the right side aims - dragging looks around on foot and in vehicles, and is a flight stick
- *     (held deflection keeps pitching and rolling) in aircraft. FIRE and AIM/ALT can be dragged too;
- *     dragging COMMO or SQUAD steers the commo rose. MORE opens a drawer with the remaining keys.</li>
+ * <li>Menus: ESC and KEYS; every other touch falls through to SDL, which turns it into a left click.</li>
+ * <li>HUD screens (spawn, commander and squad screens): a tap places the HUD pointer and clicks; ESC, YES,
+ *     NO, KEYS, ENTER, R-CLICK, ZOOM +/- and CMDR sit in the side margins.</li>
+ * <li>Playing: one layout per situation (on foot, skydiving, parachute, ladder, dead, land and sea seats,
+ *     jet and helicopter pilots) on fixed slots whose labels change. The left thumb moves with a floating
+ *     stick whose keys depend on the situation; the right side aims: a look drag on the infantry map, a
+ *     rate stick in land and sea seats, a flight stick for pilots. MORE holds every rare key.</li>
  * </ul>
+ * Every key and mouse button goes through one press engine: a press stays down at least the minimum hold,
+ * the same key waits a short gap before it goes down again, and each finger owns what it pressed until it
+ * lifts. Zoom, reload, the parachute, seats, weapon slots, entering and exiting are checked against the
+ * published state and retried.
  */
 public class FpsPad extends View {
-    /** Layouts, as bit masks. */
-    private static final int FOOT = 1, LAND = 2, AIR = 4, MENU = 8, HUD = 16, PLAY = FOOT | LAND | AIR;
-    private static final int HOLD = 0, LATCH = 1, TAP = 2;
-    private static final int KEY_LMB = -1, KEY_RMB = -2, KEY_WHEEL_DOWN = -3, KEY_WHEEL_UP = -4,
-            KEY_KEYBOARD = -5, KEY_MORE = -6, KEY_RCLICK = -7;
-    private static final int MOUSE_LEFT = MotionEvent.BUTTON_PRIMARY, MOUSE_RIGHT = MotionEvent.BUTTON_SECONDARY;
-    /** Mouse counts per pixel of drag at 100 % look speed, on a 420 dpi (density 2.625) screen. */
-    private static final float LOOK_SPEED = 0.55f;
-    /** Mouse counts per 60 Hz frame at full flight stick deflection and 100 % speed. */
-    private static final float FLIGHT_SPEED = 9f;
-    private static final long TAP_MS = 150;
-    /** A HUD tap: the pointer is placed at once, the button goes down this much later (the game reads
-     *  clicks before it moves the pointer in a frame) and stays down at least HUD_HOLD_MS. */
-    private static final long HUD_PRESS_MS = 90, HUD_HOLD_MS = 60;
+    private static final int MODE_MENU = 0, MODE_HUD = 1, MODE_PLAY = 2;
+    /** Play situations, numbered as in the touch design (1 and 2 are the menu and HUD-screen modes). */
+    private static final int FOOT = 3, SKYDIVE = 4, CANOPY = 5, LADDER = 6, DEAD = 7, TANK = 8, CAR = 9,
+            GUNNER = 10, PASSENGER = 11, JET = 12, HELI = 13, BOAT = 14;
 
-    private static final class Button {
-        final String label; final float fx, fy, fr; final int key, layouts, behaviour;
-        boolean drawer;     // in the MORE drawer
-        boolean steer;      // dragging it aims (look, the flight stick, a commo rose)
-        boolean chat;       // opens the keyboard after the key (chat input)
-        float x, y, r; boolean down;
-        Button(String label, float fx, float fy, float fr, int key, int layouts, int behaviour) {
-            this.label = label; this.fx = fx; this.fy = fy; this.fr = fr; this.key = key; this.layouts = layouts; this.behaviour = behaviour;
-        }
-        boolean hit(float px, float py) { float dx = px - x, dy = py - y; return dx * dx + dy * dy <= r * r * 1.35f; }
+    /** What a control does. A_TAP and A_ON_LIFT send their key; A_ROSE holds Q or T; A_WHEEL scrolls. */
+    private static final int A_NONE = 0, A_TAP = 1, A_KEYS = 2, A_FIRE = 3, A_LFIRE = 4, A_CHUTE = 5, A_AIM = 6,
+            A_RMB = 7, A_LALT = 8, A_JUMP = 9, A_LETGO = 10, A_RELOAD = 11, A_CROUCH = 12, A_DUCK = 13,
+            A_LOOK = 14, A_EXIT = 15, A_SEAT = 16, A_ENTER = 17, A_ON_LIFT = 18, A_ROSE = 19, A_WPN = 20,
+            A_TAG = 21, A_MORE = 22, A_RCLICK = 23, A_WHEEL = 24;
+    /** What a finger is: nothing, a control, the left stick, a zone touch, the HUD pointer, a MORE cell. */
+    private static final int T_IGNORE = 0, T_BUTTON = 1, T_STICK = 2, T_ZONE = 3, T_POINT = 4, T_CELL = 5;
+    /** What a finger's movement does. */
+    private static final int D_NONE = 0, D_LOOK = 1, D_AIM = 2, D_FLIGHT = 3, D_ROSE = 4, D_CAM = 5;
+    /** The left stick's key maps. */
+    private static final int SM_NONE = 0, SM_MOVE = 1, SM_FREE = 2, SM_GLIDE = 3, SM_CLIMB = 4, SM_DRIVE = 5,
+            SM_JET = 6, SM_HELI = 7;
+    private static final int LOCK_NONE = 0, LOCK_RUN = 1, LOCK_CRUISE = 2, LOCK_THR = 3;
+    private static final String[] LOCK_LABELS = {"", "RUN", "CRUISE", "THR"};
+    /** The stick's keys as bits. */
+    private static final int K_W = 1, K_A = 2, K_S = 4, K_D = 8, K_SHIFT = 16;
+    private static final int[] SECTOR_KEYS = {K_W, K_W | K_D, K_D, K_S | K_D, K_S, K_S | K_A, K_A, K_W | K_A};
+
+    // Keys: Android key codes (SDL maps them to the PC keys BF2 binds) and the two mouse buttons.
+    private static final int LMB = 256, RMB = 257, KEY_SLOTS = 258;
+    private static final int KW = KeyEvent.KEYCODE_W, KA = KeyEvent.KEYCODE_A, KS = KeyEvent.KEYCODE_S,
+            KD = KeyEvent.KEYCODE_D, KE = KeyEvent.KEYCODE_E, KF = KeyEvent.KEYCODE_F, KG = KeyEvent.KEYCODE_G,
+            KQ = KeyEvent.KEYCODE_Q, KR = KeyEvent.KEYCODE_R, KT = KeyEvent.KEYCODE_T, KX = KeyEvent.KEYCODE_X,
+            KZ = KeyEvent.KEYCODE_Z, KC = KeyEvent.KEYCODE_C, KM = KeyEvent.KEYCODE_M, KN = KeyEvent.KEYCODE_N,
+            KJ = KeyEvent.KEYCODE_J, KK = KeyEvent.KEYCODE_K, KL = KeyEvent.KEYCODE_L,
+            SHIFT = KeyEvent.KEYCODE_SHIFT_LEFT, CTRL = KeyEvent.KEYCODE_CTRL_LEFT, ALT = KeyEvent.KEYCODE_ALT_LEFT,
+            SPACE = KeyEvent.KEYCODE_SPACE, TAB = KeyEvent.KEYCODE_TAB, ESC = KeyEvent.KEYCODE_ESCAPE,
+            ENTER = KeyEvent.KEYCODE_ENTER, CAPS = KeyEvent.KEYCODE_CAPS_LOCK, INSERT = KeyEvent.KEYCODE_INSERT,
+            PG_UP = KeyEvent.KEYCODE_PAGE_UP, PG_DN = KeyEvent.KEYCODE_PAGE_DOWN, GRAVE = KeyEvent.KEYCODE_GRAVE,
+            UP = KeyEvent.KEYCODE_DPAD_UP, DOWN = KeyEvent.KEYCODE_DPAD_DOWN;
+    /** Owners of a held key besides the fingers (bits 0-31 are the fingers' pointer ids). */
+    private static final long OWN_STICK = 1L << 32, OWN_LOCK = 1L << 33, OWN_CROUCH = 1L << 34,
+            OWN_SCORE = 1L << 35, OWN_ROSE = 1L << 36, OWN_HUD = 1L << 37;
+
+    // Geometry: x is a fraction of the width, y and radii fractions of the height.
+    private static final float ZONE_X = 0.45f, BAR_Y = 0.20f, TAP_MOVE = 0.025f;
+    private static final float STICK_R = 0.15f, AIM_R = 0.14f, AIM_DEAD = 0.025f, AIM_SPAN = 0.115f, FLIGHT_R = 0.16f;
+    /** Mouse counts per drag pixel at 100 % look speed on a 420 dpi (density 2.625) screen. */
+    private static final float LOOK_SPEED = 0.55f;
+    /** Mouse counts per engine tick that BF2 reads as input 1.0: the map's axis scale 0.03 x its mouse
+     *  sensitivity (ControlMap.cpp, NativeMouseDevice.cpp): land and sea 1.0, jet 1.7, helicopter 3. */
+    private static final float TICK_LAND = 33.3f, TICK_JET = 19.6f, TICK_HELI = 11.1f;
+
+    private static final float[] PETAL_X = {0, 0.164f, 0.228f, 0.292f, 0.164f, 0.228f, 0.292f, 0.356f, 0.356f};
+    private static final float[] PETAL_Y = {0, 0.354f, 0.354f, 0.354f, 0.506f, 0.506f, 0.506f, 0.354f, 0.506f};
+    private static final String[] SLOT_NAMES = {"", "KNIFE", "PISTOL", "MAIN", "SPECIAL", "ITEM", "TOOL", "7", "8"};
+    private static final String[] DIGITS = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
+    private static final String[] SEAT_LABELS = {"SEAT 1", "SEAT 2", "SEAT 3", "SEAT 4", "SEAT 5", "SEAT 6", "SEAT 7", "SEAT 8"};
+
+    // The MORE drawer: 5 columns and 6 rows of pills.
+    private static final float[] CELL_X = {0.09f, 0.165f, 0.24f, 0.315f, 0.39f};
+    private static final float[] CELL_Y = {0.24f, 0.365f, 0.49f, 0.615f, 0.74f, 0.865f};
+    private static final int CL_MENU = 1, CL_MAP = 2, CL_MAP_ZOOM = 3, CL_3D = 4, CL_SCORE = 5, CL_ALL = 6, CL_TEAM = 7,
+            CL_SQUAD = 8, CL_KEYS = 9, CL_ENTER = 10, CL_CMDR = 11, CL_NEW_SQUAD = 12, CL_SQ_ROSE = 13, CL_YES = 14,
+            CL_NO = 15, CL_NEXT = 16, CL_HORN = 17, CL_DROP = 18, CL_RELOAD = 19, CL_CONSOLE = 20, CL_RAMP_UP = 21,
+            CL_RAMP_DOWN = 22, CL_SLOT = 30, CL_SEAT = 40;
+    private static final String[] CELL_LABELS = {"", "MENU", "MAP", "MAP ZM", "3D MAP", "SCORE", "ALL", "TEAM", "SQUAD",
+            "KEYS", "ENTER", "CMDR", "NEW SQD", "SQ ROSE", "YES", "NO", "NEXT", "HORN", "DROP", "RELOAD", "CONSOLE",
+            "RAMP UP", "RAMP DN"};
+
+    // One-time tips (Control hints), remembered in TouchSettings.tips.
+    private static final int TIP_SPOT = 1, TIP_CROUCH = 2, TIP_MAP = 4, TIP_LOCK = 8;
+
+    /** A key or mouse button as the game sees it. */
+    private static final class Key {
+        final int code;
+        long owners;              // who wants it down: bit n = the finger with pointer id n, plus OWN_*
+        boolean sent;             // down as far as the game knows
+        long downAt, upAt = -100000;
+        long notBefore;           // a delayed down waits for this time
+        boolean queued;           // one more press waits for its turn
+        long queuedHold;          // its length when longer than the minimum hold
+        long tapUntil;            // the running press ends then (0: none)
+        Key(int code) { this.code = code; }
+        boolean busy() { return sent || queued || owners != 0 || tapUntil != 0; }
     }
 
-    private final List<Button> buttons = new ArrayList<>();
-    private final Button throttle;
-    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG),
-            text = new Paint(Paint.ANTI_ALIAS_FLAG), panel = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF drawerRect = new RectF();
-    private final TouchSettings settings;
-    private final float density;
-    private boolean playing, hudScreen, drawerOpen, rclickArmed;
-    private int layout = FOOT;
-    private int mouseState;
+    /** A control at a fixed place; what it does, its label and its size follow the situation. */
+    private static final class Btn {
+        final float fx, fy;       // centre, fractions of the width and the height
+        final boolean linger;     // a context control: it hides only 400 ms after its condition clears
+        float x, y, r;            // centre and radius in pixels
+        int act, key;
+        String label = "";
+        float fr;                 // radius, fraction of the height, before the size setting
+        int fingers;              // while a finger is on it, it is neither removed nor relabelled
+        long seen;                // the last time its condition held
+        Btn(float fx, float fy, boolean linger) { this.fx = fx; this.fy = fy; this.linger = linger; }
+    }
 
-    // pointer id -> what it drives
-    private static final int STICK = 1, LOOK = 2, BUTTON = 3, FLIGHT = 4, IGNORE = 5, POINT = 6;
-    private static final class Track { int kind; Button button; float x0, y0, lastX, lastY, x, y; }
+    /** One finger on the screen. */
+    private static final class Track {
+        int id, kind, drag;
+        long owner;               // its bit in Key.owners
+        Btn btn;                  // the control it pressed (still counted there until the lift)
+        int act, key;             // that control's action and key at the touch-down
+        float x0, y0, x, y, lx, ly, ax, ay;   // down point, now, previous move, stick anchor
+        float travel;             // the farthest it moved from the down point
+        long t0, holdUntil;
+        boolean stale;            // the situation changed under it: its lift does nothing more
+        boolean done;             // its hold action happened (exit, fan, seat chips, prone)
+        boolean passed;           // a tap-on-lift control that became the zone's own touch
+        boolean mini;             // it started on BF2's minimap
+        boolean zoomedAtDown;     // AIM: the weapon was zoomed when it went down
+        boolean fireCut;          // FIRE let go of LMB for a reload and presses again after it
+        float bufX, bufY;         // rose steering that waits for the rose to open
+    }
+
+    private final TouchSettings settings;
+    private final float density, scale;
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), ring = new Paint(Paint.ANTI_ALIAS_FLAG),
+            text = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rect = new RectF();
+    private final Key[] keys = new Key[KEY_SLOTS];
+    private final List<Key> keyList = new ArrayList<>();
     private final SparseArray<Track> tracks = new SparseArray<>();
-    private boolean keyW, keyA, keyS, keyD, keyShift;
-    private boolean stickW, stickS;
-    private float stickX0, stickY0, stickX, stickY; private boolean stickShown;
+    private final int[] maxRounds = new int[16];
+    private float w, h;
+    private long now;
+    private int mouseMask;
+
+    // what GameActivity reports each poll
+    private int controlMap, hudMode = -1, pw, ww, sw, cw;
+    private boolean inGame;
+
+    // the situation
+    private int mode = MODE_MENU, sit, pendingSit, pendingCount;
+    private boolean roseOpen, roseOverlay, questionShown;
+    private long roseFreeSince, questionSeen, lastPoll, ghostUntil;
+    private float fps = 30f;
+    private long fpsT0;
+    private int fpsC0;
+
+    // controls state
+    private boolean drawerOpen, scoreLatched, crouchLatch, rclickArmed, sprintBlocked;
+    private int lock = LOCK_NONE;
+    private Track stick, fanTrack, chipsTrack;
+    private int stickMask, sector = -1;
+    private int roseWaitKey;
+    private long roseWaitUntil, keyboardAt, secondTickAt;
+    private long carryAt;
+    private float carryDx, carryDy;
+    private int carryDrag;
+    private float restX, restY;
+    private long lastStick;
+    private int hudBtn;
+    private boolean hudPressed, hudLifted;
+    private long hudPressAt;
+    private boolean serviceQueued;
+    private String tipText;
+    private long tipUntil;
+
+    // smart actions and checks
+    private boolean zoomed, aimWish, wasReloading, reloadReq, backstopFired;
+    private int aimPresses, aimSlot, zoomSlot = -1, lastPolledSlot = -1, curSlot, prevSlot, reloadSlot, reloadPresses;
+    private long aimSince, aimClearMs, lastSmartRmb, lastFirePress, reloadSince, reloadNext, emptySince;
+    private int chuteState, chutePresses;
+    private long chuteArmedAt, chuteCheckAt;
+    private static final int E_ENTER = 1, E_EXIT = 2;
+    private int eCheck, eTries, eSeat, seatCheck = -1, seatTries, slotCheck, slotTries;
+    private long eAt, seatAt, slotAt;
+
+    // the controls: menus, HUD screens, the play layout (top bar, right cluster, pocket, left thumb)
+    private final Btn mEsc = new Btn(0.065f, 0.09f, false), mKeys = new Btn(0.935f, 0.09f, false);
+    private final Btn hEsc = new Btn(0.065f, 0.10f, false), hYes = new Btn(0.065f, 0.30f, false),
+            hNo = new Btn(0.065f, 0.44f, false), hKeys = new Btn(0.065f, 0.58f, false),
+            hEnter = new Btn(0.935f, 0.10f, false), hRclick = new Btn(0.935f, 0.30f, false),
+            hZoomIn = new Btn(0.935f, 0.44f, false), hZoomOut = new Btn(0.935f, 0.58f, false),
+            hCmdr = new Btn(0.935f, 0.72f, false);
+    private final Btn bMore = new Btn(0.065f, 0.085f, false), bOrders = new Btn(0.15f, 0.085f, false),
+            bCmdr = new Btn(0.235f, 0.085f, false);
+    private final Btn bFire = new Btn(0.82f, 0.62f, false), bRmb = new Btn(0.928f, 0.465f, false),
+            bJump = new Btn(0.93f, 0.725f, true), bReload = new Btn(0.715f, 0.80f, true),
+            bLow = new Btn(0.81f, 0.885f, false), bCorner = new Btn(0.93f, 0.865f, false),
+            bSeat = new Btn(0.745f, 0.065f, true), bCam = new Btn(0.745f, 0.195f, true),
+            bSpot = new Btn(0.745f, 0.345f, false), bEnter = new Btn(0.69f, 0.47f, true);
+    private final Btn bUpper = new Btn(0.09f, 0.43f, true), bLeft = new Btn(0.15f, 0.68f, false),
+            bTag = new Btn(0.09f, 0.86f, false);
+    private final Btn bYes = new Btn(0.44f, 0.27f, false), bNo = new Btn(0.56f, 0.27f, false);
+    private final Btn[] all = {mEsc, mKeys, hEsc, hYes, hNo, hKeys, hEnter, hRclick, hZoomIn, hZoomOut, hCmdr,
+            bMore, bOrders, bCmdr, bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat, bCam, bSpot, bEnter,
+            bUpper, bLeft, bTag, bYes, bNo};
+    private final Btn[] menuButtons = {mEsc, mKeys};
+    private final Btn[] hudButtons = {hEsc, hYes, hNo, hKeys, hEnter, hRclick, hZoomIn, hZoomOut, hCmdr};
+    private final Btn[] playButtons = {bMore, bOrders, bCmdr, bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat,
+            bCam, bSpot, bEnter, bUpper, bLeft, bTag, bYes, bNo};
+    private final Btn[] cluster = {bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat, bCam, bSpot, bEnter,
+            bUpper, bLeft, bTag};
 
     public FpsPad(Context c) {
         super(c);
         settings = TouchSettings.load(c);
         density = c.getResources().getDisplayMetrics().density;
-        // top row, left to centre (the minimap is in the top right corner)
-        add("ESC", 0.035f, 0.075f, 0.05f, KeyEvent.KEYCODE_ESCAPE, PLAY | MENU | HUD, TAP);
-        add("MAP", 0.105f, 0.075f, 0.05f, KeyEvent.KEYCODE_M, PLAY, TAP);
-        add("SCORE", 0.17f, 0.075f, 0.05f, KeyEvent.KEYCODE_TAB, PLAY, HOLD);
-        add("COMMO", 0.235f, 0.075f, 0.05f, KeyEvent.KEYCODE_Q, PLAY, HOLD).steer = true;
-        add("SQUAD", 0.30f, 0.075f, 0.05f, KeyEvent.KEYCODE_T, PLAY, HOLD).steer = true;
-        add("CMDR", 0.365f, 0.075f, 0.05f, KeyEvent.KEYCODE_CAPS_LOCK, PLAY, TAP);
-        add("CHAT", 0.43f, 0.075f, 0.05f, KeyEvent.KEYCODE_K, PLAY, TAP).chat = true;
-        add("MORE", 0.495f, 0.075f, 0.05f, KEY_MORE, PLAY, TAP);
-        add("KEYS", 0.56f, 0.075f, 0.05f, KEY_KEYBOARD, PLAY, TAP);
-        // accept / decline (squad invites, commander requests): PageUp / PageDown
-        add("PG UP", 0.625f, 0.075f, 0.05f, KeyEvent.KEYCODE_PAGE_UP, PLAY, TAP);
-        add("PG DN", 0.69f, 0.075f, 0.05f, KeyEvent.KEYCODE_PAGE_DOWN, PLAY, TAP);
-        add("PG UP", 0.035f, 0.21f, 0.05f, KeyEvent.KEYCODE_PAGE_UP, HUD, TAP);
-        add("PG DN", 0.035f, 0.345f, 0.05f, KeyEvent.KEYCODE_PAGE_DOWN, HUD, TAP);
-        // menus and HUD screens: the right edge, beside the HUD's centred 4:3 layout
-        add("KEYS", 0.965f, 0.075f, 0.05f, KEY_KEYBOARD, MENU | HUD, TAP);
-        add("R-CLICK", 0.965f, 0.21f, 0.05f, KEY_RCLICK, HUD, TAP);
-        add("ZOOM +", 0.965f, 0.345f, 0.05f, KEY_WHEEL_UP, HUD, TAP);
-        add("ZOOM -", 0.965f, 0.48f, 0.05f, KEY_WHEEL_DOWN, HUD, TAP);
-        add("CMDR", 0.965f, 0.615f, 0.05f, KeyEvent.KEYCODE_CAPS_LOCK, HUD, TAP);
-        add("ENTER", 0.965f, 0.75f, 0.05f, KeyEvent.KEYCODE_ENTER, HUD, TAP);
-
-        // right hand: the same places in every layout, named for what they do there
-        add("FIRE", 0.865f, 0.70f, 0.12f, KEY_LMB, PLAY, HOLD).steer = true;
-        add("AIM", 0.955f, 0.46f, 0.072f, KEY_RMB, FOOT, HOLD).steer = true;
-        add("ALT", 0.955f, 0.46f, 0.072f, KEY_RMB, LAND | AIR, HOLD).steer = true;
-        add("RELOAD", 0.76f, 0.53f, 0.062f, KeyEvent.KEYCODE_R, FOOT, HOLD);
-        add("SMOKE", 0.76f, 0.53f, 0.062f, KeyEvent.KEYCODE_X, LAND, HOLD);
-        add("FLARES", 0.76f, 0.53f, 0.062f, KeyEvent.KEYCODE_X, AIR, HOLD);
-        add("JUMP", 0.745f, 0.86f, 0.072f, KeyEvent.KEYCODE_SPACE, FOOT, HOLD);
-        add("BOOST", 0.745f, 0.86f, 0.072f, KeyEvent.KEYCODE_SHIFT_LEFT, LAND | AIR, HOLD);
-        add("CROUCH", 0.64f, 0.90f, 0.066f, KeyEvent.KEYCODE_CTRL_LEFT, FOOT, settings.crouchToggle ? LATCH : HOLD);
-        add("CAM", 0.64f, 0.90f, 0.066f, KeyEvent.KEYCODE_C, LAND | AIR, TAP);
-        add("PRONE", 0.545f, 0.92f, 0.06f, KeyEvent.KEYCODE_Z, FOOT, HOLD);
-        add("WPN", 0.545f, 0.92f, 0.06f, KeyEvent.KEYCODE_F, LAND, TAP);
-        add("LOOK", 0.545f, 0.92f, 0.06f, KeyEvent.KEYCODE_CTRL_LEFT, AIR, HOLD);
-        add("USE", 0.955f, 0.27f, 0.062f, KeyEvent.KEYCODE_E, FOOT, HOLD);
-        add("EXIT", 0.955f, 0.27f, 0.062f, KeyEvent.KEYCODE_E, LAND, HOLD);
-        add("EJECT", 0.955f, 0.27f, 0.062f, KeyEvent.KEYCODE_E, AIR, HOLD);
-        add("CHUTE", 0.845f, 0.38f, 0.055f, KeyEvent.KEYCODE_9, FOOT, TAP);
-        add("NEXT", 0.655f, 0.70f, 0.06f, KEY_WHEEL_DOWN, FOOT | LAND, TAP);
-        throttle = add("THR", 0.655f, 0.70f, 0.06f, KeyEvent.KEYCODE_W, AIR, LATCH);
-        // seats in vehicles (F1..F3), on the left edge
-        add("S1", 0.035f, 0.33f, 0.045f, KeyEvent.KEYCODE_F1, LAND | AIR, TAP);
-        add("S2", 0.035f, 0.45f, 0.045f, KeyEvent.KEYCODE_F2, LAND | AIR, TAP);
-        add("S3", 0.035f, 0.57f, 0.045f, KeyEvent.KEYCODE_F3, LAND | AIR, TAP);
-
-        // MORE: the rest of the keyboard, in rows
-        for (int i = 0; i < 9; i++) drawer(Integer.toString(i + 1), i, 0, KeyEvent.KEYCODE_1 + i);
-        for (int i = 0; i < 8; i++) drawer("F" + (i + 1), i, 1, KeyEvent.KEYCODE_F1 + i);
-        drawer("CAM", 0, 2, KeyEvent.KEYCODE_C);
-        drawer("DROP", 1, 2, KeyEvent.KEYCODE_G);
-        drawer("ALT W", 2, 2, KeyEvent.KEYCODE_F);
-        drawer("PREV", 3, 2, KEY_WHEEL_UP);
-        drawer("NEXT", 4, 2, KEY_WHEEL_DOWN);
-        drawer("3D MAP", 5, 2, KeyEvent.KEYCODE_ALT_LEFT);
-        drawer("MAP +", 6, 2, KeyEvent.KEYCODE_N);
-        drawer("CONSOLE", 7, 2, KeyEvent.KEYCODE_GRAVE);
-        drawer("SQUAD +", 0, 3, KeyEvent.KEYCODE_INSERT);
-        drawer("YES", 1, 3, KeyEvent.KEYCODE_PAGE_UP);
-        drawer("NO", 2, 3, KeyEvent.KEYCODE_PAGE_DOWN);
-        drawer("ALL", 3, 3, KeyEvent.KEYCODE_J).chat = true;
-        drawer("TEAM", 4, 3, KeyEvent.KEYCODE_K).chat = true;
-        drawer("SQD", 5, 3, KeyEvent.KEYCODE_L).chat = true;
-        drawer("ENTER", 6, 3, KeyEvent.KEYCODE_ENTER);
-        drawer("CRAWL", 7, 3, KeyEvent.KEYCODE_Z);
-
+        scale = settings.size / 100f;
         fill.setStyle(Paint.Style.FILL);
         ring.setStyle(Paint.Style.STROKE);
-        ring.setStrokeWidth(3f);
-        panel.setStyle(Paint.Style.FILL);
         text.setTextAlign(Paint.Align.CENTER);
         text.setFakeBoldText(true);
         setHapticFeedbackEnabled(true);
     }
 
-    private Button add(String label, float fx, float fy, float fr, int key, int layouts, int behaviour) {
-        Button b = new Button(label, fx, fy, fr, key, layouts, behaviour);
-        buttons.add(b);
-        return b;
-    }
-
-    private Button drawer(String label, int column, int row, int key) {
-        Button b = add(label, 0.15f + column * 0.064f, 0.24f + row * 0.13f, 0.05f, key, PLAY, TAP);
-        b.drawer = true;
-        return b;
-    }
-
-    // ---- what the game shows ---------------------------------------------------------------------
-    /** Whether the game holds the mouse (playing, HUD screens included) or shows a menu. */
-    void setPlaying(boolean p) {
-        if (p == playing) return;
-        releaseAll();
-        playing = p;
+    @Override
+    protected void onSizeChanged(int nw, int nh, int ow, int oh) {
+        w = nw;
+        h = nh;
+        for (Btn b : all) {
+            b.x = b.fx * w;
+            b.y = b.fy * h;
+            b.r = b.fr * h * scale;
+        }
+        ring.setStrokeWidth(Math.max(2f, 0.004f * h));
+        // both thumb areas, so a thumb landing near the edge is not held back for the back-gesture check
+        // (the system honours at most 200 dp per edge)
+        if (Build.VERSION.SDK_INT >= 29) {
+            float most = 200f * density;
+            List<Rect> rects = new ArrayList<>();
+            rects.add(new Rect(0, (int) (0.50f * h), (int) (0.06f * w), (int) Math.min(0.987f * h, 0.50f * h + most)));
+            rects.add(new Rect((int) (0.94f * w), (int) (0.41f * h), nw, (int) Math.min(0.897f * h, 0.41f * h + most)));
+            setSystemGestureExclusionRects(rects);
+        }
+        now = SystemClock.uptimeMillis();
+        releaseAll(false);
+        layout();
         invalidate();
     }
 
-    /** The engine's player control map: 0 on foot, 1 land vehicle, 2 jet, 3 helicopter, 4 boat. */
-    void setControlMap(int map) {
-        int l = map == 2 || map == 3 ? AIR : map == 1 || map == 4 ? LAND : FOOT;
-        if (l == layout) return;
-        releaseAll();
-        layout = l;
+    // the state the engine publishes
+    /** The engine's control map: 0 infantry, 1 land, 2 jet, 3 helicopter, 4 sea. */
+    void setControlMap(int map) { controlMap = map; }
+
+    /** The HUD pointer: -1 off, else the HUD mode it is up in (1 spawn screen, 15 commander, 3-8/30/31 roses). */
+    void setHud(int mode) { hudMode = mode; }
+
+    /** The player, weapon, seat and context words (bit layouts: engine Menu/BF2HudManagerUpdate.cpp). */
+    void setState(int player, int weapon, int seats, int context) {
+        pw = player;
+        ww = weapon;
+        sw = seats;
+        cw = context;
+    }
+
+    /** Whether the game holds the mouse. GameActivity calls this last in each poll, so the controls follow
+     *  the whole new state here. */
+    void setPlaying(boolean playing) {
+        inGame = playing;
+        poll();
+    }
+
+    private static boolean bit(int word, int n) { return (word >>> n & 1) != 0; }
+    private static boolean isRose(int m) { return (m >= 3 && m <= 8) || m == 30 || m == 31; }
+    private int kind() { return pw & 7; }
+    private int seat() { return (pw >>> 16) & 15; }
+    private int slot() { return (ww >>> 24) & 15; }
+    private int rounds() { return (ww >>> 8) & 255; }
+    private int pose() { return (cw >>> 14) & 3; }
+    private boolean alive() { return bit(pw, 3) && !bit(pw, 4); }
+    private boolean air() { int cat = (pw >>> 24) & 7; return cat == 2 || cat == 3; }
+    /** Seat i exists, nobody sits in it, and it is not ours. */
+    private boolean free(int i) { return bit(sw, i) && !bit(sw, 8 + i) && i != seat(); }
+
+    private int nextFreeSeat() {
+        for (int k = 1; k <= 8; k++) {
+            int i = (seat() + k) % 8;
+            if (free(i)) return i;
+        }
+        return -1;
+    }
+
+    private int itemsCarried() {
+        int n = 0;
+        for (int s = 1; s <= 8; s++) if (bit(cw, s)) n++;
+        return n;
+    }
+
+    /** The weapon word is the soldier's own hand weapon. */
+    private boolean soldierWeapon() {
+        int k = kind();
+        return k == 2 || k == 4 || k == 5 || (k == 3 && bit(pw, 8));
+    }
+
+    /** Situations with the soldier's gun in hand: smart RELOAD, the reload backstop, FIRE letting go for reloads. */
+    private boolean handGun() { return sit == FOOT || sit == CANOPY || sit == LADDER || sit == PASSENGER; }
+
+    private int situation() {
+        int kind = kind();
+        if (kind == 2 && bit(pw, 3) && bit(pw, 5)) return SKYDIVE;
+        if (kind <= 1 || kind > 5 || !bit(pw, 3) || bit(pw, 4)) return DEAD;
+        if (kind == 2) return FOOT;
+        if (kind == 4) return CANOPY;
+        if (kind == 5) return LADDER;
+        if (bit(pw, 8) || controlMap == 0) return PASSENGER;
+        if (controlMap == 2) return JET;
+        if (controlMap == 3) return HELI;
+        boolean driver = bit(pw, 7);
+        if (controlMap == 4) return driver ? BOAT : GUNNER;
+        int seatCount = (pw >>> 20) & 15, vtype = (cw >>> 16) & 15;
+        // aircraft gunners use the land map; stationary TOW/AA/MG have a single seat
+        if (!driver || seatCount <= 1 || air()) return GUNNER;
+        // the jeep driver's fire weapon is only the horn
+        boolean gun = bit(pw, 9) && vtype != 3 && (bit(pw, 10) || bit(pw, 11) || vtype == 0 || vtype == 1 || vtype == 5);
+        return gun ? TANK : CAR;
+    }
+
+    /** Engine frames per second from the seat word's frame counter (bits 16-31), over about half a second;
+     *  30 while the counter stands still. */
+    private void measureFps() {
+        int frames = (sw >>> 16) & 0xffff;
+        if (fpsT0 == 0) {
+            fpsT0 = now;
+            fpsC0 = frames;
+            return;
+        }
+        long dt = now - fpsT0;
+        if (dt < 500) return;
+        int df = (frames - fpsC0) & 0xffff;
+        fps = df == 0 ? 30f : Math.max(10f, Math.min(60f, df * 1000f / dt));
+        fpsT0 = now;
+        fpsC0 = frames;
+    }
+
+    /** A press shorter than one engine tick is dropped by BF2: the minimum hold covers at least two frames. */
+    private long minHold() { return Math.max(settings.minPress, (long) Math.ceil(2000f / fps)); }
+
+    private long gapOf(Key k) {
+        long gap = Math.max(70, (long) Math.ceil(1000f / fps));
+        // BF2 reads a double tap of W within 0.2 s as AltSprint
+        if (k.code == KW && sit == FOOT) gap = Math.max(gap, 220);
+        return gap;
+    }
+
+    /** The smart AIM's quiet time after an RMB release: the 0.05-0.2 s zoom delay, one poll and two frames. */
+    private long aimQuiet() { return Math.max(350, 270 + (long) (2000f / fps)); }
+
+    private void poll() {
+        now = SystemClock.uptimeMillis();
+        measureFps();
+        int target = !inGame ? MODE_MENU : hudMode >= 0 && !isRose(hudMode) ? MODE_HUD : MODE_PLAY;
+        if (target != mode) {
+            // menus and HUD screens release everything; play starts fresh
+            releaseAll(false);
+            mode = target;
+            sit = 0;
+            pendingSit = 0;
+        }
+        if (mode == MODE_PLAY) {
+            weaponPoll();
+            checksPoll();
+            int s = situation();
+            if (sit == 0) {
+                changeSituation(s);
+            } else if (s == sit) {
+                pendingSit = 0;
+            } else if (s == SKYDIVE || s == DEAD) {
+                changeSituation(s);              // the parachute and death cannot wait
+            } else if (s == pendingSit) {
+                if (++pendingCount >= 2) changeSituation(s);
+            } else {
+                pendingSit = s;                  // a seat swap reads 'on foot' for one poll
+                pendingCount = 1;
+            }
+            aimPoll();
+            backstopPoll();
+            overlays();
+            tips();
+        } else {
+            roseOpen = roseOverlay = questionShown = false;
+        }
+        layout();
+        lastPoll = now;
+        service();
         invalidate();
     }
 
-    /** The HUD pointer: -1 off, else the HUD mode. The commo roses (3-8, 30, 31) keep the playing
-     *  layout: they are steered by dragging the button that holds them open. */
-    void setHud(int mode) {
-        boolean screen = mode >= 0 && !(mode >= 3 && mode <= 8) && mode != 30 && mode != 31;
-        if (screen == hudScreen) return;
-        releaseAll();
-        hudScreen = screen;
+    /** A new situation: whatever no finger holds goes up and every pending wish is dropped. */
+    private void changeSituation(int s) {
+        sit = s;
+        pendingSit = 0;
+        unlock();
+        setCrouchLatch(false);
+        scoreUp();
+        for (Key k : keyList) k.queued = false;
+        cancelSmart();
+        drawerOpen = false;
+        fanTrack = null;
+        chipsTrack = null;
+        for (Btn b : all) {
+            if (b.fingers == 0) {
+                b.act = A_NONE;
+                b.seen = 0;
+            }
+        }
+        for (int i = 0; i < tracks.size(); i++) rezone(tracks.valueAt(i));
+        stickMap();
+        ghostUntil = settings.hints ? now + 3000 : 0;
+    }
+
+    /** Smart wishes, retries and checks end. */
+    private void cancelSmart() {
+        aimWish = zoomed;
+        aimPresses = 0;
+        reloadReq = false;
+        chuteState = 0;
+        eCheck = 0;
+        seatCheck = -1;
+        slotCheck = 0;
+        emptySince = 0;
+    }
+
+    /** A finger that is down when the situation changes: controls keep their keys until the lift but lose
+     *  their lift action; aiming fingers switch to the new aim mode from where they are. */
+    private void rezone(Track t) {
+        if (t.kind == T_BUTTON) {
+            t.stale = true;
+            t.fireCut = false;                   // a trigger let go for a reload is not pulled in a new seat
+            if (t.act == A_FIRE || t.act == A_AIM || t.act == A_RMB || t.act == A_LALT) {
+                t.drag = rightDrag();
+                t.ax = t.x;
+                t.ay = t.y;
+            } else if (t.drag != D_ROSE) {
+                t.drag = D_NONE;
+            }
+        } else if (t.kind == T_CELL) {
+            t.stale = true;
+        } else if (t.kind == T_ZONE) {
+            boolean left = t.x0 < ZONE_X * w && t.y0 > BAR_Y * h && sit != SKYDIVE;
+            if (left && stickMode() != SM_NONE && stick == null) {
+                t.kind = T_STICK;
+                stick = t;
+                t.ax = t.x;
+                t.ay = t.y;
+                sector = -1;
+            } else {
+                t.drag = !left ? rightDrag() : (sit == GUNNER || sit == PASSENGER) ? rightDrag() : D_NONE;
+                t.ax = t.x;
+                t.ay = t.y;
+            }
+        }
+    }
+
+    /** The right zone's touch in this situation. */
+    private int rightDrag() {
+        switch (sit) {
+            case FOOT: case SKYDIVE: case CANOPY: case LADDER: case PASSENGER:
+                return D_LOOK;
+            case DEAD:
+                return kind() == 1 ? D_LOOK : D_NONE;   // the spectator camera looks; man down does nothing
+            case JET: case HELI:
+                return D_FLIGHT;
+            case TANK: case CAR: case GUNNER: case BOAT:
+                return settings.vehicleDrag ? D_LOOK : D_AIM;
+            default:
+                return D_NONE;
+        }
+    }
+
+    /** The left stick's keys in this situation. */
+    private int stickMode() {
+        switch (sit) {
+            case FOOT: return SM_MOVE;
+            case CANOPY: return SM_GLIDE;
+            case LADDER: return SM_CLIMB;
+            case DEAD: return kind() == 1 ? SM_FREE : SM_NONE;
+            case TANK: case CAR: case BOAT: return SM_DRIVE;
+            case JET: return SM_JET;
+            case HELI: return SM_HELI;
+            default: return SM_NONE;
+        }
+    }
+
+    private int lockKind() {
+        switch (sit) {
+            case FOOT: return LOCK_RUN;
+            case TANK: case CAR: case BOAT: return LOCK_CRUISE;
+            case JET: return LOCK_THR;
+            default: return LOCK_NONE;
+        }
+    }
+
+    // the press engine
+    // BF2 samples keys and mouse buttons once per input tick and drops a press whose down and up fall in
+    // the same tick, so every press stays down at least minHold(). A key goes down again only after it has
+    // been up for gapOf() (one press may wait for that). A held key goes up when its last owner lets go.
+
+    private Key key(int code) {
+        Key k = keys[code];
+        if (k == null) {
+            k = new Key(code);
+            keys[code] = k;
+            keyList.add(k);
+        }
+        return k;
+    }
+
+    private boolean isDown(int code) { return keys[code] != null && keys[code].sent; }
+
+    /** The owner wants the key down, not before the time at (0: now). */
+    private void hold(int code, long owner, long at) {
+        Key k = key(code);
+        if (at > k.notBefore) k.notBefore = at;
+        k.owners |= owner;
+        pump(k);
+    }
+
+    /** The owner lets go. A press that never got down (it waited for a gap or a delay) still happens once,
+     *  so a quick tap is never lost. */
+    private void release(int code, long owner) {
+        Key k = keys[code];
+        if (k == null || (k.owners & owner) == 0) return;
+        k.owners &= ~owner;
+        if (k.owners == 0 && !k.sent && k.tapUntil == 0 && !k.queued) {
+            k.queued = true;
+            k.queuedHold = 0;
+        }
+        pump(k);
+    }
+
+    /** The owner lets go and any press it still waited for is dropped (cancels, latches, locks). */
+    private void drop(int code, long owner) {
+        Key k = keys[code];
+        if (k == null || (k.owners & owner) == 0) return;
+        k.owners &= ~owner;
+        pump(k);
+    }
+
+    /** One press of at least the minimum hold (hold ms when that is longer). One press per key may wait
+     *  for its turn; further ones are dropped. */
+    private void tap(int code, long hold) {
+        Key k = key(code);
+        if (k.queued) return;
+        k.queued = true;
+        k.queuedHold = hold;
+        pump(k);
+    }
+
+    /** A tap whose down waits until the time at. */
+    private void tapAt(int code, long at) {
+        Key k = key(code);
+        if (at > k.notBefore) k.notBefore = at;
+        tap(code, 0);
+    }
+
+    private void releaseOwner(long owner) {
+        for (int i = 0; i < keyList.size(); i++) release(keyList.get(i).code, owner);
+    }
+
+    private void dropOwner(long owner) {
+        for (int i = 0; i < keyList.size(); i++) drop(keyList.get(i).code, owner);
+    }
+
+    /** Sends what is due for one key; the service calls it again on later frames for what is not due yet. */
+    private void pump(Key k) {
+        if (k.tapUntil != 0 && now >= k.tapUntil) k.tapUntil = 0;
+        boolean want = k.owners != 0 || k.tapUntil != 0 || (k.queued && !k.sent);
+        if (want && !k.sent) {
+            if (now < Math.max(k.upAt + gapOf(k), k.notBefore)) return;
+            if (k.owners == 0 && k.tapUntil == 0) {      // the waiting press starts
+                k.queued = false;
+                k.tapUntil = now + Math.max(minHold(), k.queuedHold);
+            }
+            send(k, true);
+        } else if (!want && k.sent) {
+            if (now < k.downAt + minHold()) return;
+            send(k, false);
+        }
+    }
+
+    private void pumpAll() {
+        for (int i = 0; i < keyList.size(); i++) pump(keyList.get(i));
+    }
+
+    private boolean keysBusy() {
+        for (int i = 0; i < keyList.size(); i++) if (keyList.get(i).busy()) return true;
+        return false;
+    }
+
+    private void send(Key k, boolean down) {
+        k.sent = down;
+        if (down) k.downAt = now; else k.upAt = now;
+        if (k.code == LMB || k.code == RMB) {
+            int b = k.code == LMB ? MotionEvent.BUTTON_PRIMARY : MotionEvent.BUTTON_SECONDARY;
+            mouseMask = down ? mouseMask | b : mouseMask & ~b;
+            GameActivity.mouse(mouseMask, down ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_UP, 0, 0, true);
+        } else if (down) {
+            GameActivity.keyDown(k.code);
+        } else {
+            GameActivity.keyUp(k.code);
+        }
+        // sprinting lowers the weapon and ends a zoom: the AIM wish follows
+        if (down && k.code == SHIFT && sit == FOOT) aimWish = zoomed;
         invalidate();
     }
 
-    private int active() { return !playing ? MENU : hudScreen ? HUD : layout; }
+    /** Every finger, latch, lock and wish lets go. hard: the keys go up at once (the window lost focus),
+     *  otherwise each after its minimum hold. */
+    private void releaseAll(boolean hard) {
+        tracks.clear();
+        stick = null;
+        fanTrack = null;
+        chipsTrack = null;
+        for (Btn b : all) b.fingers = 0;
+        hudBtn = 0;
+        hudPressed = false;
+        rclickArmed = false;
+        drawerOpen = false;
+        scoreLatched = false;
+        crouchLatch = false;
+        lock = LOCK_NONE;
+        roseWaitKey = 0;
+        keyboardAt = 0;
+        stickMask = 0;
+        sector = -1;
+        sprintBlocked = false;
+        restX = restY = 0;
+        cancelSmart();
+        for (int i = 0; i < keyList.size(); i++) {
+            Key k = keyList.get(i);
+            k.owners = 0;
+            k.queued = false;
+            k.tapUntil = 0;
+            if (hard && k.sent) send(k, false);
+        }
+        pumpAll();
+        invalidate();
+    }
 
-    private boolean visible(Button b) {
-        int a = active();
-        if ((b.layouts & a) == 0) return false;
-        return !b.drawer || drawerOpen;
+    // what the weapon and the checks say
+    private void weaponPoll() {
+        int slot = slot();
+        boolean z = bit(ww, 2), reloading = bit(ww, 4);
+        int r = rounds();
+        if (bit(ww, 6) && r != 255 && r > maxRounds[slot]) maxRounds[slot] = r;
+        if (z != zoomed) {
+            boolean was = zoomed;
+            zoomed = z;
+            if (aimWish == z) {
+                if (aimPresses > 0) doubleTick();        // the zoom the player asked for arrived
+                aimPresses = 0;
+            } else if (aimWish == was) {
+                // the game changed the zoom by itself. A bolt-action rifle drops the scope after a shot:
+                // re-zoom once the weapon takes RMB again (same slot, within 1.5 s of a FIRE press)
+                if (was && settings.rezoom && !reloading && slot == zoomSlot && lastFirePress != 0
+                        && now - lastFirePress <= 1500) {
+                    startAimWish(true);
+                } else {
+                    aimWish = z;
+                }
+            }
+        }
+        if (z) zoomSlot = slot;
+        if (slot != lastPolledSlot) {
+            lastPolledSlot = slot;
+            aimWish = zoomed;                            // a weapon change ends a zoom wish
+        }
+        // the previous weapon for the WPN tap: the last different slot of the soldier's own weapon
+        if (soldierWeapon() && bit(ww, 0) && slot != curSlot && slot != 0) {
+            if (curSlot != 0) prevSlot = curSlot;
+            curSlot = slot;
+        }
+        if (reloading && !wasReloading) {
+            aimWish = zoomed;                            // a reload ends the zoom
+            if (reloadReq) {
+                doubleTick();
+                reloadReq = false;
+            }
+            // a finger still on FIRE lets go so the gun can reload, and pulls again when it is done
+            if (handGun()) {
+                for (int i = 0; i < tracks.size(); i++) {
+                    Track t = tracks.valueAt(i);
+                    if ((t.act == A_FIRE || t.act == A_LFIRE) && t.kind == T_BUTTON && keys[LMB] != null
+                            && (keys[LMB].owners & t.owner) != 0) {
+                        drop(LMB, t.owner);
+                        t.fireCut = true;
+                    }
+                }
+            }
+        } else if (!reloading && wasReloading) {
+            for (int i = 0; i < tracks.size(); i++) {
+                Track t = tracks.valueAt(i);
+                if (t.fireCut) {
+                    t.fireCut = false;
+                    hold(LMB, t.owner, 0);
+                }
+            }
+        }
+        wasReloading = reloading;
+        if (reloadReq) {
+            if (!reloadWant() || slot != reloadSlot) {
+                reloadReq = false;
+            } else if (now >= reloadNext) {
+                if (reloadPresses >= 6 || now - reloadSince >= 3000) {
+                    reloadReq = false;
+                    buzz();
+                } else {
+                    tap(KR, 0);
+                    reloadPresses++;
+                    reloadNext = now + 400;
+                }
+            }
+        }
+    }
+
+    /** R would start a reload now. */
+    private boolean reloadWant() { return (bit(ww, 6) ? bit(ww, 3) : rounds() == 0) && !bit(ww, 4); }
+
+    /** RELOAD: R at once; while the weapon does not report reloading, R again (see weaponPoll). */
+    private void reloadStart() {
+        tap(KR, 0);
+        if (reloadWant()) {
+            reloadReq = true;
+            reloadSince = now;
+            reloadPresses = 1;
+            reloadNext = now + 450;
+            reloadSlot = slot();
+        }
+    }
+
+    private boolean emptyMagazine() { return bit(ww, 6) && rounds() == 0 && bit(ww, 3) && !bit(ww, 4); }
+
+    /** The auto-reload backstop: an empty magazine that stays empty for 400 ms reloads (BF2's own profile
+     *  option 'Auto Reload' usually gets there first; the weapon ignores the second R). */
+    private void backstopPoll() {
+        if (!settings.autoReload || !handGun() || !emptyMagazine()) {
+            emptySince = 0;
+            backstopFired = false;
+            return;
+        }
+        if (emptySince == 0) emptySince = now;
+        else if (!backstopFired && !reloadReq && now - emptySince >= 400) {
+            backstopFired = true;
+            reloadStart();
+        }
+    }
+
+    private void checksPoll() {
+        int kind = kind();
+        if (eCheck == E_ENTER) {
+            if (kind == 3) {
+                eCheck = 0;
+                doubleTick();                            // boarded
+            } else if (eTries == 1 && now - eAt >= 1100) {
+                // BF2's use cooldown is 1 s: one more E if the vehicle is still in reach
+                if ((kind == 2 || kind == 4) && bit(pw, 13)) {
+                    tap(KE, 0);
+                    eTries = 2;
+                    eAt = now;
+                } else {
+                    eCheck = 0;
+                    buzz();
+                }
+            } else if (eTries == 2 && now - eAt >= 1200) {
+                eCheck = 0;
+                buzz();
+            }
+        } else if (eCheck == E_EXIT) {
+            if (kind != 3 || seat() != eSeat) {
+                eCheck = 0;
+            } else if (eTries == 1 && now - eAt >= 1100) {
+                if (bit(pw, 13)) {
+                    tap(KE, 0);
+                    eTries = 2;
+                    eAt = now;
+                } else {
+                    eCheck = 0;
+                    buzz();
+                }
+            } else if (eTries == 2 && now - eAt >= 1200) {
+                eCheck = 0;
+                buzz();
+            }
+        }
+        if (seatCheck >= 0) {
+            if (kind == 3 && seat() == seatCheck) {
+                seatCheck = -1;
+                doubleTick();                            // seat changed
+            } else if (now - seatAt >= 700) {
+                if (seatTries == 1 && kind == 3 && free(seatCheck)) {
+                    tap(KeyEvent.KEYCODE_F1 + seatCheck, 0);
+                    seatTries = 2;
+                    seatAt = now;
+                } else {
+                    seatCheck = -1;
+                    buzz();
+                }
+            }
+        }
+        if (slotCheck != 0) {
+            if (slot() == slotCheck) {
+                slotCheck = 0;
+            } else if (now - slotAt >= 500) {
+                // only while the slot differs: pressing the active slot would switch its fire mode
+                if (slotTries == 1 && slot() != slotCheck && bit(cw, slotCheck)) {
+                    tap(KeyEvent.KEYCODE_0 + slotCheck, 0);
+                    slotTries = 2;
+                    slotAt = now;
+                } else {
+                    slotCheck = 0;
+                    buzz();
+                }
+            }
+        }
+        chuteService();
+    }
+
+    /** CHUTE: armed for 3 s; key 9 as soon as the engine says the parachute can open (P.b6), checked
+     *  against kind 4 (under the canopy) 400 ms after each release, at most 4 presses. */
+    private void chuteService() {
+        if (chuteState == 0) return;
+        int kind = kind();
+        if (kind == 4) {
+            chuteState = 0;
+            doubleTick();
+            return;
+        }
+        boolean ready = kind == 2 && bit(pw, 6);
+        if (chutePresses == 0) {
+            if (ready) {
+                tap(KeyEvent.KEYCODE_9, 0);
+                chutePresses = 1;
+                chuteCheckAt = now + minHold() + 400;
+            } else if (now - chuteArmedAt >= 3000) {
+                chuteState = 0;
+                buzz();
+            }
+        } else if (now >= chuteCheckAt) {
+            if (chutePresses >= 4 || now - chuteArmedAt >= 6000) {
+                chuteState = 0;
+                buzz();
+            } else if (ready) {
+                tap(KeyEvent.KEYCODE_9, 0);
+                chutePresses++;
+                chuteCheckAt = now + minHold() + 400;
+            }
+        }
+    }
+
+    private void chuteTap() {
+        if (chuteState == 0) {
+            chuteState = 1;
+            chuteArmedAt = now;
+            chutePresses = 0;
+        }
+        chuteService();
+    }
+
+    // smart AIM: the wish D against the truth Z (W.b2)
+    private void startAimWish(boolean wish) {
+        aimWish = wish;
+        aimSince = now;
+        aimClearMs = 0;
+        aimPresses = 0;
+        aimSlot = slot();
+    }
+
+    /** Presses RMB while the wish differs from the zoom, the weapon takes RMB (zoomable, not reloading) and
+     *  the last RMB release is old enough that a press that worked has shown in W.b2. */
+    private void aimReconcile() {
+        if (aimWish == zoomed) return;
+        if (!bit(ww, 1) || slot() != aimSlot) {
+            aimWish = zoomed;                            // the weapon cannot zoom (any more)
+            return;
+        }
+        if (bit(ww, 4)) return;                          // reloading refuses RMB
+        Key k = key(RMB);
+        if (k.sent || k.owners != 0 || k.queued || k.tapUntil != 0 || now - k.upAt < aimQuiet()) return;
+        if (aimPresses >= 5) {
+            aimWish = zoomed;
+            buzz();
+            return;
+        }
+        tap(RMB, 0);
+        aimPresses++;
+        lastSmartRmb = now;
+    }
+
+    /** The wish gives up after 2.5 s of time when the weapon was not reloading (a draw takes 0.5-1.6 s), and
+     *  after 8 s in all. */
+    private void aimPoll() {
+        if (aimWish == zoomed) return;
+        if (!bit(ww, 4)) aimClearMs += Math.max(0, now - lastPoll);
+        if (aimClearMs >= 2500 || now - aimSince >= 8000) {
+            aimWish = zoomed;
+            buzz();
+            return;
+        }
+        aimReconcile();
+    }
+
+    // overlays: commo rose, yes/no question, tips
+    private boolean roseHeld() {
+        if (roseWaitKey != 0) return true;
+        for (int i = 0; i < tracks.size(); i++) if (tracks.valueAt(i).act == A_ROSE) return true;
+        return false;
+    }
+
+    private void overlays() {
+        boolean open = isRose(hudMode);
+        boolean held = roseHeld();
+        if (open && !held) {
+            if (roseFreeSince == 0) roseFreeSince = now;
+        } else {
+            roseFreeSince = 0;
+        }
+        // a rose nobody holds hides the controls for at most 1 s
+        boolean overlay = open && (held || now - roseFreeSince < 1000);
+        if (overlay && !roseOverlay) {
+            drawerOpen = false;
+            fanTrack = null;
+            chipsTrack = null;
+        }
+        roseOpen = open;
+        roseOverlay = overlay;
+        if (open) {
+            for (int i = 0; i < tracks.size(); i++) {
+                Track t = tracks.valueAt(i);
+                if (t.drag == D_ROSE && (t.bufX != 0 || t.bufY != 0)) {
+                    look(t.bufX, t.bufY);
+                    t.bufX = t.bufY = 0;
+                }
+            }
+        }
+        boolean q = bit(cw, 10);
+        if (q) questionSeen = now;
+        boolean shown = (q || (questionSeen != 0 && now - questionSeen < 400)) && !drawerOpen && !roseOverlay;
+        if (shown && !questionShown) haptic();
+        questionShown = shown;
+    }
+
+    private void tips() {
+        if (!settings.hints || (tipText != null && now < tipUntil)) return;
+        tipText = null;
+        if (roseOverlay || drawerOpen) return;
+        if (sit == FOOT && tip(TIP_MAP, "Tap the minimap for the big map")) return;
+        if (bSpot.act == A_ROSE && tip(TIP_SPOT, "SPOT: tap to spot, hold and slide to pick from the commo rose")) return;
+        if (sit == FOOT && tip(TIP_CROUCH, "CROUCH: hold it or swipe it down to go prone")) return;
+        if (lockKind() != LOCK_NONE && settings.forwardLock
+                && tip(TIP_LOCK, "Lift the stick in its top ring to lock RUN / CRUISE / THR; tap the tag to unlock")) return;
+    }
+
+    private boolean tip(int id, String message) {
+        if ((settings.tips & id) != 0) return false;
+        settings.tips |= id;
+        settings.saveTips(getContext());
+        tipText = message;
+        tipUntil = now + 6000;
+        return true;
+    }
+
+    // what is shown
+    private void show(Btn b, int act, int key, String label, float fr) {
+        if (b.fingers > 0) return;
+        b.act = act;
+        b.key = key;
+        b.label = label;
+        b.fr = fr;
+        b.r = fr * h * scale;
+        b.seen = now;
+    }
+
+    /** Hidden, except a context control lingers 400 ms (the engine's entry and kit searches run 4 times
+     *  a second) and a control under a finger stays until the lift. */
+    private void hide(Btn b) {
+        if (b.fingers > 0) return;
+        if (b.linger && b.act != A_NONE && now - b.seen < 400) return;
+        b.act = A_NONE;
+    }
+
+    /** Hidden at once (overlays, other modes), except under a finger. */
+    private void gone(Btn b) {
+        if (b.fingers == 0) b.act = A_NONE;
+    }
+
+    private void layout() {
+        for (Btn b : menuButtons) gone(b);
+        for (Btn b : hudButtons) gone(b);
+        if (mode != MODE_PLAY) for (Btn b : playButtons) gone(b);
+        if (mode == MODE_MENU) {
+            // beside BF2's centred 4:3 menus, outside the 32 dp back-gesture strips
+            show(mEsc, A_TAP, ESC, "ESC", 0.055f);
+            show(mKeys, A_KEYS, 0, "KEYS", 0.055f);
+        } else if (mode == MODE_HUD) {
+            show(hEsc, A_TAP, ESC, "ESC", 0.055f);
+            show(hYes, A_TAP, PG_UP, "YES", 0.055f);
+            show(hNo, A_TAP, PG_DN, "NO", 0.055f);
+            show(hKeys, A_KEYS, 0, "KEYS", 0.055f);
+            show(hEnter, A_TAP, ENTER, "ENTER", 0.055f);
+            show(hRclick, A_RCLICK, 0, "R-CLICK", 0.055f);
+            show(hZoomIn, A_WHEEL, 1, "ZOOM +", 0.055f);
+            show(hZoomOut, A_WHEEL, -1, "ZOOM -", 0.055f);
+            if (hudMode == 15 || bit(cw, 11)) show(hCmdr, A_TAP, CAPS, "CMDR", 0.055f);
+        } else {
+            playLayout();
+        }
+    }
+
+    private void playLayout() {
+        if (roseOverlay) {
+            // the game steers the rose with the mouse: only the finger that holds it (and held keys) stay
+            for (Btn b : playButtons) gone(b);
+            return;
+        }
+        boolean alive = alive();
+        show(bMore, A_MORE, 0, "MORE", 0.058f);
+        if ((bit(cw, 12) || bit(cw, 11)) && alive && !bit(pw, 5)) show(bOrders, A_ROSE, KT, "ORDERS", 0.058f);
+        else gone(bOrders);
+        if (bit(cw, 11) && !bit(pw, 5)) show(bCmdr, A_TAP, CAPS, "CMDR", 0.058f);
+        else gone(bCmdr);
+        for (Btn b : cluster) hide(b);
+        boolean air = air();
+        switch (sit) {
+            case FOOT:
+                show(bFire, A_FIRE, LMB, "FIRE", 0.12f);
+                rmbSlot(false);
+                if (footReload()) show(bReload, A_RELOAD, KR, "RELOAD", 0.07f);
+                show(bJump, A_JUMP, SPACE, "JUMP", 0.068f);
+                show(bLow, A_CROUCH, CTRL, pose() == 2 ? "PRONE" : "CROUCH", 0.062f);
+                if (bit(pw, 14)) show(bCam, A_ON_LIFT, KG, "PICKUP", 0.048f);
+                if (alive) show(bSpot, A_ROSE, KQ, "SPOT", 0.06f);
+                if (bit(pw, 13)) show(bEnter, A_ENTER, KE, "ENTER", 0.07f);
+                if (itemsCarried() >= 2) show(bUpper, A_WPN, 0, "WPN", 0.065f);
+                break;
+            case SKYDIVE:
+                // the engine stows the weapon and ignores everything but key 9 and the view
+                show(bFire, A_CHUTE, KeyEvent.KEYCODE_9, "CHUTE", 0.13f);
+                show(bLeft, A_CHUTE, KeyEvent.KEYCODE_9, "CHUTE", 0.13f);
+                break;
+            case CANOPY:
+                show(bFire, A_FIRE, LMB, "FIRE", 0.12f);
+                rmbSlot(true);
+                reloadSlotOrPlain();
+                if (bit(pw, 13)) show(bEnter, A_ENTER, KE, "ENTER", 0.07f);
+                if (itemsCarried() >= 2) show(bUpper, A_WPN, 0, "WPN", 0.065f);
+                if (alive) show(bSpot, A_ROSE, KQ, "SPOT", 0.06f);
+                break;
+            case LADDER:
+                show(bJump, A_LETGO, 0, "LET GO", 0.068f);
+                if (bit(pw, 15) && bit(ww, 0)) {
+                    show(bFire, A_FIRE, LMB, "FIRE", 0.12f);
+                    rmbSlot(false);
+                    if (footReload()) show(bReload, A_RELOAD, KR, "RELOAD", 0.07f);
+                }
+                if (alive) show(bSpot, A_ROSE, KQ, "SPOT", 0.06f);
+                break;
+            case DEAD:
+                show(bFire, A_TAP, ENTER, "SPAWN", 0.10f);
+                break;
+            case TANK: {
+                int vtype = (cw >>> 16) & 15;
+                if (bit(pw, 9)) show(bFire, A_FIRE, LMB, "FIRE", 0.12f);
+                if (bit(pw, 10)) show(bRmb, A_RMB, RMB, vtype == 0 ? "MG" : vtype == 1 ? "TOW" : vtype == 5 ? "MISSILE" : "ALT", 0.075f);
+                else if (bit(ww, 1)) show(bRmb, A_AIM, RMB, "AIM", 0.075f);
+                if (bit(pw, 11)) show(bReload, A_TAP, KX, "SMOKE", 0.07f);
+                if (bit(pw, 12)) show(bJump, A_TAP, KF, "WPN", 0.068f);
+                seatControls(false);
+                break;
+            }
+            case CAR:
+                seatControls(false);
+                break;
+            case GUNNER:
+                if (bit(pw, 9)) show(bFire, A_FIRE, LMB, "FIRE", 0.12f);
+                if (bit(pw, 10)) show(bRmb, A_RMB, RMB, air ? "GUIDED" : "ALT", 0.075f);
+                else if (bit(ww, 1)) show(bRmb, A_AIM, RMB, "AIM", 0.075f);
+                if (bit(pw, 11) && controlMap != 4) show(bReload, A_TAP, KX, air ? "FLARES" : "SMOKE", 0.07f);
+                if (bit(pw, 12)) show(bJump, A_TAP, KF, "WPN", 0.068f);
+                if (!air && controlMap == 1) show(bLow, A_DUCK, CTRL, "DUCK", 0.062f);
+                if (settings.leftFire && bit(pw, 9)) show(bLeft, A_LFIRE, LMB, "FIRE", 0.10f);
+                if (settings.leftFire && bit(pw, 10)) show(bUpper, A_LALT, RMB, air ? "GUIDED" : "ALT", 0.065f);
+                seatControls(true);
+                break;
+            case PASSENGER:
+                show(bFire, A_FIRE, LMB, "FIRE", 0.12f);
+                rmbSlot(true);
+                reloadSlotOrPlain();
+                if (itemsCarried() >= 2) show(bUpper, A_WPN, 0, "WPN", 0.065f);
+                if (settings.leftFire) show(bLeft, A_LFIRE, LMB, "FIRE", 0.10f);
+                if (bit(pw, 13)) show(bCorner, A_EXIT, KE, air ? "EJECT" : "EXIT", 0.05f);
+                if (nextFreeSeat() >= 0) show(bSeat, A_SEAT, 0, SEAT_LABELS[nextFreeSeat()], 0.045f);
+                if (alive) show(bSpot, A_ROSE, KQ, "SPOT", 0.06f);
+                break;
+            case JET: case HELI:
+                if (bit(pw, 9)) show(bFire, A_FIRE, LMB, "FIRE", 0.12f);
+                if (bit(pw, 10)) show(bRmb, A_RMB, RMB, sit == JET ? "MSL/BMB" : "ALT", 0.075f);
+                if (bit(pw, 12)) show(bJump, A_TAP, KF, "WPN", 0.068f);
+                show(bLow, A_LOOK, CTRL, "LOOK", 0.062f);
+                if (bit(pw, 11)) show(bUpper, A_TAP, KX, "FLARES", 0.065f);
+                seatControls(true);
+                break;
+            case BOAT:
+                if (bit(pw, 9)) show(bFire, A_FIRE, LMB, "FIRE", 0.12f);
+                if (bit(pw, 10)) show(bRmb, A_RMB, RMB, "ALT", 0.075f);
+                else if (bit(ww, 1)) show(bRmb, A_AIM, RMB, "AIM", 0.075f);
+                if (bit(pw, 12)) show(bJump, A_TAP, KF, "WPN", 0.068f);
+                seatControls(false);
+                break;
+        }
+        if (lock != LOCK_NONE) show(bTag, A_TAG, 0, LOCK_LABELS[lock], 0.045f);
+        if (drawerOpen) {
+            // the panel covers the left thumb's controls
+            gone(bUpper);
+            gone(bLeft);
+            gone(bTag);
+        }
+        if (questionShown) {
+            show(bYes, A_ON_LIFT, PG_UP, "YES", 0.055f);
+            show(bNo, A_ON_LIFT, PG_DN, "NO", 0.055f);
+        } else {
+            gone(bYes);
+            gone(bNo);
+        }
+    }
+
+    /** EXIT/EJECT, SEAT, CAM and SPOT of a vehicle seat (camera: the seat has a camera of its own). */
+    private void seatControls(boolean ejectInAir) {
+        boolean air = ejectInAir && air();
+        if (bit(pw, 13)) show(bCorner, A_EXIT, KE, air ? "EJECT" : "EXIT", 0.05f);
+        int next = nextFreeSeat();
+        if (next >= 0) show(bSeat, A_SEAT, 0, SEAT_LABELS[next], 0.045f);
+        show(bCam, A_TAP, KC, "CAM", 0.048f);
+        if (alive()) show(bSpot, A_ROSE, KQ, "SPOT", 0.06f);
+    }
+
+    /** The right mouse button's spot with the soldier's weapon: smart AIM when RMB zooms, a plain hold
+     *  when it does something else (grenade power, the C4 detonator). orNothing: no weapon published
+     *  (canopy, passenger seats) still gives a plain RMB labelled AIM. */
+    private void rmbSlot(boolean orNothing) {
+        if (orNothing && ww == 0) show(bRmb, A_RMB, RMB, "AIM", 0.075f);
+        else if (bit(ww, 5)) show(bRmb, A_RMB, RMB, slot() == 4 ? "THROW" : "ALT", 0.075f);
+        else if (bit(ww, 1)) show(bRmb, A_AIM, RMB, "AIM", 0.075f);
+    }
+
+    /** RELOAD when a reload is possible: magazine guns with R useful or reloading, and the single-shot
+     *  launchers (the engine never marks those R useful) when empty or reloading. */
+    private boolean footReload() {
+        return (bit(ww, 6) && (bit(ww, 3) || bit(ww, 4)))
+                || (!bit(ww, 6) && !bit(ww, 5) && bit(ww, 1) && (bit(ww, 4) || rounds() == 0));
+    }
+
+    private void reloadSlotOrPlain() {
+        if (ww == 0) show(bReload, A_TAP, KR, "RELOAD", 0.07f);
+        else if (footReload()) show(bReload, A_RELOAD, KR, "RELOAD", 0.07f);
+    }
+
+    // touch
+    private boolean menuGesture;
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        if (w <= 0 || h <= 0) return false;
+        now = SystemClock.uptimeMillis();
+        final int action = e.getActionMasked();
+        if (mode == MODE_MENU) return menuTouch(e, action);
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                // a new gesture while fingers of an older one are still known: their lift never arrived
+                if (action == MotionEvent.ACTION_DOWN && tracks.size() > 0) forgetFingers();
+                int i = e.getActionIndex();
+                down(e.getPointerId(i), e.getX(i), e.getY(i));
+                break;
+            }
+            case MotionEvent.ACTION_MOVE:
+                for (int i = 0; i < e.getPointerCount(); i++) move(e.getPointerId(i), e.getX(i), e.getY(i));
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP: {
+                int i = e.getActionIndex();
+                int id = e.getPointerId(i);
+                move(id, e.getX(i), e.getY(i));
+                Track t = tracks.get(id);
+                if (t != null) up(t);
+                break;
+            }
+            case MotionEvent.ACTION_CANCEL:
+                releaseAll(false);
+                break;
+            default:
+                break;
+        }
+        layout();
+        service();
+        invalidate();
+        return true;
+    }
+
+    /** Menus: ESC and KEYS; any other touch is not consumed, so SDL turns it into a left click. */
+    private boolean menuTouch(MotionEvent e, int action) {
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            int i = e.getActionIndex();
+            Btn b = hit(e.getX(i), e.getY(i));
+            if (action == MotionEvent.ACTION_DOWN) menuGesture = b != null;
+            if (b == null || !menuGesture) return menuGesture;
+            haptic();
+            if (b.act == A_KEYS) keyboard();
+            else tap(b.key, 0);
+            service();
+            invalidate();
+            return true;
+        }
+        return menuGesture;
+    }
+
+    /** The control under a point: among those whose 1.3 r circle holds it, the nearest relative to r. */
+    private Btn hit(float x, float y) {
+        Btn best = null;
+        float bestScore = 1.3f;
+        for (Btn b : all) {
+            if (b.act == A_NONE || b.r <= 0) continue;
+            float dx = x - b.x, dy = y - b.y;
+            float score = (float) Math.sqrt(dx * dx + dy * dy) / b.r;
+            if (score <= bestScore) {
+                best = b;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+
+    private void down(int id, float x, float y) {
+        if (id < 0 || id > 31) return;
+        Track old = tracks.get(id);
+        if (old != null) forget(old);                    // the id came back: its old lift was lost
+        Track t = new Track();
+        t.id = id;
+        t.owner = 1L << id;
+        t.x0 = t.x = t.lx = t.ax = x;
+        t.y0 = t.y = t.ly = t.ay = y;
+        t.t0 = now;
+        tracks.put(id, t);
+        if (mode == MODE_HUD) {
+            Btn b = hit(x, y);
+            if (b != null) buttonDown(t, b);
+            else if (hudBtn == 0) hudPointDown(t);       // one pointer at a time; other fingers are ignored
+            return;
+        }
+        if (scoreLatched) {
+            scoreUp();                                   // the touch that ends SCORE is eaten
+            return;
+        }
+        if (drawerOpen) {
+            int cell = cellAt(x, y);
+            if (cell != 0) {
+                cellDown(t, cell);
+                return;
+            }
+            if (x >= 0.045f * w && x <= 0.435f * w && y >= 0.185f * h && y <= 0.925f * h) return;
+            if (x < ZONE_X * w && y > BAR_Y * h) {
+                setDrawer(false);                        // a left-zone touch outside the panel closes it
+                return;
+            }
+        } else {
+            if (fanTrack != null) {
+                int s = petalAt(x, y);
+                if (s > 0) {
+                    haptic();
+                    pickSlot(s);
+                    fanTrack = null;
+                    return;
+                }
+            }
+            if (chipsTrack != null) {
+                int i = chipAt(x, y);
+                if (i >= 0) {
+                    haptic();
+                    pickSeat(i);
+                    chipsTrack = null;
+                    return;
+                }
+            }
+        }
+        Btn b = hit(x, y);
+        if (b != null) buttonDown(t, b);
+        else zoneDown(t);
+    }
+
+    private void move(int id, float x, float y) {
+        Track t = tracks.get(id);
+        if (t == null) return;
+        t.x = x;
+        t.y = y;
+        float dx = x - t.x0, dy = y - t.y0;
+        float d = (float) Math.sqrt(dx * dx + dy * dy);
+        if (d > t.travel) t.travel = d;
+        switch (t.kind) {
+            case T_STICK:
+                stickMove(t);
+                break;
+            case T_POINT:
+                placeHud(x, y);
+                break;
+            case T_BUTTON:
+                if (!t.stale && !t.passed && (t.act == A_ENTER || t.act == A_ON_LIFT) && t.travel >= TAP_MOVE * h) {
+                    passThrough(t);
+                    break;
+                }
+                if (t.act == A_CROUCH && !t.stale && !t.done && y - t.y0 >= 0.06f * h) prone(t);
+                drag(t);
+                break;
+            case T_ZONE:
+            case T_CELL:
+                drag(t);
+                break;
+            default:
+                break;
+        }
+        t.lx = x;
+        t.ly = y;
+    }
+
+    private void up(Track t) {
+        tracks.remove(t.id);
+        switch (t.kind) {
+            case T_STICK:
+                stickUp(t);
+                break;
+            case T_BUTTON:
+                buttonUp(t);
+                break;
+            case T_POINT:
+                hudPointUp();
+                break;
+            case T_ZONE:
+                // a still, quick touch on BF2's minimap also opens the big map
+                if (t.mini && t.travel < TAP_MOVE * h && now - t.t0 <= 300) tap(KM, 0);
+                break;
+            default:
+                break;
+        }
+        if (t.act == A_ROSE && !t.stale) roseLift(t);
+        if (t.drag == D_AIM || t.drag == D_FLIGHT) {
+            // a FIRE / RMB press within 250 ms carries this deflection on, so the turret keeps turning
+            carryAt = now;
+            carryDx = t.x - t.ax;
+            carryDy = t.y - t.ay;
+            carryDrag = t.drag;
+        }
+        if (t.btn != null && t.btn.fingers > 0) t.btn.fingers--;
+        if (fanTrack == t) fanTrack = null;
+        if (chipsTrack == t) chipsTrack = null;
+        releaseOwner(t.owner);
+    }
+
+    /** A new gesture started while fingers of the old one were still known: they are gone without acting. */
+    private void forgetFingers() {
+        while (tracks.size() > 0) forget(tracks.valueAt(0));
+    }
+
+    /** A finger whose lift was lost: what it held goes up, its controls are free again, nothing acts. */
+    private void forget(Track t) {
+        tracks.remove(t.id);
+        if (t.btn != null && t.btn.fingers > 0) t.btn.fingers--;
+        if (t.kind == T_POINT) hudPointUp();
+        if (t == stick) {
+            stick = null;
+            setStickKeys(0, false);
+        }
+        if (fanTrack == t) fanTrack = null;
+        if (chipsTrack == t) chipsTrack = null;
+        dropOwner(t.owner);
+    }
+
+    /** A touch that is not on a control: the left stick, a look / aim / flight touch, or nothing. */
+    private void zoneDown(Track t) {
+        float x = t.x0, y = t.y0;
+        boolean left = x < ZONE_X * w;
+        if (roseOverlay) {
+            // any mouse movement would move the rose pointer: only the left stick works
+            if (left && y > BAR_Y * h && stickMode() != SM_NONE) stickDown(t);
+            return;
+        }
+        if (sit == SKYDIVE) {
+            zone(t, D_LOOK);                             // the whole screen looks; the dive follows the view
+            t.mini = onMinimap(x, y);
+            return;
+        }
+        if (left) {
+            if (y <= BAR_Y * h) return;                  // the top bar's strip and BF2's chat lines
+            if (stickMode() != SM_NONE) stickDown(t);
+            else if (sit == GUNNER || sit == PASSENGER) zone(t, rightDrag());   // a second aim area
+            return;
+        }
+        zone(t, rightDrag());
+        t.mini = onMinimap(x, y);
+    }
+
+    private void zone(Track t, int drag) {
+        t.kind = T_ZONE;
+        t.drag = drag;
+        t.ax = t.x;
+        t.ay = t.y;
+        t.lx = t.x;
+        t.ly = t.y;
+    }
+
+    private boolean onMinimap(float x, float y) { return x >= 0.80f * w && y <= 0.38f * h; }
+
+    /** ENTER, PICKUP, YES and NO moved 0.025 H: the touch becomes the zone's own touch from its down point
+     *  and never sends the key. */
+    private void passThrough(Track t) {
+        t.passed = true;
+        float x = t.x, y = t.y;
+        t.kind = T_IGNORE;
+        t.act = A_NONE;
+        t.x = t.x0;
+        t.y = t.y0;
+        zoneDown(t);
+        t.x = x;
+        t.y = y;
+        if (t.kind == T_STICK) stickMove(t);
+        else if (t.kind == T_ZONE) drag(t);
+    }
+
+    // controls
+    private void buttonDown(Track t, Btn b) {
+        t.kind = T_BUTTON;
+        t.btn = b;
+        t.act = b.act;
+        t.key = b.key;
+        b.fingers++;
+        haptic();
+        switch (b.act) {
+            case A_TAP: tap(b.key, 0); break;
+            case A_KEYS: keyboard(); break;
+            case A_FIRE: fireDown(t); break;
+            case A_LFIRE: hold(LMB, t.owner, 0); break;
+            case A_CHUTE: chuteTap(); break;
+            case A_AIM: aimDown(t); break;
+            case A_RMB: case A_LALT: hold(RMB, t.owner, sit == FOOT ? stopSprint() : 0); break;
+            case A_JUMP: jumpDown(t); break;
+            case A_LETGO:
+                // a ladder or grappling rope lets go on Space, a zipline only on E
+                tap(((cw >>> 20) & 3) == 1 ? KE : SPACE, 150);
+                break;
+            case A_RELOAD: reloadStart(); break;
+            case A_CROUCH: crouchDown(t); break;
+            case A_DUCK:
+                if (settings.crouchToggle) setCrouchLatch(!crouchLatch);
+                else hold(CTRL, t.owner, 0);
+                break;
+            case A_LOOK:
+                // free look: LeftCtrl while held; the finger turns the camera like the aim stick
+                hold(CTRL, t.owner, 0);
+                t.drag = D_CAM;
+                break;
+            case A_EXIT:
+                t.holdUntil = now + exitHold();
+                if (now >= t.holdUntil) exitNow(t);
+                break;
+            case A_SEAT: t.holdUntil = now + 300; break;
+            case A_WPN: t.holdUntil = now + 250; break;
+            case A_ROSE:
+                hold(b.key, t.owner, 0);
+                t.drag = D_ROSE;
+                break;
+            case A_TAG: unlock(); break;
+            case A_MORE: setDrawer(!drawerOpen); break;
+            case A_RCLICK: rclickArmed = !rclickArmed; break;
+            case A_WHEEL: GameActivity.mouse(0, MotionEvent.ACTION_SCROLL, 0, b.key, false); break;
+            default: break;                              // A_ENTER and A_ON_LIFT act at the lift
+        }
+        if (b.act == A_FIRE || b.act == A_AIM || b.act == A_RMB || b.act == A_LALT) {
+            // pressing and sliding aims with the same thumb
+            t.drag = rightDrag();
+            if ((t.drag == D_AIM || t.drag == D_FLIGHT) && t.drag == carryDrag && now - carryAt <= 250) {
+                t.ax = t.x - carryDx;
+                t.ay = t.y - carryDy;
+                carryAt = 0;
+            }
+        }
+    }
+
+    private void buttonUp(Track t) {
+        if (t.stale) return;
+        switch (t.act) {
+            case A_AIM: aimUp(t); break;
+            case A_ENTER: enterTap(); break;
+            case A_ON_LIFT: tap(t.key, 0); break;
+            case A_SEAT:
+                if (!t.done) {
+                    int i = nextFreeSeat();              // a tap: the next free seat after ours
+                    if (i >= 0) selectSeat(i);
+                } else if (chipsTrack == t) {
+                    int i = chipAt(t.x, t.y);
+                    if (i >= 0) pickSeat(i);
+                }
+                break;
+            case A_WPN:
+                if (!t.done) wpnTap();
+                else if (fanTrack == t) {
+                    int s = petalAt(t.x, t.y);           // lifting off the petals cancels
+                    if (s > 0) pickSlot(s);
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** Timed holds of the fingers on controls: EXIT's confirm ring, the seat chips, the slot fan, prone. */
+    private void holdTimers() {
+        for (int i = 0; i < tracks.size(); i++) {
+            Track t = tracks.valueAt(i);
+            if (t.kind != T_BUTTON || t.stale || t.done || t.holdUntil == 0 || now < t.holdUntil) continue;
+            invalidate();
+            switch (t.act) {
+                case A_EXIT: exitNow(t); break;
+                case A_SEAT:
+                    if (!drawerOpen) {
+                        t.done = true;
+                        chipsTrack = t;
+                        haptic();
+                    }
+                    break;
+                case A_WPN:
+                    if (!drawerOpen) {
+                        t.done = true;
+                        fanTrack = t;
+                        haptic();
+                    }
+                    break;
+                case A_CROUCH:
+                    if (settings.crouchToggle) prone(t);
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+    private void fireDown(Track t) {
+        long at = sit == FOOT ? stopSprint() : 0;
+        // a smart-AIM press younger than 220 ms: the shot waits so it is not lost in the zoom delay
+        if (lastSmartRmb != 0 && now - lastSmartRmb < 220) at = Math.max(at, lastSmartRmb + 220);
+        hold(LMB, t.owner, at);
+        lastFirePress = now;
+        if (settings.autoReload && handGun() && emptyMagazine() && !reloadReq) {
+            backstopFired = true;
+            reloadStart();
+        }
+    }
+
+    /** On foot, FIRE / AIM / ALT end a sprint: the RUN lock and Shift go up first, and the button may go
+     *  down 60 ms after Shift is really up (BF2 lowers the weapon while sprinting). Returns that time, or 0
+     *  when Shift was not down. */
+    private long stopSprint() {
+        Key k = keys[SHIFT];
+        boolean down = k != null && k.sent;
+        long upAt = down ? Math.max(now, k.downAt + minHold()) : 0;   // when Shift can go up
+        unlockRun();
+        if (stick != null && stickDeflection(stick) >= 0.8f) sprintBlocked = true;
+        stickMap();
+        return down ? upAt + 60 : 0;
+    }
+
+    private void aimDown(Track t) {
+        long at = sit == FOOT ? stopSprint() : 0;
+        if (at > 0) {
+            Key k = key(RMB);
+            if (at > k.notBefore) k.notBefore = at;
+        }
+        t.zoomedAtDown = zoomed;
+        // TOGGLE and PEEK: each touch asks for the other zoom state; while a press is still unconfirmed
+        // (D != Z) that is the wish already, so hammering never flips it back
+        boolean wish = settings.aimMode == TouchSettings.AIM_HOLD || !zoomed;
+        if (wish != aimWish || aimWish == zoomed) startAimWish(wish);
+        aimReconcile();
+    }
+
+    private void aimUp(Track t) {
+        if (settings.aimMode == TouchSettings.AIM_HOLD
+                || (settings.aimMode == TouchSettings.AIM_PEEK && !t.zoomedAtDown && now - t.t0 >= 400)) {
+            if (aimWish) startAimWish(false);
+            aimReconcile();
+        }
+    }
+
+    private void jumpDown(Track t) {
+        long at = 0;
+        if (crouchLatch) {
+            at = ctrlUpTime() + 60;                      // LeftCtrl up first, Space 60 ms after it
+            setCrouchLatch(false);
+        }
+        hold(SPACE, t.owner, at);
+    }
+
+    /** When LeftCtrl will be up if it is let go now. */
+    private long ctrlUpTime() {
+        Key c = keys[CTRL];
+        return c != null && c.sent ? Math.max(now, c.downAt + minHold()) : now;
+    }
+
+    private void crouchDown(Track t) {
+        unlockRun();
+        if (pose() == 2) {
+            tap(KZ, 0);                                  // prone: a tap gets up
+            t.done = true;
+            return;
+        }
+        if (settings.crouchToggle) {
+            setCrouchLatch(!crouchLatch);
+            t.holdUntil = now + 400;                     // a 400 ms hold toggles prone
+        } else {
+            hold(CTRL, t.owner, 0);                      // LeftCtrl follows the finger
+        }
+    }
+
+    /** Prone (a hold or a swipe down on CROUCH): LeftCtrl up, then Z 60 ms later. */
+    private void prone(Track t) {
+        t.done = true;
+        boolean ctrl = isDown(CTRL);
+        long at = ctrlUpTime() + 60;
+        setCrouchLatch(false);
+        drop(CTRL, t.owner);
+        tapAt(KZ, ctrl ? at : 0);
+        haptic();
+    }
+
+    private void setCrouchLatch(boolean on) {
+        if (on == crouchLatch) return;
+        crouchLatch = on;
+        if (on) hold(CTRL, OWN_CROUCH, 0);
+        else drop(CTRL, OWN_CROUCH);
+    }
+
+    /** EXIT and the seat buttons hold 300 ms before E (setting); ejecting and every aircraft seat 100 ms
+     *  more, because leaving an aircraft means a parachute jump. */
+    private long exitHold() { return settings.exitHold + (air() ? 100 : 0); }
+
+    private void exitNow(Track t) {
+        t.done = true;
+        haptic();
+        tap(KE, 0);
+        eCheck = E_EXIT;
+        eTries = 1;
+        eAt = now;
+        eSeat = seat();
+    }
+
+    private void enterTap() {
+        tap(KE, 0);
+        eCheck = E_ENTER;
+        eTries = 1;
+        eAt = now;
+    }
+
+    private void selectSeat(int i) {
+        tap(KeyEvent.KEYCODE_F1 + i, 0);
+        seatCheck = i;
+        seatTries = 1;
+        seatAt = now;
+    }
+
+    /** A seat chosen on a chip or in MORE: only a free one (taken seats and our own do nothing). */
+    private void pickSeat(int i) {
+        if (free(i)) selectSeat(i);
+    }
+
+    /** WPN tap: the previous weapon if it is still carried, otherwise F (next weapon). Ignored while a
+     *  switch is unconfirmed. */
+    private void wpnTap() {
+        if (slotCheck != 0) return;
+        int p = prevSlot;
+        if (!settings.wpnNext && p >= 1 && p <= 8 && bit(cw, p) && p != slot()) selectSlot(p);
+        else tap(KF, 0);
+    }
+
+    private void selectSlot(int s) {
+        tap(KeyEvent.KEYCODE_0 + s, 0);
+        slotCheck = s;
+        slotTries = 1;
+        slotAt = now;
+    }
+
+    /** A fan petal or a MORE digit: the active slot's key again switches its fire mode (unchecked). */
+    private void pickSlot(int s) {
+        if (s == slot()) tap(KeyEvent.KEYCODE_0 + s, 0);
+        else selectSlot(s);
+    }
+
+    /** A quick tap on SPOT / ORDERS keeps Q / T down until the rose shows (at most 300 ms), so the lift
+     *  picks the centre item (spot what the crosshair is on). */
+    private void roseLift(Track t) {
+        boolean tapped = now - t.t0 < 250 && t.travel < TAP_MOVE * h;
+        if (!tapped || roseOpen) return;
+        if (roseWaitKey != 0 && roseWaitKey != t.key) release(roseWaitKey, OWN_ROSE);
+        hold(t.key, OWN_ROSE, 0);
+        roseWaitKey = t.key;
+        roseWaitUntil = now + 300;
+    }
+
+    private void scoreUp() {
+        if (!scoreLatched) return;
+        scoreLatched = false;
+        release(TAB, OWN_SCORE);
+    }
+
+    private void setDrawer(boolean open) {
+        if (open == drawerOpen) return;
+        drawerOpen = open;
+        if (open) {
+            // the panel covers the left thumb: the stick's keys go up (locks stay latched)
+            if (stick != null) {
+                stick.kind = T_IGNORE;
+                stick = null;
+            }
+            setStickKeys(0, false);
+            fanTrack = null;
+            chipsTrack = null;
+            questionShown = false;
+        }
+        layout();
+    }
+
+    private void keyboard() {
+        Context c = getContext();
+        if (c instanceof GameActivity) ((GameActivity) c).showKeyboard();
+    }
+
+    /** A chat key, then the Android keyboard once the key is up. */
+    private void chat(int code) {
+        tap(code, 0);
+        keyboardAt = now + minHold() + 60;
+    }
+
+    // MORE
+    /** The cell at a column and row now: CL_*, CL_SLOT + slot or CL_SEAT + seat; 0 when it is empty. */
+    private int cell(int col, int row) {
+        int kind = kind();
+        boolean slots = kind == 2 || kind == 4 || (kind == 3 && bit(pw, 8));
+        boolean seats = kind == 3 && !bit(pw, 8);
+        switch (row) {
+            case 0:
+                return CL_MENU + col;
+            case 1:
+                return col == 2 && !bit(cw, 13) ? 0 : CL_ALL + col;
+            case 2:
+                if (col == 1 && (bit(cw, 13) || bit(cw, 11))) return 0;
+                if (col == 2 && !((bit(cw, 13) || bit(cw, 12) || bit(cw, 11)) && alive())) return 0;
+                return CL_CMDR + col;
+            case 3:
+            case 4: {
+                if (row == 4 && col == 3) {
+                    if (kind == 2 || kind == 4 || bit(pw, 8)) return CL_NEXT;
+                    return sit == CAR && bit(pw, 9) ? CL_HORN : 0;
+                }
+                if (row == 4 && col == 4) {
+                    if (kind == 2 && !bit(pw, 14)) return CL_DROP;
+                    return seats && bit(ww, 3) ? CL_RELOAD : 0;
+                }
+                int n = row == 3 ? col : 5 + col;        // slots 1-8, seats 0-7
+                if (slots && bit(cw, n + 1)) return CL_SLOT + n + 1;
+                if (seats && bit(sw, n)) return CL_SEAT + n;
+                return 0;
+            }
+            case 5:
+                if (col == 0) return CL_CONSOLE;
+                if (controlMap == 4 && col == 1) return CL_RAMP_UP;     // the LCAC ramp
+                if (controlMap == 4 && col == 2) return CL_RAMP_DOWN;
+                return 0;
+            default:
+                return 0;
+        }
+    }
+
+    private int cellAt(float x, float y) {
+        for (int row = 0; row < CELL_Y.length; row++) {
+            if (Math.abs(y - CELL_Y[row] * h) > 0.05f * h) continue;
+            for (int col = 0; col < CELL_X.length; col++)
+                if (Math.abs(x - CELL_X[col] * w) <= 0.033f * w) return cell(col, row);
+        }
+        return 0;
+    }
+
+    private void cellDown(Track t, int cell) {
+        t.kind = T_CELL;
+        haptic();
+        boolean close = true;
+        if (cell > CL_SLOT && cell <= CL_SLOT + 8) {
+            pickSlot(cell - CL_SLOT);
+        } else if (cell >= CL_SEAT && cell < CL_SEAT + 8) {
+            pickSeat(cell - CL_SEAT);
+        } else {
+            switch (cell) {
+                case CL_MENU: tap(ESC, 0); break;
+                case CL_MAP: tap(KM, 0); break;
+                case CL_MAP_ZOOM: tap(KN, 0); break;
+                case CL_3D: tap(ALT, 0); break;
+                case CL_SCORE:
+                    // Tab stays down until the next touch anywhere
+                    hold(TAB, OWN_SCORE, 0);
+                    scoreLatched = true;
+                    break;
+                case CL_ALL: chat(KJ); break;
+                case CL_TEAM: chat(KK); break;
+                case CL_SQUAD: chat(KL); break;
+                case CL_KEYS: keyboard(); break;
+                case CL_ENTER: tap(ENTER, 0); break;
+                case CL_CMDR: tap(CAPS, 0); break;
+                case CL_NEW_SQUAD: tap(INSERT, 0); break;
+                case CL_SQ_ROSE:
+                    // the same finger steers the squad rose
+                    hold(KT, t.owner, 0);
+                    t.act = A_ROSE;
+                    t.key = KT;
+                    t.drag = D_ROSE;
+                    break;
+                case CL_YES: tap(PG_UP, 0); break;
+                case CL_NO: tap(PG_DN, 0); break;
+                case CL_NEXT: tap(KF, 0); break;
+                case CL_HORN:
+                    hold(LMB, t.owner, 0);
+                    close = false;
+                    break;
+                case CL_DROP: tap(KG, 0); break;
+                case CL_RELOAD: tap(KR, 0); break;
+                case CL_CONSOLE: chat(GRAVE); break;
+                case CL_RAMP_UP:
+                    hold(UP, t.owner, 0);
+                    close = false;
+                    break;
+                case CL_RAMP_DOWN:
+                    hold(DOWN, t.owner, 0);
+                    close = false;
+                    break;
+                default:
+                    break;
+            }
+        }
+        if (close) setDrawer(false);
+    }
+
+    private int petalAt(float x, float y) {
+        float r = 0.05f * h * 1.3f;
+        for (int s = 1; s <= 8; s++) {
+            if (!bit(cw, s)) continue;
+            float dx = x - PETAL_X[s] * w, dy = y - PETAL_Y[s] * h;
+            if (dx * dx + dy * dy <= r * r) return s;
+        }
+        return 0;
+    }
+
+    private float chipX(int i) { return (0.685f - 0.05f * i) * w; }
+
+    private int chipAt(float x, float y) {
+        float r = 0.045f * h * 1.3f;
+        for (int i = 0; i < 8; i++) {
+            if (!bit(sw, i)) continue;
+            float dx = x - chipX(i), dy = y - 0.065f * h;
+            if (dx * dx + dy * dy <= r * r) return i;
+        }
+        return -1;
+    }
+
+    // HUD screens: tap to click where the finger is
+    private void placeHud(float x, float y) {
+        GameActivity.placeHudPointer(x / Math.max(1f, w), y / Math.max(1f, h));
+    }
+
+    /** The pointer goes under the finger at once; the button goes down 90 ms later (the game reads clicks
+     *  before it moves the pointer in a frame) and up at the lift, but not before the minimum hold. */
+    private void hudPointDown(Track t) {
+        t.kind = T_POINT;
+        placeHud(t.x, t.y);
+        hudBtn = rclickArmed ? RMB : LMB;
+        rclickArmed = false;
+        hudPressed = false;
+        hudLifted = false;
+        hudPressAt = now + 90;
+    }
+
+    private void hudPointUp() {
+        hudLifted = true;
+        if (hudPressed && hudBtn != 0) {
+            release(hudBtn, OWN_HUD);
+            hudBtn = 0;
+        }
+    }
+
+    private void hudPointService() {
+        if (hudBtn == 0 || hudPressed || now < hudPressAt) return;
+        hudPressed = true;
+        hold(hudBtn, OWN_HUD, 0);
+        if (hudLifted) {
+            release(hudBtn, OWN_HUD);
+            hudBtn = 0;
+        }
+    }
+
+    // the left stick
+    /** Deflection in stick radii. */
+    private float stickDeflection(Track t) {
+        float r = STICK_R * h;
+        float dx = (t.x - t.ax) / r, dy = (t.y - t.ay) / r;
+        return (float) Math.sqrt(dx * dx + dy * dy);
+    }
+
+    private void stickDown(Track t) {
+        if (stick != null && stick != t) stick.kind = T_IGNORE;   // the newest left thumb drives
+        unlockRun();                                              // a new left touch ends RUN (not CRUISE/THR)
+        stick = t;
+        t.kind = T_STICK;
+        t.ax = t.x;
+        t.ay = t.y;
+        sector = -1;
+        stickMap();
+    }
+
+    private void stickMove(Track t) {
+        slide(t, 1.6f * STICK_R * h);                            // the base follows the thumb beyond 1.6 R
+        if (t == stick) stickMap();
+    }
+
+    private void stickUp(Track t) {
+        if (t != stick) return;
+        // lifting in the notch above the base latches the lock; it holds W before the stick lets go of it
+        int kind = lockKind();
+        if (kind != LOCK_NONE && settings.forwardLock && inNotch(t)) latch(kind);
+        stick = null;
+        stickMap();
+    }
+
+    private boolean inNotch(Track t) {
+        float r = STICK_R * h;
+        float dx = t.x - t.ax, dy = t.y - (t.ay - 1.4f * r);
+        return dx * dx + dy * dy <= 0.35f * r * 0.35f * r;
+    }
+
+    /** The stick's keys from its deflection in this situation, with hysteresis against the keys it held. */
+    private void stickMap() {
+        Track t = stick;
+        int sm = stickMode();
+        int old = stickMask, mask = 0;
+        if (t != null && !drawerOpen && sm != SM_NONE) {
+            float r = STICK_R * h;
+            float nx = (t.x - t.ax) / r, ny = (t.ay - t.y) / r;          // up is positive
+            float mag = (float) Math.sqrt(nx * nx + ny * ny);
+            float ang = (float) Math.toDegrees(Math.atan2(nx, ny));      // 0 up, 90 right, -90 left
+            if (mag < 0.8f) sprintBlocked = false;
+            switch (sm) {
+                case SM_MOVE: case SM_FREE: case SM_GLIDE:
+                    mask = sectorKeys(mag, ang);
+                    if (sm == SM_MOVE && !sprintBlocked && (mask & K_W) != 0 && fullForward(old, mag, ang)) mask |= K_SHIFT;
+                    break;
+                case SM_CLIMB:
+                    if (axis(old, K_W, ny, 0.25f, 0.20f)) mask |= K_W;
+                    if (axis(old, K_S, -ny, 0.25f, 0.20f)) mask |= K_S;
+                    if ((mask & K_S) != 0 && axis(old, K_SHIFT, -ny, 0.95f, 0.88f)) mask |= K_SHIFT;   // ladder skid
+                    break;
+                case SM_DRIVE:
+                    if (axis(old, K_W, ny, 0.30f, 0.24f)) mask |= K_W;
+                    if (axis(old, K_S, -ny, 0.30f, 0.24f)) mask |= K_S;
+                    if (axis(old, K_A, -nx, 0.30f, 0.24f)) mask |= K_A;
+                    if (axis(old, K_D, nx, 0.30f, 0.24f)) mask |= K_D;
+                    break;
+                case SM_JET:
+                    if (axis(old, K_W, ny, 0.22f, 0.18f)) mask |= K_W;                 // throttle up
+                    if (axis(old, K_S, -ny, 0.30f, 0.24f)) mask |= K_S;                // throttle down, air brake
+                    if (axis(old, K_A, -nx, 0.30f, 0.24f)) mask |= K_A;                // rudder
+                    if (axis(old, K_D, nx, 0.30f, 0.24f)) mask |= K_D;
+                    if ((mask & K_W) != 0 && fullForward(old, mag, ang)) mask |= K_SHIFT;   // afterburner
+                    break;
+                case SM_HELI:
+                    // centred sends nothing: BF2's vertical regulator then holds the height
+                    if (axis(old, K_W, ny, 0.30f, 0.24f)) mask |= K_W;
+                    if (axis(old, K_S, -ny, 0.30f, 0.24f)) mask |= K_S;
+                    if (axis(old, K_A, -nx, 0.25f, 0.20f)) mask |= K_A;
+                    if (axis(old, K_D, nx, 0.25f, 0.20f)) mask |= K_D;
+                    break;
+                default:
+                    break;
+            }
+        } else {
+            sector = -1;
+        }
+        // pulling back ends CRUISE and THR
+        if ((mask & K_S) != 0 && (lock == LOCK_CRUISE || lock == LOCK_THR)) unlock();
+        // a held crouch would keep the soldier from sprinting
+        if ((mask & K_SHIFT) != 0 && (old & K_SHIFT) == 0 && sit == FOOT) setCrouchLatch(false);
+        setStickKeys(mask, true);
+    }
+
+    private static boolean axis(int old, int bit, float v, float on, float off) {
+        return (old & bit) != 0 ? v > off : v > on;
+    }
+
+    /** 8 sectors of 45 deg with 6 deg of hysteresis; engaged from 0.22 R, released below 0.18 R. */
+    private int sectorKeys(float mag, float ang) {
+        if (mag < (sector >= 0 ? 0.18f : 0.22f)) {
+            sector = -1;
+            return 0;
+        }
+        if (sector < 0 || Math.abs(angleDiff(ang, sector * 45f)) > 22.5f + 6f)
+            sector = (Math.round(ang / 45f) % 8 + 8) % 8;
+        return SECTOR_KEYS[sector];
+    }
+
+    private static float angleDiff(float a, float b) {
+        float d = a - b;
+        while (d > 180f) d -= 360f;
+        while (d < -180f) d += 360f;
+        return d;
+    }
+
+    /** Full forward: 0.95 R or more within 30 deg of straight up (held down to 0.88 R and 36 deg). */
+    private static boolean fullForward(int old, float mag, float ang) {
+        return (old & K_SHIFT) != 0 ? mag >= 0.88f && Math.abs(ang) <= 36f : mag >= 0.95f && Math.abs(ang) <= 30f;
+    }
+
+    /** keepPress: a key the stick wanted but that never got down still goes down once (a flick). */
+    private void setStickKeys(int mask, boolean keepPress) {
+        stickKey(KW, (mask & K_W) != 0, keepPress);
+        stickKey(KA, (mask & K_A) != 0, keepPress);
+        stickKey(KS, (mask & K_S) != 0, keepPress);
+        stickKey(KD, (mask & K_D) != 0, keepPress);
+        stickKey(SHIFT, (mask & K_SHIFT) != 0, keepPress);
+        stickMask = mask;
+    }
+
+    private void stickKey(int code, boolean on, boolean keepPress) {
+        if (on) hold(code, OWN_STICK, 0);
+        else if (keepPress) release(code, OWN_STICK);
+        else drop(code, OWN_STICK);
+    }
+
+    /** RUN = W + LeftShift held, CRUISE and THR = W held, until unlocked. */
+    private void latch(int kind) {
+        lock = kind;
+        hold(KW, OWN_LOCK, 0);
+        if (kind == LOCK_RUN) {
+            setCrouchLatch(false);
+            hold(SHIFT, OWN_LOCK, 0);
+        }
+        haptic();
+    }
+
+    private void unlock() {
+        if (lock == LOCK_NONE) return;
+        lock = LOCK_NONE;
+        drop(KW, OWN_LOCK);
+        drop(SHIFT, OWN_LOCK);
+    }
+
+    private void unlockRun() {
+        if (lock == LOCK_RUN) unlock();
+    }
+
+    // aiming
+    private void drag(Track t) {
+        switch (t.drag) {
+            case D_LOOK:
+                // the soldier's view is an accumulated angle: a drag maps 1:1
+                if (!roseOverlay) {
+                    float k = LOOK_SPEED * settings.look / 100f * 2.625f / density;
+                    if (bit(ww, 2)) k = k * settings.zoomLook / 100f;
+                    look((t.x - t.lx) * k, (t.y - t.ly) * k);
+                }
+                break;
+            case D_AIM:
+            case D_CAM:
+                slide(t, 1.4f * AIM_R * h);               // the anchor follows: reversing is instant
+                break;
+            case D_FLIGHT:
+                slide(t, 1.5f * FLIGHT_R * h);
+                break;
+            case D_ROSE: {
+                // a fixed gain (the rose's size does not follow the look setting); held back until the
+                // game shows the rose, so a quick flick does not turn the view instead
+                float k = LOOK_SPEED * 2.625f / density;
+                t.bufX += (t.x - t.lx) * k;
+                t.bufY += (t.y - t.ly) * k;
+                if (roseOpen) {
+                    look(t.bufX, t.bufY);
+                    t.bufX = t.bufY = 0;
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    private static void slide(Track t, float max) {
+        float dx = t.x - t.ax, dy = t.y - t.ay;
+        float d = (float) Math.sqrt(dx * dx + dy * dy);
+        if (d > max) {
+            t.ax = t.x - dx * max / d;
+            t.ay = t.y - dy * max / d;
+        }
+    }
+
+    private static void look(float dx, float dy) {
+        if (dx != 0 || dy != 0) GameActivity.mouse(0, MotionEvent.ACTION_MOVE, dx, dy, true);
+    }
+
+    private boolean rateActive;
+
+    /** The rate sticks, every display frame. BF2 turns turrets, vehicle cameras and aircraft by the mouse
+     *  delta of each tick, capped, and only while new delta arrives: a held deflection sends a steady
+     *  stream, full deflection being input 1.0 per engine tick at the measured frame rate. */
+    private void sticks() {
+        boolean cam = false, any = false;
+        for (int i = 0; i < tracks.size(); i++) {
+            int d = tracks.valueAt(i).drag;
+            if (d == D_CAM) cam = true;
+            if (d == D_AIM || d == D_CAM || d == D_FLIGHT) any = true;
+        }
+        if (!any || roseOverlay) {
+            rateActive = false;
+            restX = restY = 0;
+            return;
+        }
+        if (!rateActive) {
+            rateActive = true;
+            lastStick = now;
+            return;
+        }
+        float dt = Math.min(0.1f, Math.max(0f, (now - lastStick) / 1000f));
+        lastStick = now;
+        float vx = 0, vy = 0;
+        for (int i = 0; i < tracks.size(); i++) {
+            Track t = tracks.valueAt(i);
+            if (t.drag == D_AIM || t.drag == D_CAM) {
+                float perTick = t.drag == D_AIM ? TICK_LAND : sit == HELI ? TICK_HELI : TICK_JET;
+                float rate = perTick * fps * settings.turret / 100f;      // counts per second at full deflection
+                float dx = t.x - t.ax, dy = t.y - t.ay;
+                float d = (float) Math.sqrt(dx * dx + dy * dy);
+                float u = Math.max(0f, Math.min(1f, (d - AIM_DEAD * h) / (AIM_SPAN * h)));
+                if (u > 0 && d > 0) {
+                    float f = (0.15f * u + 0.85f * u * u) * rate / d;        // along the deflection
+                    vx += dx * f;
+                    vy += dy * f * settings.turretVertical / 100f;
+                }
+            } else if (t.drag == D_FLIGHT && !cam) {                       // free look holds the stick
+                float rate = (sit == HELI ? TICK_HELI : TICK_JET) * fps * settings.flight / 100f;
+                float r = FLIGHT_R * h;
+                float nx = (t.x - t.ax) / r, ny = (t.y - t.ay) / r;
+                float len = (float) Math.sqrt(nx * nx + ny * ny);
+                if (len > 1f) {
+                    nx /= len;
+                    ny /= len;
+                }
+                vx += flightCurve(nx) * rate;
+                vy += flightCurve(ny) * rate * (settings.invertFlight ? -1f : 1f);
+            }
+        }
+        restX += vx * dt;
+        restY += vy * dt;
+        int sx = (int) restX, sy = (int) restY;                           // whole counts; the rest waits
+        restX -= sx;
+        restY -= sy;
+        if (sx != 0 || sy != 0) GameActivity.mouse(0, MotionEvent.ACTION_MOVE, sx, sy, true);
+    }
+
+    /** Per axis: dead zone 0.08, then 0.25u + 0.75u^2 (fine corrections near the centre). */
+    private static float flightCurve(float v) {
+        float a = Math.abs(v);
+        if (a < 0.08f) return 0f;
+        float u = (a - 0.08f) / 0.92f;
+        return Math.signum(v) * (0.25f * u + 0.75f * u * u);
+    }
+
+    // timing
+    private final Runnable serviceRun = new Runnable() {
+        @Override public void run() {
+            serviceQueued = false;
+            now = SystemClock.uptimeMillis();
+            service();
+        }
+    };
+
+    /** Everything timed, once per display frame while anything is pending (keys, fingers, waits). */
+    private void service() {
+        holdTimers();
+        hudPointService();
+        if (roseWaitKey != 0 && (roseOpen || now >= roseWaitUntil)) {
+            release(roseWaitKey, OWN_ROSE);
+            roseWaitKey = 0;
+        }
+        if (keyboardAt != 0 && now >= keyboardAt) {
+            keyboardAt = 0;
+            keyboard();
+        }
+        if (secondTickAt != 0 && now >= secondTickAt) {
+            secondTickAt = 0;
+            haptic();
+        }
+        if (mode == MODE_PLAY) {
+            aimReconcile();
+            sticks();
+        }
+        pumpAll();
+        boolean busy = tracks.size() > 0 || keysBusy() || hudBtn != 0 || roseWaitKey != 0 || keyboardAt != 0
+                || secondTickAt != 0 || aimWish != zoomed;
+        if (busy && !serviceQueued) {
+            serviceQueued = true;
+            postOnAnimation(serviceRun);
+        }
     }
 
     @Override
-    protected void onSizeChanged(int w, int h, int ow, int oh) {
-        float scale = settings.size / 100f;
-        for (Button b : buttons) { b.x = b.fx * w; b.y = b.fy * h; b.r = b.fr * h * (b.drawer ? 1f : scale); }
-        drawerRect.set(0.11f * w, 0.17f * h, 0.70f * w, 0.70f * h);
+    public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        if (!hasWindowFocus) {
+            // a system dialog or the shade took the screen: nothing may stay pressed
+            now = SystemClock.uptimeMillis();
+            releaseAll(true);
+            layout();
+            invalidate();
+        }
     }
 
-    // ---- drawing ---------------------------------------------------------------------------------
+    @Override
+    protected void onDetachedFromWindow() {
+        removeCallbacks(serviceRun);
+        serviceQueued = false;
+        super.onDetachedFromWindow();
+    }
+
+    private void haptic() {
+        if (settings.haptics) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+    }
+
+    /** A smart action was confirmed (zoom reached, reload started, canopy open, seat changed, boarded). */
+    private void doubleTick() {
+        haptic();
+        secondTickAt = now + 100;
+    }
+
+    /** Retries gave up. */
+    private void buzz() {
+        if (settings.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+    }
+
+    // drawing
+    private boolean animating;
+
     private int alpha(int a) { return Math.max(0, Math.min(255, a * settings.opacity / 100)); }
 
     @Override
     protected void onDraw(Canvas c) {
-        int a = active();
-        boolean drawer = drawerOpen && (a & PLAY) != 0;
-        if (drawer) {
-            panel.setColor(Color.argb(alpha(150), 10, 12, 10));
-            c.drawRoundRect(drawerRect, 24, 24, panel);
+        long t = SystemClock.uptimeMillis();
+        animating = false;
+        if (mode == MODE_PLAY) {
+            drawGhost(c, t);
+            drawSticks(c);
         }
-        for (int pass = 0; pass < 2; pass++) for (Button b : buttons) {
-            if (!visible(b) || b.drawer != (pass == 1)) continue;
-            boolean lit = b.down || (b.key == KEY_RCLICK && rclickArmed) || (b.key == KEY_MORE && drawerOpen);
-            fill.setColor(lit ? Color.argb(alpha(140), 200, 160, 64) : Color.argb(alpha(70), 20, 20, 20));
-            ring.setColor(Color.argb(alpha(160), 200, 160, 64));
-            c.drawCircle(b.x, b.y, b.r, fill);
-            c.drawCircle(b.x, b.y, b.r, ring);
-            text.setColor(Color.argb(alpha(230), 255, 230, 160));
-            text.setTextSize(Math.min(0.034f * getHeight(), b.r * (b.label.length() > 5 ? 0.42f : 0.5f)));
-            c.drawText(b.label, b.x, b.y + text.getTextSize() * 0.35f, text);
+        for (Btn b : all) if (b.act != A_NONE) drawButton(c, b, t);
+        if (mode == MODE_PLAY) {
+            if (drawerOpen) {
+                drawDrawer(c);
+            } else {
+                if (fanTrack != null) drawFan(c);
+                if (chipsTrack != null) drawChips(c);
+            }
+            if (tipText != null && t < tipUntil) drawTip(c);
         }
-        if ((a & PLAY) == 0) return;
-        float r = 0.16f * getHeight();
-        if (stickShown) {
+        if (animating) postInvalidateOnAnimation();
+    }
+
+    private void drawButton(Canvas c, Btn b, long t) {
+        boolean lit, dim = false, pulse = false, spin = false;
+        float progress = -1f;
+        switch (b.act) {
+            case A_AIM: lit = zoomed; spin = aimWish != zoomed; break;
+            case A_RELOAD: lit = bit(ww, 4) || b.fingers > 0; pulse = lowAmmo(); break;
+            case A_CROUCH: lit = pose() == 1 || pose() == 2; break;
+            case A_DUCK: lit = crouchLatch || b.fingers > 0; break;
+            case A_CHUTE: lit = chuteState != 0 || b.fingers > 0; dim = !bit(pw, 6); break;
+            case A_EXIT: progress = exitProgress(b); lit = b.fingers > 0; break;
+            case A_MORE: lit = drawerOpen; break;
+            case A_RCLICK: lit = rclickArmed; break;
+            case A_TAG: lit = true; break;
+            case A_ROSE: lit = b.fingers > 0 || roseWaitKey == b.key; break;
+            default: lit = b.fingers > 0; break;
+        }
+        if ((b == hYes || b == hNo) && bit(cw, 10)) pulse = true;     // a question waits for an answer
+        int k = dim ? 45 : 100;
+        fill.setColor(lit ? Color.argb(alpha(140 * k / 100), 200, 160, 64) : Color.argb(alpha(70 * k / 100), 20, 20, 20));
+        c.drawCircle(b.x, b.y, b.r, fill);
+        ring.setColor(Color.argb(alpha(160 * k / 100), 200, 160, 64));
+        c.drawCircle(b.x, b.y, b.r, ring);
+        if (pulse) {
+            float p = (t % 900) / 900f;
+            ring.setColor(Color.argb(alpha((int) (200 * (1f - p))), 255, 210, 100));
+            c.drawCircle(b.x, b.y, b.r * (1f + 0.25f * p), ring);
+            animating = true;
+        }
+        if (spin) {
+            // the zoom asked for has not arrived yet
+            rect.set(b.x - b.r * 1.12f, b.y - b.r * 1.12f, b.x + b.r * 1.12f, b.y + b.r * 1.12f);
+            ring.setColor(Color.argb(alpha(220), 255, 210, 100));
+            c.drawArc(rect, (t % 1000) * 0.36f, 90f, false, ring);
+            animating = true;
+        }
+        if (progress >= 0) {
+            rect.set(b.x - b.r * 1.15f, b.y - b.r * 1.15f, b.x + b.r * 1.15f, b.y + b.r * 1.15f);
+            ring.setColor(Color.argb(alpha(230), 255, 210, 100));
+            c.drawArc(rect, -90f, 360f * progress, false, ring);
+            animating = true;
+        }
+        drawLabel(c, b.label, b.x, b.y, b.r, k);
+        if (b.act == A_MORE && scoreLatched) {
+            fill.setColor(Color.argb(alpha(230), 255, 210, 100));
+            c.drawCircle(b.x + b.r * 0.7f, b.y - b.r * 0.7f, b.r * 0.18f, fill);
+        }
+    }
+
+    /** RELOAD's ring pulses when the magazine is empty or down to a quarter of the most seen in this slot. */
+    private boolean lowAmmo() {
+        int r = rounds();
+        if (r == 255) return false;
+        return r == 0 || (bit(ww, 6) && r * 4 <= maxRounds[slot()]);
+    }
+
+    /** How far EXIT's confirm ring has filled for the finger on it, or -1. */
+    private float exitProgress(Btn b) {
+        for (int i = 0; i < tracks.size(); i++) {
+            Track t = tracks.valueAt(i);
+            if (t.btn != b || t.kind != T_BUTTON || t.act != A_EXIT || t.stale) continue;
+            if (t.done) return 1f;
+            long span = Math.max(1, t.holdUntil - t.t0);
+            return Math.max(0f, Math.min(1f, (now - t.t0) / (float) span));
+        }
+        return -1f;
+    }
+
+    private void drawLabel(Canvas c, String s, float x, float y, float r, int k) {
+        float size = Math.min(0.034f * h, r * 0.55f);
+        text.setTextSize(size);
+        float width = text.measureText(s);
+        if (width > r * 1.7f) {
+            size *= r * 1.7f / width;
+            text.setTextSize(size);
+        }
+        text.setColor(Color.argb(alpha(230 * k / 100), 255, 230, 160));
+        c.drawText(s, x, y + size * 0.35f, text);
+    }
+
+    /** A small legend (stick hints, petal captions) at most maxWidth wide. */
+    private void drawSmall(Canvas c, String s, float x, float y, float maxWidth, int a) {
+        float size = 0.026f * h;
+        text.setTextSize(size);
+        float width = text.measureText(s);
+        if (width > maxWidth) {
+            size *= maxWidth / width;
+            text.setTextSize(size);
+        }
+        text.setColor(Color.argb(alpha(a), 255, 230, 160));
+        c.drawText(s, x, y + size * 0.35f, text);
+    }
+
+    private void drawSticks(Canvas c) {
+        Track s = stick;
+        if (s != null && stickMode() != SM_NONE && !drawerOpen) {
+            float r = STICK_R * h;
             fill.setColor(Color.argb(alpha(50), 20, 20, 20));
+            c.drawCircle(s.ax, s.ay, r, fill);
             ring.setColor(Color.argb(alpha(160), 200, 160, 64));
-            c.drawCircle(stickX0, stickY0, r, fill);
-            c.drawCircle(stickX0, stickY0, r, ring);
-            fill.setColor(Color.argb(alpha(120), 200, 160, 64));
-            c.drawCircle(stickX, stickY, r * 0.4f, fill);
+            c.drawCircle(s.ax, s.ay, r, ring);
+            if (lockKind() != LOCK_NONE && settings.forwardLock) {
+                ring.setColor(Color.argb(alpha(110), 200, 160, 64));
+                c.drawCircle(s.ax, s.ay - 1.4f * r, 0.35f * r, ring);
+            }
+            knob(c, s, r, 200, 160, 64);
         }
         for (int i = 0; i < tracks.size(); i++) {
             Track t = tracks.valueAt(i);
-            if (!flies(t)) continue;
-            float[] d = deflection(t);
-            fill.setColor(Color.argb(alpha(50), 20, 20, 20));
-            ring.setColor(Color.argb(alpha(160), 120, 200, 255));
-            c.drawCircle(t.x0, t.y0, r, fill);
-            c.drawCircle(t.x0, t.y0, r, ring);
-            fill.setColor(Color.argb(alpha(120), 120, 200, 255));
-            c.drawCircle(t.x0 + d[0] * r, t.y0 + d[1] * r, r * 0.4f, fill);
+            if (roseOverlay && t.drag != D_ROSE) continue;
+            if (t.drag == D_AIM || t.drag == D_CAM) {
+                float r = AIM_R * h;
+                fill.setColor(Color.argb(alpha(40), 20, 20, 20));
+                c.drawCircle(t.ax, t.ay, r, fill);
+                ring.setColor(Color.argb(alpha(170), 230, 170, 40));
+                c.drawCircle(t.ax, t.ay, r, ring);
+                knob(c, t, r, 230, 170, 40);
+                if (sit == CAR && t.kind == T_ZONE) drawSmall(c, "LOOK", t.ax, t.ay - r - 0.03f * h, r, 160);
+            } else if (t.drag == D_FLIGHT) {
+                float r = FLIGHT_R * h;
+                fill.setColor(Color.argb(alpha(40), 20, 20, 20));
+                c.drawCircle(t.ax, t.ay, r, fill);
+                ring.setColor(Color.argb(alpha(160), 120, 200, 255));
+                c.drawCircle(t.ax, t.ay, r, ring);
+                knob(c, t, r, 120, 200, 255);
+            } else if (t.drag == D_ROSE) {
+                // direction from the press point chooses
+                ring.setColor(Color.argb(alpha(90), 255, 230, 160));
+                float a = 0.02f * h, b = 0.07f * h;
+                for (int k = 0; k < 8; k++) {
+                    float cx = (float) Math.cos(k * Math.PI / 4), cy = (float) Math.sin(k * Math.PI / 4);
+                    c.drawLine(t.x0 + cx * a, t.y0 + cy * a, t.x0 + cx * b, t.y0 + cy * b, ring);
+                }
+            }
         }
     }
 
-    // ---- touch -----------------------------------------------------------------------------------
-    @Override
-    public boolean onTouchEvent(MotionEvent e) {
-        final int action = e.getActionMasked();
-        final int index = e.getActionIndex();
-        final int a = active();
-        if (a == MENU) return menuTouch(e, action);
-        switch (action) {
-            case MotionEvent.ACTION_DOWN:
-            case MotionEvent.ACTION_POINTER_DOWN: {
-                if (action == MotionEvent.ACTION_DOWN && tracks.size() > 0) releaseHeld();   // a lost UP
-                int id = e.getPointerId(index);
-                float x = e.getX(index), y = e.getY(index);
-                Track t = new Track();
-                t.x0 = t.lastX = t.x = x; t.y0 = t.lastY = t.y = y;
-                Button hit = find(x, y);
-                if (hit != null) {
-                    t.kind = BUTTON; t.button = hit;
-                    pressButton(hit);
-                } else if (a == HUD) {
-                    t.kind = hudPointing() ? IGNORE : POINT;   // one pointer at a time
-                    if (t.kind == POINT) hudDown(x, y);
-                } else if (drawerOpen && drawerRect.contains(x, y)) {
-                    t.kind = IGNORE;
-                } else if (x < getWidth() * 0.45f && y > getHeight() * 0.16f) {
-                    t.kind = STICK;
-                    stickX0 = stickX = x; stickY0 = stickY = y; stickShown = true;
+    private void knob(Canvas c, Track t, float r, int red, int green, int blue) {
+        float dx = t.x - t.ax, dy = t.y - t.ay;
+        float d = (float) Math.sqrt(dx * dx + dy * dy);
+        if (d > r) {
+            dx = dx * r / d;
+            dy = dy * r / d;
+        }
+        fill.setColor(Color.argb(alpha(120), red, green, blue));
+        c.drawCircle(t.ax + dx, t.ay + dy, r * 0.4f, fill);
+    }
+
+    /** The jet and helicopter always show where the stick is and what it does; the other sticks for 3 s
+     *  after the situation changes. */
+    private void drawGhost(Canvas c, long t) {
+        if (!settings.hints || stick != null || roseOverlay || drawerOpen) return;
+        int sm = stickMode();
+        if (sm == SM_NONE) return;
+        if (sit != JET && sit != HELI && t >= ghostUntil) return;
+        float x = 0.17f * w, y = 0.70f * h, r = STICK_R * h, m = 0.03f * h;
+        fill.setColor(Color.argb(alpha(25), 20, 20, 20));
+        c.drawCircle(x, y, r, fill);
+        ring.setColor(Color.argb(alpha(70), 200, 160, 64));
+        c.drawCircle(x, y, r, ring);
+        fill.setColor(Color.argb(alpha(45), 200, 160, 64));
+        c.drawCircle(x, y, r * 0.4f, fill);
+        if (sm == SM_JET || sm == SM_HELI) {
+            drawSmall(c, sm == SM_JET ? "THR+" : "UP", x, y - r - m, r, 150);
+            drawSmall(c, sm == SM_JET ? "THR-" : "DOWN", x, y + r + m, r, 150);
+            drawSmall(c, "YAW", x - r - 1.6f * m, y, r, 150);
+            drawSmall(c, "YAW", x + r + 1.6f * m, y, r, 150);
+        } else {
+            drawSmall(c, sm == SM_GLIDE ? "GLIDE" : sm == SM_CLIMB ? "CLIMB" : sm == SM_DRIVE ? "DRIVE" : "MOVE",
+                    x, y, r * 0.75f, 150);
+        }
+    }
+
+    private void drawDrawer(Canvas c) {
+        rect.set(0.045f * w, 0.185f * h, 0.435f * w, 0.925f * h);
+        fill.setColor(Color.argb(alpha(170), 10, 12, 10));
+        c.drawRoundRect(rect, 0.03f * h, 0.03f * h, fill);
+        float hw = 0.033f * w, hh = 0.05f * h;
+        int current = slot(), own = seat();
+        for (int row = 0; row < CELL_Y.length; row++) {
+            for (int col = 0; col < CELL_X.length; col++) {
+                int id = cell(col, row);
+                if (id == 0) continue;
+                float x = CELL_X[col] * w, y = CELL_Y[row] * h;
+                String label, caption = null;
+                boolean lit = false, dim = false;
+                if (id > CL_SLOT && id <= CL_SLOT + 8) {
+                    int s = id - CL_SLOT;
+                    label = s == current ? "MODE" : DIGITS[s];
+                    caption = SLOT_NAMES[s];
+                } else if (id >= CL_SEAT && id < CL_SEAT + 8) {
+                    int i = id - CL_SEAT;
+                    label = SEAT_LABELS[i];
+                    lit = i == own;
+                    dim = !lit && bit(sw, 8 + i);
                 } else {
-                    t.kind = layout == AIR ? FLIGHT : LOOK;
+                    label = id == CL_CMDR && !bit(cw, 11) ? "SQUADS" : CELL_LABELS[id];
+                    lit = id == CL_SCORE && scoreLatched;
                 }
-                tracks.put(id, t);
-                if (flies(t)) startFlight();
-                invalidate();
-                break;
-            }
-            case MotionEvent.ACTION_MOVE:
-                for (int i = 0; i < e.getPointerCount(); i++) {
-                    Track t = tracks.get(e.getPointerId(i));
-                    if (t == null) continue;
-                    float x = e.getX(i), y = e.getY(i);
-                    t.x = x; t.y = y;
-                    if (t.kind == STICK) stick(x, y);
-                    else if (t.kind == POINT) placeHud(x, y);
-                    else if (flies(t)) invalidate();
-                    else if (t.kind == LOOK || (t.kind == BUTTON && t.button.steer)) {
-                        float k = LOOK_SPEED * settings.look / 100f * 2.625f / density;
-                        look((x - t.lastX) * k, (y - t.lastY) * k);
-                    }
-                    t.lastX = x; t.lastY = y;
+                int k = dim ? 45 : 100;
+                rect.set(x - hw, y - hh, x + hw, y + hh);
+                fill.setColor(lit ? Color.argb(alpha(150 * k / 100), 200, 160, 64) : Color.argb(alpha(90 * k / 100), 30, 30, 30));
+                c.drawRoundRect(rect, hh, hh, fill);
+                ring.setColor(Color.argb(alpha(150 * k / 100), 200, 160, 64));
+                c.drawRoundRect(rect, hh, hh, ring);
+                if (caption == null) {
+                    drawSmall(c, label, x, y, hw * 1.7f, 230 * k / 100);
+                } else {
+                    drawSmall(c, label, x, y - 0.015f * h, hw * 1.7f, 230 * k / 100);
+                    drawSmall(c, caption, x, y + 0.022f * h, hw * 1.6f, 160 * k / 100);
                 }
-                break;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_POINTER_UP:
-            case MotionEvent.ACTION_CANCEL: {
-                if (action == MotionEvent.ACTION_CANCEL) { releaseAll(); break; }
-                int id = e.getPointerId(index);
-                Track t = tracks.get(id);
-                tracks.remove(id);
-                if (t == null) break;
-                if (t.kind == BUTTON) releaseButton(t.button);
-                else if (t.kind == POINT) hudUp();
-                else if (t.kind == STICK) { stickShown = false; stickW = stickS = false; setMove(false, false, false, false, false); }
-                invalidate();
-                break;
             }
         }
-        return true;
     }
 
-    /** Menus: our buttons, everything else to SDL (a left click). */
-    private boolean menuTouch(MotionEvent e, int action) {
-        if (action != MotionEvent.ACTION_DOWN) return false;
-        Button b = find(e.getX(), e.getY());
-        if (b == null) return false;
-        pressButton(b);
-        releaseButton(b);
-        return true;
-    }
-
-    /** The visible button under a point; the open drawer's buttons come first. */
-    private Button find(float x, float y) {
-        for (int pass = 0; pass < 2; pass++)
-            for (Button b : buttons)
-                if (b.drawer == (pass == 0) && visible(b) && b.hit(x, y)) return b;
-        return null;
-    }
-
-    // ---- HUD screens: tap to click where the finger is -------------------------------------------
-    private int hudButton;            // the mouse button of the tap in progress, 0 when none
-    private boolean hudPressed, hudLifted;
-    private long hudPressTime;
-
-    private boolean hudPointing() { return hudButton != 0; }
-
-    private void placeHud(float x, float y) {
-        GameActivity.placeHudPointer(x / Math.max(1, getWidth()), y / Math.max(1, getHeight()));
-    }
-
-    private void hudDown(float x, float y) {
-        placeHud(x, y);
-        hudButton = rclickArmed ? MOUSE_RIGHT : MOUSE_LEFT;
-        rclickArmed = false;
-        hudPressed = hudLifted = false;
-        postDelayed(hudPress, HUD_PRESS_MS);
-    }
-
-    private void hudUp() {
-        hudLifted = true;
-        if (hudPressed) postDelayed(hudRelease, Math.max(0, HUD_HOLD_MS - (SystemClock.uptimeMillis() - hudPressTime)));
-    }
-
-    private final Runnable hudPress = new Runnable() {
-        @Override public void run() {
-            if (hudButton == 0 || hudPressed) return;
-            mouseButton(hudButton, true);
-            hudPressed = true;
-            hudPressTime = SystemClock.uptimeMillis();
-            if (hudLifted) postDelayed(hudRelease, HUD_HOLD_MS);
+    private void drawFan(Canvas c) {
+        Track f = fanTrack;
+        int current = slot();
+        float r = 0.05f * h, hit = r * 1.3f;
+        for (int s = 1; s <= 8; s++) {
+            if (!bit(cw, s)) continue;
+            float x = PETAL_X[s] * w, y = PETAL_Y[s] * h;
+            float dx = f.x - x, dy = f.y - y;
+            boolean over = dx * dx + dy * dy <= hit * hit;
+            fill.setColor(over ? Color.argb(alpha(160), 200, 160, 64) : Color.argb(alpha(110), 20, 20, 20));
+            c.drawCircle(x, y, r, fill);
+            ring.setColor(Color.argb(alpha(170), 200, 160, 64));
+            c.drawCircle(x, y, r, ring);
+            drawLabel(c, s == current ? "MODE" : DIGITS[s], x, y, r, 100);
+            drawSmall(c, SLOT_NAMES[s], x, y + r + 0.02f * h, 0.06f * w, 200);
         }
-    };
+    }
 
-    private final Runnable hudRelease = new Runnable() {
-        @Override public void run() {
-            if (hudButton != 0 && hudPressed) mouseButton(hudButton, false);
-            hudButton = 0;
-            hudPressed = false;
+    private void drawChips(Canvas c) {
+        Track f = chipsTrack;
+        int own = seat();
+        float r = 0.045f * h, hit = r * 1.3f, y = 0.065f * h;
+        for (int i = 0; i < 8; i++) {
+            if (!bit(sw, i)) continue;
+            float x = chipX(i);
+            float dx = f.x - x, dy = f.y - y;
+            boolean over = dx * dx + dy * dy <= hit * hit && free(i);
+            int k = bit(sw, 8 + i) && i != own ? 45 : 100;            // taken seats are dimmed
+            fill.setColor(over ? Color.argb(alpha(160), 200, 160, 64) : Color.argb(alpha(110 * k / 100), 20, 20, 20));
+            c.drawCircle(x, y, r, fill);
+            ring.setColor(Color.argb(alpha(170 * k / 100), 200, 160, 64));
+            c.drawCircle(x, y, r, ring);
+            if (i == own) c.drawCircle(x, y, r * 1.18f, ring);        // our own seat is ringed
+            drawLabel(c, DIGITS[i + 1], x, y, r, k);
         }
-    };
-
-    private void hudCancel() {
-        removeCallbacks(hudPress);
-        removeCallbacks(hudRelease);
-        if (hudButton != 0 && hudPressed) mouseButton(hudButton, false);
-        hudButton = 0;
-        hudPressed = false;
     }
 
-    // ---- buttons ---------------------------------------------------------------------------------
-    private void pressButton(final Button b) {
-        if (settings.haptics) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-        switch (b.behaviour) {
-            case LATCH:
-                send(b, !b.down);
-                break;
-            case TAP:
-                if (b.key == KEY_MORE) { drawerOpen = !drawerOpen; break; }
-                if (b.key == KEY_RCLICK) { rclickArmed = !rclickArmed; break; }
-                send(b, true);
-                postDelayed(() -> {
-                    send(b, false);
-                    if (b.chat) ((GameActivity) getContext()).showKeyboard();
-                }, TAP_MS);
-                break;
-            default:
-                send(b, true);
+    private void drawTip(Canvas c) {
+        float size = 0.03f * h, max = 0.5f * w;
+        text.setTextSize(size);
+        float width = text.measureText(tipText);
+        if (width > max) {
+            size *= max / width;
+            text.setTextSize(size);
+            width = max;
         }
-        invalidate();
-    }
-
-    private void releaseButton(Button b) {
-        if (b.behaviour == HOLD) send(b, false);
-        invalidate();
-    }
-
-    /** A button's key or mouse button goes down or up. */
-    private void send(Button b, boolean down) {
-        if (b.down == down) return;
-        b.down = down;
-        switch (b.key) {
-            case KEY_LMB: mouseButton(MOUSE_LEFT, down); break;
-            case KEY_RMB: mouseButton(MOUSE_RIGHT, down); break;
-            case KEY_WHEEL_DOWN:
-                if (down) GameActivity.mouse(0, MotionEvent.ACTION_SCROLL, 0, -1, false);
-                break;
-            case KEY_WHEEL_UP:
-                if (down) GameActivity.mouse(0, MotionEvent.ACTION_SCROLL, 0, 1, false);
-                break;
-            case KEY_KEYBOARD:
-                if (down) ((GameActivity) getContext()).showKeyboard();
-                break;
-            default:
-                if (b == throttle) syncThrottle();
-                else if (b.key >= 0) { if (down) GameActivity.keyDown(b.key); else GameActivity.keyUp(b.key); }
-        }
-        invalidate();
-    }
-
-    // ---- left stick: W/A/S/D (on foot also sprint when pushed all the way forward) ---------------
-    private void stick(float x, float y) {
-        float r = 0.16f * getHeight();
-        float dx = x - stickX0, dy = y - stickY0;
-        float len = (float) Math.sqrt(dx * dx + dy * dy);
-        if (len > r) { dx = dx * r / len; dy = dy * r / len; }
-        stickX = stickX0 + dx; stickY = stickY0 + dy;
-        float nx = dx / r, ny = dy / r;
-        final float dead = 0.28f;
-        stickW = ny < -dead; stickS = ny > dead;
-        setMove(stickW, nx < -dead, stickS, nx > dead, layout == FOOT && ny < -0.92f);
-        invalidate();
-    }
-
-    /** THR (aircraft throttle lock) keeps W down while the stick is not pulled back. */
-    private void syncThrottle() { setMove(stickW, keyA, stickS, keyD, keyShift); }
-
-    private void setMove(boolean w, boolean a, boolean s, boolean d, boolean shift) {
-        boolean held = throttle.down && layout == AIR && !s;
-        keyW = key(KeyEvent.KEYCODE_W, keyW, w || held);
-        keyA = key(KeyEvent.KEYCODE_A, keyA, a);
-        keyS = key(KeyEvent.KEYCODE_S, keyS, s);
-        keyD = key(KeyEvent.KEYCODE_D, keyD, d);
-        keyShift = key(KeyEvent.KEYCODE_SHIFT_LEFT, keyShift, shift);
-    }
-
-    private static boolean key(int code, boolean was, boolean now) {
-        if (now && !was) GameActivity.keyDown(code);
-        else if (!now && was) GameActivity.keyUp(code);
-        return now;
-    }
-
-    // ---- right side: look (relative mouse) and the flight stick ---------------------------------
-    private void look(float dx, float dy) {
-        if (dx != 0 || dy != 0) GameActivity.mouse(0, MotionEvent.ACTION_MOVE, dx, dy, true);
-    }
-
-    /** In aircraft the right side, FIRE and ALT are a flight stick; COMMO/SQUAD still steer the rose. */
-    private boolean flies(Track t) {
-        if (layout != AIR || hudScreen || !playing) return false;
-        return t.kind == FLIGHT || (t.kind == BUTTON && t.button.steer && t.button.key < 0);
-    }
-
-    /** A flight track's deflection, -1..1 per axis. */
-    private float[] deflection(Track t) {
-        float r = 0.16f * getHeight();
-        float nx = (t.x - t.x0) / r, ny = (t.y - t.y0) / r;
-        float len = (float) Math.sqrt(nx * nx + ny * ny);
-        if (len > 1) { nx /= len; ny /= len; }
-        return new float[] {nx, ny};
-    }
-
-    private boolean flying;
-    private long lastFlight;
-    private float restX, restY;
-    private final Runnable flightTick = new Runnable() {
-        @Override public void run() {
-            // counts per elapsed 60 Hz frame: the same speed at any display refresh rate
-            long now = SystemClock.uptimeMillis();
-            float frames = Math.min(4f, (now - lastFlight) / 16.667f);
-            lastFlight = now;
-            boolean any = false;
-            float mx = 0, my = 0;
-            for (int i = 0; i < tracks.size(); i++) {
-                Track t = tracks.valueAt(i);
-                if (!flies(t)) continue;
-                any = true;
-                float[] d = deflection(t);
-                mx += curve(d[0]);
-                my += curve(d[1]) * (settings.invertFlight ? -1 : 1);
-            }
-            if (!any) { flying = false; return; }
-            float k = FLIGHT_SPEED * settings.flight / 100f * frames;
-            restX += mx * k; restY += my * k;
-            float sx = (float) (int) restX, sy = (float) (int) restY;
-            restX -= sx; restY -= sy;
-            look(sx, sy);
-            postOnAnimation(this);
-        }
-    };
-
-    /** Dead zone 0.08, then a squared response: fine corrections near the centre, full rate at the edge. */
-    private static float curve(float v) {
-        float a = Math.abs(v);
-        if (a < 0.08f) return 0;
-        a = (a - 0.08f) / 0.92f;
-        return Math.signum(v) * a * a;
-    }
-
-    private void startFlight() {
-        if (flying) return;
-        flying = true;
-        restX = restY = 0;
-        lastFlight = SystemClock.uptimeMillis();
-        postOnAnimation(flightTick);
-    }
-
-    private void mouseButton(int button, boolean down) {
-        mouseState = down ? (mouseState | button) : (mouseState & ~button);
-        GameActivity.mouse(mouseState, down ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_UP, 0, 0, true);
-    }
-
-    /** Held buttons, the stick and every finger let go; latched buttons (CROUCH, THR) stay. */
-    private void releaseHeld() {
-        for (Button b : buttons) if (b.down && b.behaviour != LATCH) send(b, false);
-        hudCancel();
-        stickW = stickS = false;
-        stickShown = false;
-        setMove(false, false, false, false, false);   // THR keeps W down in aircraft
-        tracks.clear();
-        invalidate();
-    }
-
-    /** Everything up: leaving play, changing layout. */
-    private void releaseAll() {
-        for (Button b : buttons) if (b.down) send(b, false);
-        hudCancel();
-        rclickArmed = false;
-        drawerOpen = false;
-        stickW = stickS = false;
-        setMove(false, false, false, false, false);
-        stickShown = false;
-        tracks.clear();
-        invalidate();
+        float x = 0.5f * w, y = 0.955f * h;
+        rect.set(x - width / 2 - 0.02f * h, y - size, x + width / 2 + 0.02f * h, y + size * 0.6f);
+        fill.setColor(Color.argb(alpha(170), 10, 12, 10));
+        c.drawRoundRect(rect, size * 0.5f, size * 0.5f, fill);
+        text.setColor(Color.argb(alpha(240), 255, 230, 160));
+        c.drawText(tipText, x, y + size * 0.3f, text);
     }
 }

@@ -110,6 +110,25 @@ index a74642ee..871a684b 100644
      add_subdirectory(Code/Tests/linux_host)
      add_subdirectory(Code/Tests/native_host)
      add_subdirectory(Code/Tests/linux_audio)
+diff --git a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp b/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
+index 31dc5cbf..2a45ff2f 100644
+--- a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
++++ b/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
+@@ -266,6 +266,14 @@ void AIStrategicObjectManager::postLoadInitAreas()
+ 
+     if (!rejected.empty())
+     {
++        // [CHOSEN, not recovered] Diagnostic only: with no area left the strategic AI skips its update
++        // (see SAI::update), so no bot is ever given a spawn point. Name that consequence in the log.
++        if (m_strategicAreaMap.empty())
++        {
++            std::fprintf(stderr, "[AI] All %u strategic areas were rejected: bots cannot spawn on this layer\n",
++                         static_cast<unsigned>(rejected.size()));
++            std::fflush(stderr);
++        }
+         // Debug primitives are indexed by the old roster. Clear them before reindexing.
+         if (AIRenderUtil::m_instance)
+         {
 diff --git a/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c b/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c
 index 7a036638..1d1854a0 100644
 --- a/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c
@@ -318,6 +337,225 @@ index bdfe0de1..268aeda7 100644
      const bool absolute = static_cast<io::IInputDeviceManager*>(io::inputDeviceManager)
              ->getInputDevice(io::IDFFalcon)
          && static_cast<io::IInputDeviceManager*>(io::inputDeviceManager)
+diff --git a/Code/BF2/Menu/BF2HudManagerUpdate.cpp b/Code/BF2/Menu/BF2HudManagerUpdate.cpp
+index 960be141..e0105b9b 100644
+--- a/Code/BF2/Menu/BF2HudManagerUpdate.cpp
++++ b/Code/BF2/Menu/BF2HudManagerUpdate.cpp
+@@ -35,12 +35,46 @@
+ #if !defined(_M_IX86)
+ #include <cmath>
+ #endif
++#if defined(__ANDROID__)
++#include <algorithm>
++#include <atomic>
++#include <map>
++#include <vector>
++#include "../Core/Ids.h"
++#include "../Game/Objects/ISoldier.h"
++#include "../Game/Objects/IWeaponObject.h"
++#include "../Game/Objects/IPlayerControlObjectTemplate.h"
++#include "../Game/Objects/IVehicleHudComp.h"
++#include "../Game/Objects/VehicleHudCompTemplate.h"
++#include "../Game/Objects/ObjectLayoutAccess.h"
++#include "../Game/Objects/Game/EntryPoint.h"
++#include "../Scene/Object/ObjectTypes/Game/IPlayerControlObject.h"
++#include "../Physics/IPhysicsNode.h"
++#include "../Physics/HeightmapCluster.h"
++
++// [CHOSEN, not recovered] Android port: the local player's situation for the touch controls
++// (android/app FpsPad, read through android/jni/AndroidJni.cpp). BF2HudManager::update writes it every
++// frame on the engine thread; the Java UI thread reads it every 100 ms. The bit layouts are documented at
++// publishAndroidPlayer below.
++namespace {
++std::atomic<int> g_androidPlayer{0}, g_androidWeapon{0}, g_androidSeats{0}, g_androidContext{0};
++}
++extern "C" int bf2AndroidPlayerState() { return g_androidPlayer.load(std::memory_order_relaxed); }
++extern "C" int bf2AndroidWeaponState() { return g_androidWeapon.load(std::memory_order_relaxed); }
++extern "C" int bf2AndroidSeatState() { return g_androidSeats.load(std::memory_order_relaxed); }
++extern "C" int bf2AndroidContextState() { return g_androidContext.load(std::memory_order_relaxed); }
++#endif
+ 
+ namespace dice { namespace hfe {
+ class IMenuLogic;
+ extern IMenuLogic* menuLogic;
+ extern IBase* spawnManager;
+ extern IBase* squadManager;
++#if defined(__ANDROID__)
++namespace world { extern IBase* heightmapCluster; }
++// Game/GameLogic/ServerGameLogic.cpp (no header): the nearest kit lying within the radius (the G search).
++world::IObject* findKitObject(const Vec3& position, float radius);
++#endif
+ namespace hud {
+ namespace {
+ // Retail stores the timer but compares the retained x87 result, before float
+@@ -127,10 +161,167 @@ std::string requestInUseMessage(int type)
+     default: return "";
+     }
+ }
++#if defined(__ANDROID__)
++// [CHOSEN, not recovered] Android port: publishes the local player's situation for the touch controls
++// (see g_androidPlayer above). Called first thing in BF2HudManager::update, with player = 0 while a menu
++// is up. Only reads game state, except the throttled entry-point and kit searches, which use the object
++// manager's shared scratch vector exactly as the VO tutorial and the server's E/G handling do.
++//
++// player word:  bits 0-2 kind: 0 none/menu, 1 dead or spectating (free camera), 2 on foot, 3 vehicle seat,
++//               4 parachute, 5 ladder / zipline / grappling rope; 3 alive; 4 man down; 5 skydiving;
++//               6 key 9 opens the parachute now; 7 driver/pilot seat (seat 0); 8 seat without a camera that
++//               uses the soldier's own weapons; 9/10/11 the seat has fire / alt-fire / flare weapons;
++//               12 a weapon channel holds more than one weapon (F cycles); 13 E does something; 14 G picks
++//               up a kit; 15 the weapon is drawn; 16-19 seat number; 20-23 seat count; 24-26 vehicle
++//               category of the vehicle's root (0 land, 1 sea, 2 jet, 3 helicopter, 4 none); 27-31 HUD mode.
++// weapon word:  bit 0 a weapon; 1 right mouse zooms; 2 zoomed; 3 R would reload; 4 reloading; 5 right mouse
++//               does something else (grenade power, detonator); 6 magazine weapon; 8-15 rounds in the
++//               magazine (255 none); 16-23 spare magazines (255 unlimited); 24-27 weapon slot (item index).
++// seat word:    bits 0-7 seat 0..7 exists; 8-15 seat 0..7 taken; 16-31 a counter of HUD updates (frames),
++//               from which the touch controls measure the frame rate their stick rates are scaled to.
++// context word: bits 1-9 the soldier carries an item in slot 1..9; 10 a yes/no question is up (PageUp /
++//               PageDown); 11 commander; 12 squad leader; 13 in a squad; 14-15 the soldier's pose (0 stand,
++//               1 crouch, 2 prone, 3 swim); 16-19 the vehicle's HUD type (0 tank, 1 APC, 2 helicopter,
++//               3 jeep, 4 jet, 5 anti-air, 6 boat, 15 none); 20-21 what kind 5 holds on to (0 ladder,
++//               1 zipline, 2 grappling rope).
++world::IPlayerControlObject* androidControlOf(world::IObject* object)
++{
++    for (; object; object = object->getParent())
++        if (void* face = object->queryInterface(world::IID_IPlayerControlObject))
++            return static_cast<world::IPlayerControlObject*>(face);
++    return 0;
++}
++
++void publishAndroidPlayer(world::IPlayer* player, int hudMode, float delta, bool question)
++{
++    using namespace world;
++    static float s_searchIn = 0.0f;   // the entry-point and kit searches run 4 times a second
++    static unsigned s_nearby = 0;
++    static unsigned s_frames = 0;
++    unsigned state = 0, weapon = 0, seats = 0, context = 15u << 16;
++    unsigned category = 4;
++    IObject* const vehicle = player ? player->getVehicle() : 0;
++    if (vehicle && vehicle->getTemplate()) {
++        const unsigned cid = vehicle->getTemplate()->getClassID();
++        IObject* const body = player->getDefaultVehicle();       // 0 once killed
++        unsigned kind = 3;
++        // the free camera answers IID_IPlayerControlObject through a protected base: classify it first
++        if (cid == CID_FreeCameraTemplate || vehicle == player->getFreeCamera()) kind = 1;
++        else if (cid == CID_SoldierTemplate && vehicle == body) kind = 2;
++        else if (cid == CID_ParachuteTemplate) kind = 4;
++        else if (cid == CID_LadderContainerTemplate || cid == CID_ZiplineContainerTemplate
++                 || cid == CID_GrapplingHookRopeContainerTemplate) {
++            kind = 5;
++            context |= (cid == CID_ZiplineContainerTemplate ? 1u : cid == CID_GrapplingHookRopeContainerTemplate ? 2u : 0u) << 20;
++        }
++        state = kind;
++        if (player->getIsAlive()) state |= 1u << 3;
++        if (player->getIsManDown()) state |= 1u << 4;
++        ISoldier* const soldier = body ? static_cast<ISoldier*>(body->queryInterface(IID_ISoldier)) : 0;
++        if (kind == 2 && soldier && soldier->getIsSkyDiving()) {
++            state |= 1u << 5;
++            // the parachute launcher (slot 9) is selectable 2 m above the higher of terrain and water
++            // (SpawnObjectFireComp::checkHeight; its object ray and canopy-room test are left out)
++            const Vec3& at = vehicle->getAbsolutePosition();
++            IHeightmapCluster* const ground = static_cast<IHeightmapCluster*>(heightmapCluster);
++            const float surface = ground ? std::max(ground->getHeightInWorldCoords(at.x, at.z),
++                                                    ground->getWaterLevelInWorldCoords(at.x, at.z)) : at.y - 3.0f;
++            if (at.y >= surface + 2.0f && soldier->getItem(9)) state |= 1u << 6;
++        }
++        if (soldier && kind != 1) {
++            for (int slot = 1; slot <= 9; ++slot)
++                if (soldier->getItem(slot)) context |= 1u << slot;
++            context |= (static_cast<unsigned>(soldier->getPose()) & 3u) << 14;
++        }
++        if (kind >= 2 && kind <= 4) {
++            if (IPlayerControlObject* const seat = androidControlOf(vehicle)) {
++                const int number = seat->getPcoId();             // 0 = driver/pilot (F1)
++                if (kind == 3 && number == 0) state |= 1u << 7;
++                if (kind != 2 && seat->isChildSoldierActive()) state |= 1u << 8;
++                for (int channel = 0; channel < 3; ++channel) {  // fire, alt-fire, flares/smoke
++                    const std::vector<IObject*>* const list =
++                        static_cast<const std::vector<IObject*>*>(seat->getWeapons(channel));
++                    if (list && !list->empty()) state |= 1u << (9 + channel);
++                    if (list && list->size() > 1) state |= 1u << 12;
++                }
++                if (kind == 3) state |= 1u << 13;                // E leaves the seat
++                state |= static_cast<unsigned>(std::min(std::max(number, 0), 15)) << 16;
++                if (IObject* const active = seat->getActiveWeapon(0)) {
++                    if (!(active->getFlags() & 1u)) state |= 1u << 15;
++                    if (IWeaponObject* const w = static_cast<IWeaponObject*>(active->queryInterface(IID_IWeaponObject))) {
++                        const int size = w->getMagSize(), inside = w->getMag0Size();
++                        const int mags = w->getCurrentNrOfMags(), most = w->getMaxNrOfMags();
++                        const bool reloading = w->isReloading();
++                        weapon = 1u;
++                        if (w->getZoomFactor(1) > 0.0f) weapon |= 1u << 1;
++                        if (w->getZoom() != 0) weapon |= 1u << 2;
++                        if (size > 1 && inside < size && (most < 0 || mags > 1) && !reloading) weapon |= 1u << 3;
++                        if (reloading) weapon |= 1u << 4;
++                        if (w->getAltFireInput() != io::PINone) weapon |= 1u << 5;
++                        if (size > 1) weapon |= 1u << 6;
++                        weapon |= (size < 0 ? 255u : static_cast<unsigned>(std::min(std::max(inside, 0), 254))) << 8;
++                        weapon |= (most < 0 ? 255u : static_cast<unsigned>(std::min(std::max(mags - 1, 0), 254))) << 16;
++                        weapon |= (static_cast<unsigned>(w->getItemIndex()) & 15u) << 24;
++                    }
++                }
++            }
++            if (kind == 3 || kind == 4) {
++                IObject* const root = getRootParent(vehicle);
++                if (IPlayerControlObject* const owner =
++                        root ? static_cast<IPlayerControlObject*>(root->queryInterface(IID_IPlayerControlObject)) : 0) {
++                    if (const std::map<int, IPlayerControlObject*>* const all = owner->getPcos()) {
++                        state |= static_cast<unsigned>(std::min<std::size_t>(all->size(), 15)) << 20;
++                        for (std::map<int, IPlayerControlObject*>::const_iterator it = all->begin(); it != all->end(); ++it)
++                            if (it->first >= 0 && it->first < 8 && it->second) {
++                                seats |= 1u << it->first;
++                                if (it->second->isOccupied()) seats |= 1u << (8 + it->first);
++                            }
++                    }
++                }
++                if (kind == 3 && root && root->getTemplate()) {
++                    if (const IPlayerControlObjectTemplate* const t = static_cast<const IPlayerControlObjectTemplate*>(
++                            root->getTemplate()->queryInterface(IID_IPlayerControlObjectTemplate)))
++                        category = static_cast<unsigned>(t->getVehicleCategory()) & 7u;
++                    if (IObjectComponent* const hud = root->getVehicleHudComponent())
++                        if (VehicleHudInfo* const info = static_cast<IVehicleHudComp*>(hud)->getHudInfo())
++                            context = (context & ~(15u << 16)) | ((static_cast<unsigned>(info->vehicleType) & 15u) << 16);
++                }
++            }
++        }
++        s_searchIn -= delta;
++        if (s_searchIn <= 0.0f) {
++            s_searchIn = 0.25f;
++            s_nearby = 0;
++            if (player->getIsAlive() && !player->getIsManDown() && body && (kind == 2 || kind == 4)) {
++                if (BFfindEntryPoint(body->getAbsolutePosition(), 3.0f, player->getTeam(), player, true, true, true))
++                    s_nearby |= 1u << 13;                        // E enters a vehicle
++                if (kind == 2 && findKitObject(body->getAbsolutePosition(), 3.0f))
++                    s_nearby |= 1u << 14;                        // G picks up a kit
++            }
++        }
++        if (kind == 2 || kind == 4) state |= s_nearby;
++        if (player->getIsCommander()) context |= 1u << 11;
++        if (player->getIsSquadLeader()) context |= 1u << 12;
++        if (player->getSquadId() > 0) context |= 1u << 13;
++    }
++    if (question) context |= 1u << 10;
++    seats |= (++s_frames & 0xffffu) << 16;
++    state |= category << 24;
++    state |= static_cast<unsigned>(hudMode & 31) << 27;
++    g_androidPlayer.store(static_cast<int>(state), std::memory_order_relaxed);
++    g_androidWeapon.store(static_cast<int>(weapon), std::memory_order_relaxed);
++    g_androidSeats.store(static_cast<int>(seats), std::memory_order_relaxed);
++    g_androidContext.store(static_cast<int>(context), std::memory_order_relaxed);
++}
++#endif
+ } // namespace
+ 
+ bool BF2HudManager::update(float delta, world::IPlayer* player, Vec3 direction)
+ {
++#if defined(__ANDROID__)
++    // [CHOSEN, not recovered] Android port: the touch controls' view of the local player (see above).
++    publishAndroidPlayer(menuLogic ? 0 : player, getMode(), delta, m_field100 && m_field100->selectQuestion());
++#endif
+     if (menuLogic) return false;
+     // [CHOSEN, not recovered] Issue #33: map/crosshair updates see the current projection.
+     if (ref2System) ref2System->refreshHudLayout();
 diff --git a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp b/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp
 index a7260387..1683c1c1 100644
 --- a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp

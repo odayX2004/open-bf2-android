@@ -31,6 +31,9 @@ public class GameActivity extends SDLActivity {
     private static native int nativeHudPointer();
     /** Places the HUD pointer at a point of the screen, 0..1 across and down. */
     private static native void nativePlaceHudPointer(float x, float y);
+    /** The local player's situation (engine Menu/BF2HudManagerUpdate.cpp documents the bits): the player,
+     *  weapon, seat and context words, in that order. */
+    private static native void nativePlayerStates(int[] out);
     /** A line in the game's log. */
     private static native void nativeLog(String line);
 
@@ -149,6 +152,9 @@ public class GameActivity extends SDLActivity {
         ui.post(poll);
     }
 
+    private final int[] states = new int[4];
+    /** 20 times a second: the touch controls follow what the player is doing (the engine updates it every
+     *  frame; AIM and RELOAD check the weapon's answer to their press). */
     private final Runnable poll = new Runnable() {
         @Override public void run() {
             int inGame, map, hud;
@@ -156,15 +162,18 @@ public class GameActivity extends SDLActivity {
                 inGame = nativeInGame();
                 map = nativeControlMap();
                 hud = nativeHudPointer();
+                nativePlayerStates(states);
             } catch (UnsatisfiedLinkError e) {
                 inGame = 0;
                 map = 0;
                 hud = -1;
+                java.util.Arrays.fill(states, 0);
             }
             pad.setControlMap(map);
             pad.setHud(hud);
+            pad.setState(states[0], states[1], states[2], states[3]);
             pad.setPlaying(inGame != 0);
-            ui.postDelayed(this, 100);
+            ui.postDelayed(this, 50);
         }
     };
 

@@ -106,8 +106,18 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
 - [ ] Android: first run on the phone (Galaxy A25) - not yet tested on a device
 - [x] Bots on every map size: co-op 16/32/64 and singleplayer sp2 (32) / sp3 (64) layers from the conquest
       layouts; conquest 32/64 ship empty AI strategic areas, so they are generated from the control points
-      (tools/map_sizes.py on a PC copy, MapSizes.java on the phone at import). Tested on the PC: Gulf of
-      Oman singleplayer at 32 players with bots (7 control points).
+      (tools/map_sizes.py on a PC copy, MapSizes.java on the phone at import).
+      Up to v6 the generated areas were numbered 601, 602, ... instead of each control point's own
+      `ObjectTemplate.controlPointId`. The engine drops an area whose control point does not exist
+      (`[AI] Skipping strategic area ...: control point 601 is missing`), the strategic AI then has no
+      area and never gives a bot a spawn point: at 32/64 players every bot stayed dead, in Battlefield 2
+      and Special Forces alike. (The earlier "tested at 32" runs captured the scoreboard before the player
+      spawned, when retail keeps every bot dead anyway.) v7 writes the real ids, replaces the files an
+      earlier version generated and the empty 32/64 layouts Dragon Valley and Highway Tampa ship, and
+      repairs an imported copy at the next launcher start. Checked offline on every level archive (the
+      Java and Python generators, read back as the engine reads them): 148 of 151 layers resolve every area
+      to a placed control point; the rest are Kubra Dam (no navigation data, so no bots) and the retail
+      Highway Tampa singleplayer 16 layer, which names control points it does not define. Not yet played.
 - [x] Bot count and skill: the launcher writes the documented override block into mods/bf2/AI/AIDefault.ai
       (aiSettings.overrideMenuSettings 1, setMaxNBots, maxBotsIncludeHumans 0, setBotSkill) and
       sv.coopBotCount/Difficulty (tools/bot_settings.py on a PC). Without the override, singleplayer at 16

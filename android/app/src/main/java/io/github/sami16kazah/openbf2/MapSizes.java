@@ -27,12 +27,31 @@ import java.util.zip.ZipFile;
  * from the layout's control points (see {@link #strategicAreas}). The layers are appended to the level's
  * server.zip in place (existing data kept, only the zip directory rewritten) and the level's Info/*.desc
  * lists them with ai="1". Idempotent; the same steps as tools/map_sizes.py on a PC.
+ * <p>
+ * v7: the generated areas name each control point by its own id (ObjectTemplate.controlPointId). Up to v6
+ * they were numbered 601, 602, ...: the engine drops an area whose control point does not exist, so every
+ * generated 32/64 layer (and the few generated co-op 16 ones) had no areas and its bots never spawned. A v7
+ * pass replaces what an earlier version generated (the areas files carry {@link #GENERATED}) and the empty
+ * layouts some levels ship for sizes they never had (Dragon Valley, Highway Tampa: no control points).
  */
 final class MapSizes {
     interface Progress { void report(String message); }
 
-    private static final String DONE = ".mapsizes-v6";
+    private static final String DONE = ".mapsizes-v7";
+    /** The line every generated areas file carries: such a file is ours to regenerate. */
+    static final String GENERATED = "generated from the control points (OpenBF2 Android port)";
     private static final String[] SIZES = {"16", "32", "64"};
+
+    /** Whether the bot layers are up to date (a launch then has nothing to do). */
+    static boolean done(File game) {
+        return new File(game, DONE).exists();
+    }
+
+    /** Forgets every version's marker: a new copy of the game files is regenerated on the next apply. */
+    static void reset(File game) {
+        File[] marks = game.listFiles((d, n) -> n.startsWith(".mapsizes-"));
+        if (marks != null) for (File m : marks) m.delete();
+    }
 
     /** The modes a conquest layout of this size is copied to. */
     private static String[] targets(String size) {
@@ -76,32 +95,48 @@ final class MapSizes {
         for (String n : names.keySet()) navigation |= n.startsWith("aipathfinding/") || n.startsWith("gtsdata/");
         if (!navigation) return;
         Map<String, byte[]> add = new LinkedHashMap<>();
+        java.util.Set<String> drop = new java.util.HashSet<>();   // lower-case names of replaced entries
         List<String> sizes = new ArrayList<>();
         try (ZipFile z = new ZipFile(server)) {
             for (String size : SIZES) {
                 String cqObjects = names.get("gamemodes/gpm_cq/" + size + "/gameplayobjects.con");
                 if (cqObjects == null) continue; // no conquest layout of this size
                 String cqAreas = names.get("gamemodes/gpm_cq/" + size + "/ai/strategicareas.ai");
-                byte[] objects = read(z, cqObjects), areas = cqAreas != null ? read(z, cqAreas) : new byte[0];
+                byte[] objects = read(z, cqObjects), cqAreaData = cqAreas != null ? read(z, cqAreas) : new byte[0];
                 if (cqAreas == null)   // a layout without an AI file: a new one beside its objects
                     cqAreas = cqObjects.substring(0, cqObjects.length() - "GamePlayObjects.con".length()) + "AI/StrategicAreas.ai";
-                if (!hasAreas(areas)) {
-                    areas = strategicAreas(objects);           // conquest 32/64 ship empty areas
-                    if (areas == null) continue;
-                }
-                sizes.add(size);
+                // conquest 32/64 ship empty areas; areas copied from conquest are retail ones
+                final boolean retailAreas = hasAreas(cqAreaData) && !generated(cqAreaData);
+                boolean listed = false;
                 for (String mode : targets(size)) {
                     String objectsName = modeName(cqObjects, mode), areasName = modeName(cqAreas, mode);
-                    // never a second entry of the same name (the zip readers would see the first)
-                    if (!names.containsKey(objectsName.toLowerCase(Locale.ROOT))) add.put(objectsName, objects);
-                    if (!names.containsKey(areasName.toLowerCase(Locale.ROOT))) add.put(areasName, areas);
+                    String oldObjects = names.get(objectsName.toLowerCase(Locale.ROOT));
+                    String oldAreas = names.get(areasName.toLowerCase(Locale.ROOT));
+                    byte[] oldObjectData = oldObjects != null ? read(z, oldObjects) : null;
+                    byte[] oldAreaData = oldAreas != null ? read(z, oldAreas) : null;
+                    // a layout without control points is an empty placeholder: the conquest copy replaces it
+                    final boolean stub = oldObjectData != null && !hasControlPoints(oldObjectData);
+                    final boolean keepObjects = oldObjectData != null && !stub;
+                    final boolean keepAreas = oldAreaData != null && !stub && !generated(oldAreaData);
+                    if (keepObjects && keepAreas) { listed = true; continue; }   // shipped, or already right
+                    byte[] layout = keepObjects ? oldObjectData : objects;
+                    byte[] areas = keepAreas ? oldAreaData
+                            : !keepObjects && retailAreas ? cqAreaData : strategicAreas(layout);
+                    if (areas == null) continue;               // no usable layer of this size: left as it was
+                    // our own output that is already what this version writes stays (a second pass is a no-op)
+                    final boolean sameAreas = oldAreaData != null && java.util.Arrays.equals(oldAreaData, areas);
+                    // a replaced entry leaves the zip directory: the zip readers would see the first of two
+                    if (!keepObjects) { add.put(objectsName, objects); if (oldObjects != null) drop.add(oldObjects.toLowerCase(Locale.ROOT)); }
+                    if (!keepAreas && !sameAreas) { add.put(areasName, areas); if (oldAreas != null) drop.add(oldAreas.toLowerCase(Locale.ROOT)); }
+                    listed = true;
                 }
+                if (listed) sizes.add(size);
             }
         }
         if (!add.isEmpty()) {
             File tmp = new File(level, "server.zip.tmp");
             copy(server, tmp);
-            ZipAppend.append(tmp, add);
+            ZipAppend.append(tmp, add, drop);
             if (!tmp.renameTo(server)) throw new Exception("cannot replace " + server);
         }
         if (!sizes.isEmpty()) desc(level, sizes);
@@ -111,27 +146,60 @@ final class MapSizes {
         return new String(areas, StandardCharsets.ISO_8859_1).toLowerCase(Locale.ROOT).contains("createfromcontrolpoint");
     }
 
+    private static boolean generated(byte[] areas) {
+        return new String(areas, StandardCharsets.ISO_8859_1).contains(GENERATED);
+    }
+
+    private static boolean hasControlPoints(byte[] objects) {
+        return CP_TEMPLATE.matcher(new String(objects, StandardCharsets.ISO_8859_1)).find();
+    }
+
     private static final Pattern CP_TEMPLATE = Pattern.compile("ObjectTemplate\\.create\\s+ControlPoint\\s+(\\S+)");
+    /** A template block starts at ObjectTemplate.create/activeSafe <type> <name>; Object.create ends it. */
+    private static final Pattern TEMPLATE_LINE = Pattern.compile("^\\s*ObjectTemplate\\.(?:create|activeSafe)\\s+(\\S+)\\s+(\\S+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern OBJECT_LINE = Pattern.compile("^\\s*Object\\.create\\s", Pattern.CASE_INSENSITIVE);
+    /** The control point's own property; spawn points carry setControlPointId, which this must not match. */
+    private static final Pattern CP_ID = Pattern.compile("^\\s*ObjectTemplate\\.controlPointId\\s+(-?\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PLACED = Pattern.compile("Object\\.create\\s+(\\S+)\\s*\\n(.*?)(?=\\n\\s*\\n|\\n\\s*rem|\\z)", Pattern.DOTALL);
     private static final Pattern POSITION = Pattern.compile("Object\\.absolutePosition\\s+(\\S+)/(\\S+)/(\\S+)");
     private static final Pattern LAYER = Pattern.compile("Object\\.layer\\s+(\\d+)");
 
-    /** AI strategic areas for a layout that ships none: one per control point, on the point's layer, linked
-     *  to its neighbours (a spanning tree, so every area is reachable, plus each point's two nearest). */
+    /** Each control point template's id (ObjectTemplate.controlPointId), by lower-case template name. */
+    static Map<String, Integer> controlPointIds(String text) {
+        Map<String, Integer> ids = new java.util.HashMap<>();
+        String current = null;
+        for (String line : text.split("\n")) {
+            Matcher t = TEMPLATE_LINE.matcher(line);
+            if (t.find()) {
+                current = t.group(1).equalsIgnoreCase("ControlPoint") ? t.group(2).toLowerCase(Locale.ROOT) : null;
+                continue;
+            }
+            if (OBJECT_LINE.matcher(line).find()) { current = null; continue; }
+            if (current == null) continue;
+            Matcher id = CP_ID.matcher(line);
+            if (id.find()) ids.put(current, Integer.parseInt(id.group(1)));
+        }
+        return ids;
+    }
+
+    /** AI strategic areas for a layout that ships none: one per control point (named by the point's own id,
+     *  which is what the engine binds an area to), on the point's layer, linked to its neighbours (a spanning
+     *  tree, so every area is reachable, plus each point's two nearest). Points without an id are left out. */
     static byte[] strategicAreas(byte[] objects) {
         String text = new String(objects, StandardCharsets.ISO_8859_1).replace("\r", "");
-        java.util.Set<String> templates = new java.util.HashSet<>();
-        Matcher t = CP_TEMPLATE.matcher(text);
-        while (t.find()) templates.add(t.group(1).toLowerCase(Locale.ROOT));
+        Map<String, Integer> templates = controlPointIds(text);
         List<String> names = new ArrayList<>(), layers = new ArrayList<>();
+        List<Integer> ids = new ArrayList<>();
         List<double[]> at = new ArrayList<>();
         Matcher m = PLACED.matcher(text);
         while (m.find()) {
-            if (!templates.contains(m.group(1).toLowerCase(Locale.ROOT))) continue;
+            Integer id = templates.get(m.group(1).toLowerCase(Locale.ROOT));
+            if (id == null || id < 0 || ids.contains(id)) continue;   // not a control point, no id, or placed twice
             Matcher p = POSITION.matcher(m.group(2));
             if (!p.find()) continue;
             Matcher l = LAYER.matcher(m.group(2));
             names.add(m.group(1));
+            ids.add(id);
             layers.add(l.find() ? l.group(1) : "1");
             at.add(new double[] {Double.parseDouble(p.group(1)), Double.parseDouble(p.group(2)), Double.parseDouble(p.group(3))});
         }
@@ -164,7 +232,7 @@ final class MapSizes {
         }
         StringBuilder out = new StringBuilder("rem *** Create strategic areas ***\r\nrem generated from the control points (OpenBF2 Android port)\r\n");
         for (int i = 0; i < n; i++)
-            out.append("aiStrategicArea.createFromControlPoint ").append(names.get(i)).append(' ').append(601 + i)
+            out.append("aiStrategicArea.createFromControlPoint ").append(names.get(i)).append(' ').append(ids.get(i))
                .append(" 50\r\naiStrategicArea.layer ").append(layers.get(i)).append("\r\n\r\n");
         for (int i = 0; i < n; i++) {
             double[] p = at.get(i);
@@ -280,9 +348,11 @@ final class MapSizes {
     }
 
     /** Adds stored (uncompressed) entries to an existing zip: new local entries replace the old directory,
-     *  which is written again after them with the new entries' records and a new end record. */
+     *  which is written again after them (less the records of the replaced names in {@code drop}, lower
+     *  case) with the new entries' records and a new end record. A dropped entry's data stays in the file,
+     *  unreferenced: the zip readers (Java's and the engine's minizip) go by the directory. */
     static final class ZipAppend {
-        static void append(File zip, Map<String, byte[]> entries) throws Exception {
+        static void append(File zip, Map<String, byte[]> entries, java.util.Set<String> drop) throws Exception {
             try (RandomAccessFile f = new RandomAccessFile(zip, "rw")) {
                 long len = f.length();
                 int tail = (int) Math.min(len, 65557);
@@ -298,10 +368,22 @@ final class MapSizes {
                 byte[] directory = new byte[(int) cdSize];
                 f.seek(cdOffset);
                 f.readFully(directory);
+                // the kept records, checked whole before anything is written
+                ByteArrayOutputStream central = new ByteArrayOutputStream();
+                int at = 0, records = 0, kept = 0;
+                while (at + 46 <= directory.length && u32(directory, at) == 0x02014b50L) {
+                    int nameLength = u16(directory, at + 28);
+                    int size = 46 + nameLength + u16(directory, at + 30) + u16(directory, at + 32);
+                    if (at + size > directory.length) break;
+                    String name = new String(directory, at + 46, nameLength, StandardCharsets.UTF_8);
+                    if (!drop.contains(name.toLowerCase(Locale.ROOT))) { central.write(directory, at, size); kept++; }
+                    records++;
+                    at += size;
+                }
+                if (at != directory.length || records != count) throw new Exception("unexpected zip directory in " + zip);
+                count = kept;
                 f.setLength(cdOffset);
                 f.seek(cdOffset);
-                ByteArrayOutputStream central = new ByteArrayOutputStream();
-                central.write(directory);
                 long offset = cdOffset;
                 for (Map.Entry<String, byte[]> e : entries.entrySet()) {
                     byte[] name = e.getKey().getBytes(StandardCharsets.UTF_8), data = e.getValue();

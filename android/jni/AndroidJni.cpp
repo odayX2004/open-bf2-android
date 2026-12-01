@@ -117,6 +117,20 @@ JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativePla
     bf2AndroidPlaceHudPointer(x, y);
 }
 
+// The local player's situation, published each HUD update (Menu/BF2HudManagerUpdate.cpp, Android port,
+// where the bit layouts are documented): what the player is in or on, the weapon in hand, the vehicle's
+// seats, and the context (items carried, a yes/no question, commander / squad leader, the vehicle type).
+int bf2AndroidPlayerState();
+int bf2AndroidWeaponState();
+int bf2AndroidSeatState();
+int bf2AndroidContextState();
+JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativePlayerStates(JNIEnv* env, jclass, jintArray out)
+{
+    if (!out || env->GetArrayLength(out) < 4) return;
+    const jint values[4] = {bf2AndroidPlayerState(), bf2AndroidWeaponState(), bf2AndroidSeatState(), bf2AndroidContextState()};
+    env->SetIntArrayRegion(out, 0, 4, values);
+}
+
 // A line from the Java shell in the log (the build, the phone's memory, how the previous run ended).
 JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativeLog(JNIEnv* env, jclass, jstring line)
 {

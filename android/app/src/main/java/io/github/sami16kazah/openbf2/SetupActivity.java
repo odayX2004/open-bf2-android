@@ -121,10 +121,9 @@ public class SetupActivity extends Activity {
     };
 
     private void launcher() {
-        try {
-            MapSizes.apply(game, msg -> {});   // copies placed over USB get every map size too
-        } catch (Exception ignored) {
-        }
+        // copies placed over USB get every map size too, and an update repairs older bot layers: in the
+        // background (it rewrites level archives), with Play waiting for it
+        final boolean mapsPending = !MapSizes.done(game);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -219,20 +218,39 @@ public class SetupActivity extends Activity {
         TextView touchLabel = new TextView(this);
         touchLabel.setTextColor(Color.rgb(200, 160, 64));
         touchLabel.setPadding(0, 24, 0, 0);
-        touchLabel.setText("Touch controls (the buttons change on foot, in vehicles and in aircraft; MORE opens the "
-                + "rest of the keys; CMDR opens the commander screen, R-CLICK there gives orders)");
+        touchLabel.setText("Touch controls (only the buttons that work right now are shown and MORE holds every other "
+                + "key; on the spawn and commander screens tap to click, R-CLICK gives orders)");
         root.addView(touchLabel);
         slider(root, "Look speed (%)", 25, 300, touch.look, v -> touch.look = v);
+        slider(root, "Look speed while zoomed (% of look speed)", 30, 100, touch.zoomLook, v -> touch.zoomLook = v);
+        choice(root, "AIM button", new String[] {"Toggle", "Hold", "Toggle + peek"}, touch.aimMode, v -> touch.aimMode = v);
+        choice(root, "Aiming in tanks, gunner seats, jeeps and boats",
+                new String[] {"Stick (hold to keep turning)", "Drag"}, touch.vehicleDrag ? 1 : 0, v -> touch.vehicleDrag = v == 1);
+        slider(root, "Turret stick speed (%)", 50, 200, touch.turret, v -> touch.turret = v);
+        slider(root, "Turret stick up and down speed (% of sideways)", 40, 100, touch.turretVertical, v -> touch.turretVertical = v);
         slider(root, "Flight stick speed, jets and helicopters (%)", 25, 300, touch.flight, v -> touch.flight = v);
-        slider(root, "Button size (%)", 70, 150, touch.size, v -> touch.size = v);
+        choice(root, "WPN tap", new String[] {"Previous weapon", "Next weapon"}, touch.wpnNext ? 1 : 0, v -> touch.wpnNext = v == 1);
+        slider(root, "EXIT hold (ms; ejecting and aircraft seats +100)", 0, 800, touch.exitHold, v -> touch.exitHold = v);
+        slider(root, "Shortest key press (ms)", 80, 200, touch.minPress, v -> touch.minPress = v);
+        slider(root, "Button size (%)", 80, 120, touch.size, v -> touch.size = v);
         slider(root, "Button visibility (%)", 30, 150, touch.opacity, v -> touch.opacity = v);
-        final CheckBox crouchToggle = check(root, "CROUCH stays down until pressed again", touch.crouchToggle);
+        final CheckBox crouchToggle = check(root, "CROUCH stays down until pressed again (also DUCK in turrets)", touch.crouchToggle);
+        final CheckBox rezoom = check(root, "Zoom back in after a bolt-action shot", touch.rezoom);
+        final CheckBox autoReload = check(root, "Reload a gun whose magazine stays empty", touch.autoReload);
+        final CheckBox forwardLock = check(root, "Forward lock: lift the left thumb in the stick's top ring for RUN, CRUISE or THR", touch.forwardLock);
+        final CheckBox leftFire = check(root, "Left FIRE in seats that cannot move (gunners, passengers)", touch.leftFire);
+        final CheckBox hints = check(root, "Control hints (stick legends, one-time tips)", touch.hints);
         final CheckBox invertFlight = check(root, "Flight stick: push up for nose up (off: push up for nose down)", touch.invertFlight);
         final CheckBox haptics = check(root, "Vibrate on button press", touch.haptics);
         Button play = new Button(this);
         play.setText("Play");
         play.setOnClickListener(v -> {
             touch.crouchToggle = crouchToggle.isChecked();
+            touch.rezoom = rezoom.isChecked();
+            touch.autoReload = autoReload.isChecked();
+            touch.forwardLock = forwardLock.isChecked();
+            touch.leftFire = leftFire.isChecked();
+            touch.hints = hints.isChecked();
             touch.invertFlight = invertFlight.isChecked();
             touch.haptics = haptics.isChecked();
             touch.save(this);
@@ -256,6 +274,22 @@ public class SetupActivity extends Activity {
             recreate();
         });
         root.addView(again);
+        if (mapsPending) {
+            play.setEnabled(false);
+            again.setEnabled(false);
+            play.setText("Updating the maps for bots...");
+            new Thread(() -> {
+                try {
+                    MapSizes.apply(game, msg -> runOnUiThread(() -> play.setText(msg.replace('\n', ' '))));
+                } catch (Exception ignored) {
+                }
+                runOnUiThread(() -> {
+                    play.setText("Play");
+                    play.setEnabled(true);
+                    again.setEnabled(true);
+                });
+            }).start();
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(Color.rgb(20, 24, 20));
@@ -284,6 +318,30 @@ public class SetupActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar b) {}
         });
         root.addView(bar);
+    }
+
+    private int choiceIds = 1000;
+
+    /** A labelled row of 2-3 options; the sink gets the index of the chosen one. */
+    private void choice(LinearLayout root, String name, String[] options, int value, final IntSink sink) {
+        TextView label = new TextView(this);
+        label.setTextColor(Color.WHITE);
+        label.setText(name);
+        root.addView(label);
+        RadioGroup group = new RadioGroup(this);
+        group.setOrientation(RadioGroup.HORIZONTAL);
+        final int base = choiceIds;
+        choiceIds += 10;   // ids of their own: RadioGroup keeps one option checked by id
+        for (int i = 0; i < options.length; i++) {
+            RadioButton r = new RadioButton(this);
+            r.setId(base + i);
+            r.setText(options[i]);
+            r.setTextColor(Color.WHITE);
+            group.addView(r);
+        }
+        group.check(base + Math.max(0, Math.min(options.length - 1, value)));
+        group.setOnCheckedChangeListener((g, id) -> sink.set(id - base));
+        root.addView(group);
     }
 
     private CheckBox check(LinearLayout root, String text, boolean checked) {
@@ -379,6 +437,7 @@ public class SetupActivity extends Activity {
             File mark = new File(game, ".copying");
             if (!game.isDirectory() && !game.mkdirs()) throw new Exception("cannot create " + game);
             new FileOutputStream(mark).close();
+            MapSizes.reset(game);   // the fresh level archives get their bot layers again
             for (String[] k : kids) {
                 if (isDir(k) && (contains(NEEDED_DIRS, k[1]) || contains(OPTIONAL_DIRS, k[1])))
                     copyTree(tree, k[0], new File(game, k[1]), copied);
