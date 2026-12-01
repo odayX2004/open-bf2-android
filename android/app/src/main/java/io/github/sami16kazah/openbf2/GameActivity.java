@@ -25,6 +25,51 @@ public class GameActivity extends SDLActivity {
     private static native boolean nativeSetGameDir(String dir, String log);
     /** 1 while the game holds the mouse (playing), 0 in menus. */
     private static native int nativeInGame();
+    /** A line in the game's log. */
+    private static native void nativeLog(String line);
+
+    /** The build, the phone's memory and how the previous run ended: Android ends a game that outgrows
+     *  memory without a crash report, the next start can still name it. */
+    private void logStart() {
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mem);
+            nativeLog("[android] build " + SetupActivity.buildName(this) + ", Android " + android.os.Build.VERSION.RELEASE
+                    + ", " + android.os.Build.MODEL + ", RAM " + (mem.totalMem >> 20) + " MB (" + (mem.availMem >> 20)
+                    + " MB free), graphics " + Graphics.NAMES[Graphics.current(SetupActivity.gameDir(this))]);
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                java.util.List<android.app.ApplicationExitInfo> exits = am.getHistoricalProcessExitReasons(null, 0, 1);
+                if (!exits.isEmpty()) {
+                    android.app.ApplicationExitInfo e = exits.get(0);
+                    nativeLog("[android] previous run ended " + new java.util.Date(e.getTimestamp()) + ": " + exitReason(e.getReason())
+                            + (e.getDescription() != null ? " (" + e.getDescription() + ")" : "")
+                            + ", memory then " + (e.getPss() >> 10) + " MB PSS / " + (e.getRss() >> 10) + " MB resident");
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String exitReason(int reason) {
+        switch (reason) {
+            case 1: return "the game quit";
+            case 2: return "killed by a signal";
+            case 3: return "LOW MEMORY (Android ended it)";
+            case 4: return "Java crash";
+            case 5: return "native crash";
+            case 6: return "not responding";
+            case 9: return "excessive resource use";
+            case 10: return "closed by the user";
+            default: return "reason " + reason;
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        if (nativeReady) nativeLog("[android] memory pressure (onTrimMemory " + level + ")");
+        super.onTrimMemory(level);
+    }
 
     private FpsPad pad;
     private WifiManager.MulticastLock lan;
@@ -71,12 +116,18 @@ public class GameActivity extends SDLActivity {
             Os.setenv("BF2_METAL_SKIP_REFUSED_DRAWS", "1", true);
             // the launcher's "all weapons unlocked" (the engine's unlock-all mode)
             Os.setenv("BF2_UNLOCK_ALL", Unlocks.enabled(SetupActivity.gameDir(this)) ? "1" : "0", true);
+            // the launcher's graphics quality: texture size (memory) and the video preset
+            int graphics = Graphics.current(SetupActivity.gameDir(this));
+            Os.setenv("BF2_SKIP_MIP_LEVELS", Graphics.skipMipLevels(graphics), true);
+            Os.setenv("BF2_VIDEO_SCHEME", Integer.toString(graphics), true);
+            Graphics.applyToProfiles(new File(files, "state"), graphics);
         } catch (Exception ignored) {
         }
         super.onCreate(state);
         if (mBrokenLibraries || mLayout == null) return;
         nativeSetGameDir(SetupActivity.gameDir(this).getAbsolutePath(),
                 new File(getExternalFilesDir(null), "openbf2.log").getAbsolutePath());
+        logStart();
         try {
             // LAN games are found by broadcast; Wi-Fi drivers drop those without this lock
             WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);

@@ -19,7 +19,9 @@ Status: work in progress. No APK yet. Progress is tracked in [docs/gles-backend.
 - Bots in singleplayer and in co-op games you host (LAN or internet), on every map at 16, 32 and 64
   players. The bot layers for 32/64 are made from the conquest layouts on your own copy at import.
 - Launcher options: Battlefield 2 or Special Forces, number of bots, bot skill, all weapons unlocked,
-  intro videos (off by default; the ESC button skips videos and closes menus).
+  intro videos (off by default; the ESC button skips videos and closes menus), graphics Low / Medium /
+  High. The phone's GPU has no DXT (S3TC) support, so textures are unpacked when loaded: Medium (the
+  default) loads them at half size, a quarter of the memory, which big maps need on a phone.
 - Singleplayer lists every map at 16/32/64 where the map has bot navigation data (all but Kubra Dam,
   Wake Island 2007, Operation Blue Pearl, Iron Gator and Leviathan, which shipped without it).
 - Touch controls while playing (stick, look, fire/aim/jump/crouch/prone/reload/vehicle/weapon buttons);

@@ -94,4 +94,13 @@ JNIEXPORT jint JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativeInG
     return window && SDL_GetWindowRelativeMouseMode(window) ? 1 : 0;
 }
 
+// A line from the Java shell in the log (the build, the phone's memory, how the previous run ended).
+JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativeLog(JNIEnv* env, jclass, jstring line)
+{
+    if (const char* text = env->GetStringUTFChars(line, nullptr)) {
+        fprintf(stderr, "%s\n", text);
+        env->ReleaseStringUTFChars(line, text);
+    }
+}
+
 } // extern "C"

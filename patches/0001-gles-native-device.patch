@@ -179,6 +179,34 @@ index e0a89056..ab4fb70c 100644
  static void bf2NativeExitTrace()
  {
      void* frames[64];
+diff --git a/Code/BF2/Game/VideoSettings.cpp b/Code/BF2/Game/VideoSettings.cpp
+index d63539f7..f6499eb4 100644
+--- a/Code/BF2/Game/VideoSettings.cpp
++++ b/Code/BF2/Game/VideoSettings.cpp
+@@ -11,6 +11,7 @@
+ #include "../RendMisc/AntialiasingPolicy.h" // [CHOSEN] issue #60: the antialiasing push and notice
+ #include "../Core/SettingsRepostitory.h"  // settings - "GSLoadLevel" gates the antialiasing push
+ #include <cstdio>                       // [CHOSEN] sscanf for the new-profile resolution pick
++#include <cstdlib>                      // [CHOSEN] Android: getenv (the launcher's preset)
+ #include <new>
+ #include <ostream>
+ #include <sstream>
+@@ -368,6 +369,15 @@ int VideoSettings::detectVideoOptionScheme()
+     if (!renderer)
+         return 1;
+     const int detected = renderer->getVideoOptions()->detectQualityLevel();
++#if defined(__ANDROID__)
++    // [CHOSEN, not recovered] Android port: the launcher's graphics preset (BF2_VIDEO_SCHEME, 0 Low ..
++    // 2 High); Medium without one.
++    const char* scheme = std::getenv("BF2_VIDEO_SCHEME");
++    const int answer = scheme && scheme[0] >= '0' && scheme[0] <= '2' && !scheme[1] ? scheme[0] - '0' : 1;
++    std::fprintf(stderr, "[CHOSEN, not recovered] VideoSettings::detectVideoOptionScheme: renderer "
++                         "autodetect %d, answering the launcher's %d\n", detected, answer);
++    return answer;
++#endif
+     std::fprintf(stderr, "[CHOSEN, not recovered] VideoSettings::detectVideoOptionScheme: renderer "
+                          "autodetect %d, answering High (2)\n", detected);
+     return 2;
 diff --git a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp b/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp
 index a7260387..1683c1c1 100644
 --- a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp
@@ -739,6 +767,39 @@ index 391d237d..6da25759 100644
      struct Group { const char* kind; Stack stack; unsigned long refs; unsigned long objects; };
      std::map<std::pair<std::string, Stack>, Group> groups;
      unsigned long held = 0, objects = 0;
+diff --git a/Code/BF2/Platform/Gfx/Metal/Resources.inc b/Code/BF2/Platform/Gfx/Metal/Resources.inc
+index 1c6a414c..0effcc95 100644
+--- a/Code/BF2/Platform/Gfx/Metal/Resources.inc
++++ b/Code/BF2/Platform/Gfx/Metal/Resources.inc
+@@ -144,8 +144,16 @@ struct Plane {
+         return !image->native || bf2metal::transfer(frame,image->native,level,slice,bytes.data(),pitch(),slicePitch(),false);
+     }
+     bool write() {
+-        return !image->native || bf2metal::transfer(frame,image->native,level,slice,bytes.data(),pitch(),slicePitch(),true);
+-    }
++        if(!image->native) return true;
++        const bool ok=bf2metal::transfer(frame,image->native,level,slice,bytes.data(),pitch(),slicePitch(),true);
++        release();
++        return ok;
++    }
++    // [CHOSEN, not recovered] Android port: a GPU-backed plane's CPU copy is dropped once it is uploaded
++    // (lock() reads the texture back, or starts empty under DISCARD). Kept, every texture level stayed in
++    // memory twice, which a level's textures do not survive on a phone. SYSTEMMEM planes (no native
++    // image) keep theirs: it is their storage.
++    void release() { if(image->native) std::vector<unsigned char>().swap(bytes); }
+     D3DSURFACE_DESC desc() const {
+         return {format,D3DRTYPE_SURFACE,usage,pool,samples>1?D3DMULTISAMPLE_TYPE(samples):D3DMULTISAMPLE_NONE,0,w,h};
+     }
+@@ -180,7 +188,8 @@ struct Plane {
+         mainThread("IDirect3DResource9::Unlock");
+         if(!locked) return D3DERR_INVALIDCALL;
+         locked=false;
+-        return (flags&D3DLOCK_READONLY) || write() ? D3D_OK : D3DERR_DEVICELOST;
++        if(flags&D3DLOCK_READONLY) { release(); return D3D_OK; }
++        return write() ? D3D_OK : D3DERR_DEVICELOST;
+     }
+ };
+ 
 diff --git a/Code/BF2/Platform/Gfx/Metal/Shaders.inc b/Code/BF2/Platform/Gfx/Metal/Shaders.inc
 index 216c2150..d19b0ef5 100644
 --- a/Code/BF2/Platform/Gfx/Metal/Shaders.inc
@@ -828,6 +889,22 @@ index c68095c8..f1144c2e 100644
  #else
      // [CHOSEN, not recovered] The native CRT spells the same conversion gcvt.
      return std::string(::gcvt(static_cast<double>(value), 12, buffer));
+diff --git a/Code/BF2/RendDX9/VideoOptions.cpp b/Code/BF2/RendDX9/VideoOptions.cpp
+index 9e7a3155..16cd6af4 100644
+--- a/Code/BF2/RendDX9/VideoOptions.cpp
++++ b/Code/BF2/RendDX9/VideoOptions.cpp
+@@ -1961,6 +1961,11 @@ void videoOptionsInitialize(void* base)
+     vo->windowSizeX    = readIntSetting("GSWindowSizeX",   0);
+     vo->windowSizeY    = readIntSetting("GSWindowSizeY",   0);
+     vo->skipMipLevels  = readIntSetting("GSSkipMipLevels", -1);
++    // [CHOSEN, not recovered] Android port: the launcher's texture detail (BF2_SKIP_MIP_LEVELS, 0 full
++    // size .. 2 quarter) drives the skipped mip levels like GSSkipMipLevels: a phone has no S3TC, so
++    // textures are unpacked and a level's textures at full size do not fit in its memory.
++    if (const char* skip = std::getenv("BF2_SKIP_MIP_LEVELS"))
++        if (skip[0] >= '0' && skip[0] <= '3' && !skip[1]) vo->skipMipLevels = skip[0] - '0';
+     vo->refreshHz      = readIntSetting("GSRefresh",       0);
+ 
+     // The five rows, written in the body's own interleaved order but laid out here by row because
 diff --git a/Code/BF2/Sound/SoundEngine/Win32System.cpp b/Code/BF2/Sound/SoundEngine/Win32System.cpp
 index e544dca9..29c2a316 100644
 --- a/Code/BF2/Sound/SoundEngine/Win32System.cpp

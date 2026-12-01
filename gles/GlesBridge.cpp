@@ -96,6 +96,9 @@ struct GlFormat {
 static GlFormat glFormat(unsigned f)
 {
     GlFormat g;
+    // DXT1 is kept as RGB5_A1, half of RGBA8: its colours are 5:6:5 and its alpha one bit anyway. Phone
+    // memory does not hold a level's textures unpacked to RGBA8.
+    if (f == kDXT1) { g.internal = GL_RGB5_A1; g.type = GL_UNSIGNED_SHORT_5_5_5_1; g.bytes = 2; return g; }
     switch (f) {
     case 31: g.internal = GL_RGB10_A2; g.type = GL_UNSIGNED_INT_2_10_10_10_REV; g.kind = GlFormat::Packed1010102; break;
     case 34: case 36: case 81: case 113:
@@ -324,6 +327,36 @@ static void decodeBlocks(unsigned f, const unsigned char* src, unsigned pitch, u
         }
 }
 
+// Decoded RGBA8 texels -> RGB5_A1 (GL_UNSIGNED_SHORT_5_5_5_1), in place.
+static void packRgb5a1(std::vector<unsigned char>& rgba, std::size_t texels)
+{
+    for (std::size_t i = 0; i < texels; ++i) {
+        const unsigned char* p = &rgba[i * 4];
+        const std::uint16_t v = std::uint16_t(((p[0] >> 3) << 11) | ((p[1] >> 3) << 6) | ((p[2] >> 3) << 1) | (p[3] >> 7));
+        std::memcpy(&rgba[i * 2], &v, 2);
+    }
+}
+
+// ------------------------------------------------------------------------------------------ memory
+// What textures hold (GPU storage, and the DXT blocks kept for read locks), logged in 64 MB steps with
+// the process's resident memory: a phone ends a game that outgrows its memory without a crash report.
+static std::size_t gTextureBytes = 0, gBlockBytes = 0, gNoted = 0;
+static void memoryNote()
+{
+    const std::size_t total = gTextureBytes + gBlockBytes, step = std::size_t(64) << 20;
+    if (total + step < gNoted) gNoted = total;
+    if (total < gNoted + step) return;
+    gNoted = total;
+    long rss = 0;
+    if (FILE* status = std::fopen("/proc/self/status", "r")) {
+        char line[128];
+        while (std::fgets(line, sizeof line, status))
+            if (std::sscanf(line, "VmRSS: %ld", &rss) == 1) break;
+        std::fclose(status);
+    }
+    glesLog("memory: textures %zu MB + kept DXT blocks %zu MB, process resident %ld MB", gTextureBytes >> 20, gBlockBytes >> 20, rss >> 10);
+}
+
 // ------------------------------------------------------------------------------------------ objects
 struct Adapter { std::string name = "OpenGL ES"; };
 struct Texture {
@@ -331,6 +364,7 @@ struct Texture {
     GLenum target = GL_TEXTURE_2D;
     unsigned format = 0, width = 0, height = 0, depth = 1, levels = 1, kind = 0;
     GlFormat gl;
+    std::size_t bytes = 0; // GPU storage, every level and face
     // DXT: the blocks as uploaded, by level and slice, so that read locks return them.
     std::map<std::pair<unsigned, unsigned>, std::vector<unsigned char>> blocks;
 };
@@ -473,11 +507,18 @@ Texture* createTexture(Frame*, unsigned w, unsigned h, unsigned d, unsigned leve
     t->levels = std::max(1u, levels); t->kind = kind;
     t->target = kind == 5 ? GL_TEXTURE_CUBE_MAP : kind == 4 ? GL_TEXTURE_3D : GL_TEXTURE_2D;
     makeTexture(*t);
+    for (unsigned l = 0; l < t->levels; ++l)
+        t->bytes += std::size_t(std::max(1u, w >> l)) * std::max(1u, h >> l) * (kind == 4 ? std::max(1u, t->depth >> l) : 1u) * t->gl.bytes;
+    if (kind == 5) t->bytes *= 6;
+    gTextureBytes += t->bytes;
+    memoryNote();
     return t;
 }
 void destroyTexture(Texture* t)
 {
     if (!t) return;
+    gTextureBytes -= t->bytes;
+    for (auto& b : t->blocks) gBlockBytes -= b.second.size();
     if (t->id) { forgetTexture(gFrame, t->id); glDeleteTextures(1, &t->id); }
     delete t;
 }
@@ -636,8 +677,10 @@ static void uploadRect(Texture* t, unsigned level, unsigned slice, unsigned x, u
     std::vector<unsigned char> rows;
     for (unsigned k = 0; k < d; ++k) {
         const unsigned char* src = bytes + std::size_t(k) * image;
-        if (formatBlock(t->format) > 1) decodeBlocks(t->format, src, pitch, w, h, rows);
-        else {
+        if (formatBlock(t->format) > 1) {
+            decodeBlocks(t->format, src, pitch, w, h, rows);
+            if (t->gl.type == GL_UNSIGNED_SHORT_5_5_5_1) packRgb5a1(rows, std::size_t(w) * h);
+        } else {
             rows.resize(std::size_t(w) * h * t->gl.bytes);
             for (unsigned r = 0; r < h; ++r) toGlRow(t->format, t->gl, src + std::size_t(r) * pitch, &rows[std::size_t(r) * w * t->gl.bytes], w);
         }
@@ -679,7 +722,13 @@ bool transfer(Frame* f, Texture* t, unsigned level, unsigned slice, void* bytes,
     const std::size_t blockRows = (h + 3) / 4;
     const std::size_t size = d > 1 ? std::size_t(image) * (d - 1) + std::size_t(pitch) * blockRows : std::size_t(pitch) * blockRows;
     if (upload) {
-        if (blocks) t->blocks[{level, slice}].assign(p, p + size);
+        if (blocks) {
+            auto& kept = t->blocks[{level, slice}];
+            gBlockBytes -= kept.size();
+            kept.assign(p, p + size);
+            gBlockBytes += kept.size();
+            memoryNote();
+        }
         uploadRect(t, level, slice, 0, 0, w, h, d, p, pitch, image);
         return true;
     }

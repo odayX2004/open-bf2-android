@@ -11,8 +11,11 @@ tools/build_android_deps.sh
 [ -d out/deps/dxvk ] || { mkdir -p out/deps/dxvk && tar -xzf deps/dxvk-native-3.1.1-steamrt-sniper.tar.gz -C out/deps/dxvk; }
 # the signing key and Gradle's downloads persist between builds (out/ is not committed)
 mkdir -p out/android/dotandroid out/android/gradle-home
+# the build's name in the launcher and the log: UTC date and commit (+ when the tree has changes)
+BUILD_NAME="$(date -u +%Y%m%d-%H%M) $(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . ':!OpenBF2.apk' || echo +)"
+BUILD_CODE=$(( ($(date -u +%s) - $(date -u -d 2026-01-01 +%s)) / 60 ))
 "$ENGINE" run --rm -v "$PWD":/w:z -v "$PWD/out/android/dotandroid":/root/.android:z \
-    -v "$PWD/out/android/gradle-home":/root/.gradle:z -w /w -e STAGE="${1:-apk}" bf2-android-build bash -c '
+    -v "$PWD/out/android/gradle-home":/root/.gradle:z -w /w -e STAGE="${1:-apk}" -e BUILD_NAME="$BUILD_NAME" -e BUILD_CODE="$BUILD_CODE" bf2-android-build bash -c '
   set -e
   J=$(nproc); API=28
   TC=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake
@@ -42,7 +45,7 @@ mkdir -p out/android/dotandroid out/android/gradle-home
     cp "$lib" $S/; $STRIP --strip-unneeded -o $L/$(basename "$lib") "$lib"
   done
   ls -la $L
-  gradle -p /w/android assembleRelease --no-daemon -q 2>&1 | grep -v "^$" | tail -20
+  gradle -p /w/android assembleRelease --no-daemon -q -PbuildName="$BUILD_NAME" -PbuildCode="$BUILD_CODE" 2>&1 | grep -v "^$" | tail -20
   cp /w/android/app/build/outputs/apk/release/app-release.apk /w/out/android/OpenBF2.apk'
 [ "${1:-}" = native ] && exit 0
 ls -la out/android/OpenBF2.apk

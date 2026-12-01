@@ -10,8 +10,9 @@ android {
         applicationId 'io.github.sami16kazah.openbf2'
         minSdk 28
         targetSdk 34
-        versionCode 1
-        versionName '0.1'
+        // tools/build_apk.sh: minutes since 2026 (each build installs over the last) and "date commit"
+        versionCode((project.findProperty('buildCode') ?: '1') as int)
+        versionName(project.findProperty('buildName') ?: 'dev')
         ndk {
             abiFilters 'arm64-v8a'
         }

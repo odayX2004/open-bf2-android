@@ -45,6 +45,15 @@ public class SetupActivity extends Activity {
         return new File(a.getExternalFilesDir(null), "game");
     }
 
+    /** The build (date and commit, from tools/build_apk.sh): which APK a log came from. */
+    static String buildName(Activity a) {
+        try {
+            return a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -127,6 +136,11 @@ public class SetupActivity extends Activity {
         title.setTextColor(Color.rgb(200, 160, 64));
         title.setGravity(Gravity.CENTER);
         root.addView(title);
+        TextView build = new TextView(this);
+        build.setText("build " + buildName(this));
+        build.setTextColor(Color.GRAY);
+        build.setGravity(Gravity.CENTER);
+        root.addView(build);
         TextView hint = new TextView(this);
         hint.setText("Bots fight in Singleplayer and in Multiplayer > Create Game (LAN or internet) with game "
                 + "mode Co-op, at 16, 32 or 64 players on every map. Many bots slow the phone down.");
@@ -182,10 +196,30 @@ public class SetupActivity extends Activity {
         final File introMark = new File(game, ".play-intros");
         intros.setChecked(introMark.exists());       // off by default
         root.addView(intros);
+        // graphics quality: texture size decides whether a large map fits in the phone's memory
+        TextView graphicsLabel = new TextView(this);
+        graphicsLabel.setTextColor(Color.WHITE);
+        graphicsLabel.setPadding(0, 16, 0, 0);
+        graphicsLabel.setText("Graphics (Medium loads textures at half size; High needs a lot of memory on big maps)");
+        root.addView(graphicsLabel);
+        final RadioGroup graphics = new RadioGroup(this);
+        graphics.setOrientation(RadioGroup.HORIZONTAL);
+        final int graphicsNow = Graphics.current(game);
+        for (int i = 0; i < Graphics.NAMES.length; i++) {
+            RadioButton r = new RadioButton(this);
+            r.setId(200 + i);
+            r.setText(Graphics.NAMES[i]);
+            r.setTextColor(Color.WHITE);
+            r.setChecked(i == graphicsNow);
+            graphics.addView(r);
+        }
+        root.addView(graphics);
         Button play = new Button(this);
         play.setText("Play");
         play.setOnClickListener(v -> {
             BotSettings.apply(game, values[0], values[1]);
+            int quality = graphics.getCheckedRadioButtonId() - 200;
+            Graphics.set(game, quality >= 0 && quality < Graphics.NAMES.length ? quality : Graphics.DEFAULT);
             int picked = mods.getCheckedRadioButtonId() - 100;
             GameActivity.setMod(game, picked >= 0 && picked < choices.length ? choices[picked][0] : "bf2");
             Unlocks.set(game, unlocks.isChecked());
