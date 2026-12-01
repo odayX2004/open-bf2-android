@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <set>
 #include <string>
@@ -56,6 +57,19 @@ static void glCheck(const char* where)
 {
     if (!traceGl()) return;
     for (GLenum e = glGetError(); e != GL_NO_ERROR; e = glGetError()) glesLog("GL error 0x%04x after %s", unsigned(e), where);
+}
+// Errors the driver raised since the last check, in the log without BF2_GLES_TRACE: a phone's log is
+// often the only report (out of memory on a texture shows as a missing texture). At most 64 lines.
+static void glReport(const char* where)
+{
+    static unsigned reported = 0;
+    for (GLenum e = glGetError(); e != GL_NO_ERROR; e = glGetError())
+        if (reported < 64) {
+            ++reported;
+            glesLog("GL error 0x%04x (%s) after %s%s", unsigned(e), e == GL_OUT_OF_MEMORY ? "out of memory" : e == GL_INVALID_OPERATION ? "invalid operation"
+                    : e == GL_INVALID_VALUE ? "invalid value" : e == GL_INVALID_ENUM ? "invalid enum" : "other", where,
+                    reported == 64 ? " (no more GL errors are logged)" : "");
+        }
 }
 
 // ------------------------------------------------------------------------------------------ formats
@@ -379,6 +393,7 @@ struct Program {
 struct Occlusion {
     Frame* frame = nullptr;
     std::vector<GLuint> queries;
+    unsigned long issued = 0; // Frame::frames when the first query of this run began
 };
 struct Linked {
     GLuint program = 0;
@@ -399,6 +414,9 @@ struct Frame {
     std::map<std::string, GLuint> samplers;
     Occlusion* counting = nullptr;
     unsigned long frames = 0;
+    // event-query fences (submitFence), oldest first; ids at or below fenceDone have signalled
+    std::deque<std::pair<std::uint64_t, GLsync>> fences;
+    std::uint64_t fenceSerial = 0, fenceDone = 0;
 };
 static Frame* gFrame = nullptr; // the one device frame; textures and programs carry no frame pointer
 
@@ -461,6 +479,7 @@ static void forgetTexture(Frame* f, GLuint id)
 // ------------------------------------------------------------------------------------------ textures
 static void makeTexture(Texture& t)
 {
+    glReport("the calls before a texture's storage");
     glGenTextures(1, &t.id);
     glBindTexture(t.target, t.id);
     if (t.target == GL_TEXTURE_3D)
@@ -471,7 +490,9 @@ static void makeTexture(Texture& t)
     glTexParameteri(t.target, GL_TEXTURE_SWIZZLE_B, t.gl.swizzle[2]);
     glTexParameteri(t.target, GL_TEXTURE_SWIZZLE_A, t.gl.swizzle[3]);
     glTexParameteri(t.target, GL_TEXTURE_MAX_LEVEL, GLint(t.levels) - 1);
-    glCheck("texture storage");
+    if (GLenum e = glGetError(); e != GL_NO_ERROR)
+        glesLog("texture storage %ux%ux%u, %u levels, format %u: GL error 0x%04x%s (the texture stays empty)", t.width, t.height, t.depth,
+                t.levels, t.format, unsigned(e), e == GL_OUT_OF_MEMORY ? " out of memory" : "");
 }
 // D3D9: a windowed back buffer of width or height 0 takes the window's client size.
 static void windowSize(Frame* f)
@@ -568,8 +589,27 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
     f->unbound[2] = unboundTexture(GL_TEXTURE_3D);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    // D3D9 starts with D3DRS_DITHERENABLE off and the device never turns it on; OpenGL ES starts with
+    // dithering on, which some drivers apply to 8-bit targets as a shimmering noise.
+    glDisable(GL_DITHER);
+    {
+        GLint size = 0, units = 0, vertexUnits = 0, combined = 0, vsVectors = 0, fsVectors = 0, varyings = 0, attribs = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &size);
+        glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &units);
+        glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &vertexUnits);
+        glGetIntegerv(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &combined);
+        glGetIntegerv(GL_MAX_VERTEX_UNIFORM_VECTORS, &vsVectors);
+        glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_VECTORS, &fsVectors);
+        glGetIntegerv(GL_MAX_VARYING_VECTORS, &varyings);
+        glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &attribs);
+        glesLog("limits: texture %d, units %d fragment / %d vertex / %d combined, uniform vectors %d vertex / %d fragment, varyings %d, attributes %d",
+                size, units, vertexUnits, combined, vsVectors, fsVectors, varyings, attribs);
+        GLint hp[2] = {}, precision = 0;
+        glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_HIGH_FLOAT, hp, &precision);
+        glesLog("fragment highp float: range 2^%d, precision 2^-%d", hp[1], precision);
+    }
     backTargets(f);
-    glCheck("createFrame");
+    glReport("createFrame");
     return f;
 }
 void destroyFrame(Frame* f)
@@ -578,6 +618,7 @@ void destroyFrame(Frame* f)
     for (auto& e : f->programs) if (e.second.program) glDeleteProgram(e.second.program);
     for (auto& e : f->fbos) glDeleteFramebuffers(1, &e.second);
     for (auto& e : f->samplers) glDeleteSamplers(1, &e.second);
+    for (auto& e : f->fences) glDeleteSync(e.second);
     for (Texture* t : {&f->color, &f->depthTex}) if (t->id) glDeleteTextures(1, &t->id);
     if (gFrame == f) gFrame = nullptr;
     if (f->context) SDL_GL_DestroyContext(f->context);
@@ -660,7 +701,7 @@ PresentResult present(Frame* f, void* window, bool)
     glClear(GL_COLOR_BUFFER_BIT);
     glBlitFramebuffer(0, 0, GLint(f->width), GLint(f->height), dx, dy + dh, dx + dw, dy, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     SDL_GL_SwapWindow(target);
-    glCheck("present");
+    glReport("the frame's draws");
     ++f->frames;
     return PresentResult::ok;
 }
@@ -834,9 +875,48 @@ bool resample(unsigned f, const void* src, unsigned sw, unsigned sh, unsigned sp
         }
     return true;
 }
-bool waitIdle(Frame*) { glFinish(); return true; }
-std::uint64_t submitFence(Frame* f) { glFlush(); return f->frames + 1; }
-bool fenceReached(Frame*, std::uint64_t) { glFinish(); return true; }
+// The device waits before a buffer lock that may overwrite data in use (Resources.inc) and before
+// ProcessVertices reads buffers (FixedFunctionDraw.inc). Here every buffer is a CPU copy that a draw
+// hands to OpenGL with glBufferData, which copies it, so no draw ever reads the copy being written:
+// nothing to wait for. A glFinish here stalled the GPU on every such lock and, on a tiled GPU, split
+// the frame's render passes.
+bool waitIdle(Frame*) { return true; }
+// Event queries (the renderer's frame throttle, QueryManager queryWaitDone) poll a GPU fence. Waiting
+// for the whole GPU on each poll (glFinish) ran CPU and GPU one after the other every frame.
+std::uint64_t submitFence(Frame* f)
+{
+    GLsync sync = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    glFlush();
+    const std::uint64_t id = ++f->fenceSerial;
+    if (!sync) { f->fenceDone = id; return id; }
+    f->fences.emplace_back(id, sync);
+    // a fence nobody polls (a released query) is retired once 32 newer ones exist
+    while (f->fences.size() > 32) {
+        glDeleteSync(f->fences.front().second);
+        f->fenceDone = std::max(f->fenceDone, f->fences.front().first);
+        f->fences.pop_front();
+    }
+    return id;
+}
+bool fenceReached(Frame* f, std::uint64_t fence)
+{
+    if (fence <= f->fenceDone) return true;
+    // fences signal in order: the first one at or past `fence` decides
+    for (auto it = f->fences.begin(); it != f->fences.end(); ++it) {
+        if (it->first < fence) continue;
+        const GLenum r = glClientWaitSync(it->second, GL_SYNC_FLUSH_COMMANDS_BIT, 2000000); // up to 2 ms, then S_FALSE
+        if (r == GL_TIMEOUT_EXPIRED) return false;
+        if (r == GL_WAIT_FAILED) glFinish();
+        const std::uint64_t done = it->first;
+        while (!f->fences.empty() && f->fences.front().first <= done) {
+            glDeleteSync(f->fences.front().second);
+            f->fences.pop_front();
+        }
+        f->fenceDone = std::max(f->fenceDone, done);
+        return true;
+    }
+    return true;
+}
 
 // ------------------------------------------------------------------------------------------ buffers
 Buffer* createBuffer(Frame*, unsigned length)
@@ -1175,6 +1255,12 @@ int occlusionResult(Frame* f, Occlusion* o, bool flush, std::uint64_t& samples)
 {
     if (f->counting == o) stopCounting(f);
     samples = 0;
+    // The renderer stamps a result with the frame it reads it in, not the frame it measured
+    // (Geom/SkyDome.cpp queryReadOcclusionResult), and culls terrain patches that report nothing
+    // (QuadPatch.cpp TerrainCuller::filterOccluded). A tiled GPU answers two or three frames late, so
+    // a patch hidden then would be culled now as it comes into view: terrain near the player blinks
+    // out while walking and turning. A result older than the last frame counts as visible.
+    const bool stale = !o->queries.empty() && f->frames > o->issued + 1;
     for (GLuint q : o->queries) {
         GLuint ready = 0;
         glGetQueryObjectuiv(q, GL_QUERY_RESULT_AVAILABLE, &ready);
@@ -1188,6 +1274,7 @@ int occlusionResult(Frame* f, Occlusion* o, bool flush, std::uint64_t& samples)
         glGetQueryObjectuiv(q, GL_QUERY_RESULT, &any);
         if (any) samples += 4096;
     }
+    if (stale && !samples) samples = 4096;
     return 1;
 }
 
@@ -1207,6 +1294,7 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
         if (c.occlusion) {
             GLuint q = 0;
             glGenQueries(1, &q);
+            if (c.occlusion->queries.empty()) c.occlusion->issued = f->frames;
             c.occlusion->queries.push_back(q);
             glBeginQuery(GL_ANY_SAMPLES_PASSED, q);
             f->counting = c.occlusion;

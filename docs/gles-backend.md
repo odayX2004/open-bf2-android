@@ -59,6 +59,23 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
 - ps_1_4 reads `ps_tN` without declaring it: declared as the `io_5_N` input; ps_1_1-1_3 dependent reads
   alias the writable `ps_tN` copy to the input: the alias is dropped.
 
+## Phone GPUs (Mali) - what differs from Mesa on the PC
+
+- Precision: MojoShader writes `precision mediump int` and leaves samplers at GLSL ES's default `lowp`.
+  Mali runs both at 16 bits (Mesa ignores precision), so float textures (shadow-map depths, glow
+  targets) came back at half precision. `GlslPatch.inc` puts float, int and every sampler type at
+  `highp` in both stages, and writes `gl_PointSize` (undefined otherwise).
+- No full GPU waits: the device's `waitIdle` (buffer locks without DISCARD/NOOVERWRITE, ProcessVertices)
+  waits for nothing here, because buffers are CPU copies handed over with `glBufferData`; event queries
+  (the renderer's frame throttle) poll a `glFenceSync`. Both were `glFinish`, which ran CPU and GPU in
+  turn every frame and split a tiled GPU's render passes.
+- Occlusion: the renderer stamps a result with the frame it reads it in and culls terrain patches that
+  report nothing. Results that arrive more than a frame late count as visible, so terrain coming into
+  view is never culled from an old answer.
+- Dithering is off (D3D9's default).
+- The log names what the driver refused or ran out of: GL errors (at most 64), texture storage
+  failures, the GPU limits and the fragment shader's float precision at start.
+
 ## Status
 
 - [x] Baseline DXVK client on the PC with the player's data (menu, Gulf of Oman with bots)

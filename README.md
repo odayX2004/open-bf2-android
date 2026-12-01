@@ -24,8 +24,22 @@ Status: work in progress. No APK yet. Progress is tracked in [docs/gles-backend.
   default) loads them at half size, a quarter of the memory, which big maps need on a phone.
 - Singleplayer lists every map at 16/32/64 where the map has bot navigation data (all but Kubra Dam,
   Wake Island 2007, Operation Blue Pearl, Iron Gator and Leviathan, which shipped without it).
-- Touch controls while playing (stick, look, fire/aim/jump/crouch/prone/reload/vehicle/weapon buttons);
-  touch is the mouse in the menus; a KEYS button opens the keyboard.
+- Touch controls that follow what you are doing:
+  - on foot: move stick (sprint when pushed all the way), drag to look, FIRE (drag it to aim while
+    firing), AIM, JUMP, CROUCH (stays down until pressed again), PRONE, RELOAD, USE, NEXT weapon, CHUTE;
+  - land vehicles and boats: drive stick, drag to aim the turret, FIRE, ALT fire, SMOKE, BOOST, CAM, WPN,
+    EXIT, seats S1-S3;
+  - jets and helicopters: the stick is throttle and rudder, the right side is a flight stick (holding it
+    keeps pitching and rolling; FIRE and ALT steer too), THR locks the throttle, FLARES, BOOST, LOOK,
+    CAM, EJECT;
+  - squad and commander: COMMO and SQUAD open the commo roses (drag the button to choose), CMDR opens
+    the commander screen, CHAT; MORE opens the rest (weapon slots 1-9, seats F1-F8, create squad,
+    accept/decline, all/team/squad chat, 3D map, drop kit, console);
+  - the spawn screen, the commander screen and the other in-game screens: tap where you want to click;
+    R-CLICK makes the next tap a right click (commander orders), ZOOM +/- zoom the map;
+  - menus: touch is the mouse; KEYS opens the keyboard.
+  The launcher sets look and flight stick speed, button size and visibility, the crouch toggle, the
+  flight stick direction and vibration.
 - Voice chat plays other players but does not record: the app has no microphone permission.
 - Log for bug reports: Android/data/io.github.sami16kazah.openbf2/files/openbf2.log
 

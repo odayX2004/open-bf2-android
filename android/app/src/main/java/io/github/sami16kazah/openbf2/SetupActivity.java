@@ -214,9 +214,28 @@ public class SetupActivity extends Activity {
             graphics.addView(r);
         }
         root.addView(graphics);
+        // touch controls (FpsPad)
+        final TouchSettings touch = TouchSettings.load(this);
+        TextView touchLabel = new TextView(this);
+        touchLabel.setTextColor(Color.rgb(200, 160, 64));
+        touchLabel.setPadding(0, 24, 0, 0);
+        touchLabel.setText("Touch controls (the buttons change on foot, in vehicles and in aircraft; MORE opens the "
+                + "rest of the keys; CMDR opens the commander screen, R-CLICK there gives orders)");
+        root.addView(touchLabel);
+        slider(root, "Look speed (%)", 25, 300, touch.look, v -> touch.look = v);
+        slider(root, "Flight stick speed, jets and helicopters (%)", 25, 300, touch.flight, v -> touch.flight = v);
+        slider(root, "Button size (%)", 70, 150, touch.size, v -> touch.size = v);
+        slider(root, "Button visibility (%)", 30, 150, touch.opacity, v -> touch.opacity = v);
+        final CheckBox crouchToggle = check(root, "CROUCH stays down until pressed again", touch.crouchToggle);
+        final CheckBox invertFlight = check(root, "Flight stick: push up for nose up (off: push up for nose down)", touch.invertFlight);
+        final CheckBox haptics = check(root, "Vibrate on button press", touch.haptics);
         Button play = new Button(this);
         play.setText("Play");
         play.setOnClickListener(v -> {
+            touch.crouchToggle = crouchToggle.isChecked();
+            touch.invertFlight = invertFlight.isChecked();
+            touch.haptics = haptics.isChecked();
+            touch.save(this);
             BotSettings.apply(game, values[0], values[1]);
             int quality = graphics.getCheckedRadioButtonId() - 200;
             Graphics.set(game, quality >= 0 && quality < Graphics.NAMES.length ? quality : Graphics.DEFAULT);
@@ -242,6 +261,38 @@ public class SetupActivity extends Activity {
         scroll.setBackgroundColor(Color.rgb(20, 24, 20));
         scroll.addView(root);
         setContentView(scroll);
+    }
+
+    private interface IntSink { void set(int value); }
+
+    /** A labelled slider from min to max showing its value. */
+    private void slider(LinearLayout root, final String name, final int min, int max, int value, final IntSink sink) {
+        final TextView label = new TextView(this);
+        label.setTextColor(Color.WHITE);
+        value = Math.max(min, Math.min(max, value));
+        label.setText(name + ": " + value);
+        root.addView(label);
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(max - min);
+        bar.setProgress(value - min);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int p, boolean user) {
+                sink.set(p + min);
+                label.setText(name + ": " + (p + min));
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) {}
+            @Override public void onStopTrackingTouch(SeekBar b) {}
+        });
+        root.addView(bar);
+    }
+
+    private CheckBox check(LinearLayout root, String text, boolean checked) {
+        CheckBox box = new CheckBox(this);
+        box.setText(text);
+        box.setTextColor(Color.WHITE);
+        box.setChecked(checked);
+        root.addView(box);
+        return box;
     }
 
     /** "name value" lines of a BF2 .con file. */

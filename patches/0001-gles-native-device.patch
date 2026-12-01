@@ -228,6 +228,96 @@ index d63539f7..f6499eb4 100644
      std::fprintf(stderr, "[CHOSEN, not recovered] VideoSettings::detectVideoOptionScheme: renderer "
                           "autodetect %d, answering High (2)\n", detected);
      return 2;
+diff --git a/Code/BF2/IO/Input/InputManager.cpp b/Code/BF2/IO/Input/InputManager.cpp
+index ecbda348..e8e8cc00 100644
+--- a/Code/BF2/IO/Input/InputManager.cpp
++++ b/Code/BF2/IO/Input/InputManager.cpp
+@@ -6,6 +6,8 @@
+ #include "../../Core/Debug.h"              // the three constructor failure paths
+ 
+ #include <cstring>                         // memset - the constructor's explicit zero-fill
++#include <atomic>                          // [CHOSEN, not recovered] Android port: bf2AndroidPlayerControlMap
++#include <cstdio>
+ 
+ namespace dice {
+ namespace hfe {
+@@ -393,9 +395,24 @@ bool InputManager::setGameControlMap(std::string name)
+     return map != 0;
+ }
+ 
++// [CHOSEN, not recovered] Android port: the touch controls (android/app FpsPad) lay their buttons out
++// for the selected player control map - on foot, land/sea vehicle, jet, helicopter. The Java side
++// polls it from the UI thread through bf2AndroidPlayerControlMap (android/jni/AndroidJni.cpp).
++namespace {
++std::atomic<int> g_androidControlMap{0};
++}
++extern "C" int bf2AndroidPlayerControlMap() { return g_androidControlMap.load(std::memory_order_relaxed); }
++
+ // Selects and activates the named player control map, applying its tuning. Returns whether it exists.
+ bool InputManager::setPlayerControlMap(std::string name)
+ {
++    {
++        // 0 on foot (and the default map), 1 land, 2 jet, 3 helicopter, 4 sea
++        const int kind = name == "LandPlayerInputControlMap" ? 1 : name == "AirPlayerInputControlMap" ? 2
++                       : name == "HelicopterPlayerInputControlMap" ? 3 : name == "SeaPlayerInputControlMap" ? 4 : 0;
++        if (g_androidControlMap.exchange(kind, std::memory_order_relaxed) != kind)
++            std::fprintf(stderr, "[input] player control map %s\n", name.c_str());
++    }
+     IControlMap* map = mapManager()->getControlMap(name);   // +0x18
+     m_playerControlMap = map;
+     mapManager()->setActive(map);                           // 0x84A05B6, slot +0x30 - see above
+diff --git a/Code/BF2/Menu/BF2HudManagerInput.cpp b/Code/BF2/Menu/BF2HudManagerInput.cpp
+index bdfe0de1..268aeda7 100644
+--- a/Code/BF2/Menu/BF2HudManagerInput.cpp
++++ b/Code/BF2/Menu/BF2HudManagerInput.cpp
+@@ -10,7 +10,25 @@
+ #include "../External/BFMeme/Pointer.h"
+ #include "../External/BFMeme/Style.h"
+ #include "../IO/Input/Input.h"
++#include <atomic>
+ namespace dice { namespace hfe { namespace io { extern IBase* inputDeviceManager; } } }
++
++// [CHOSEN, not recovered] Android port: touch on the in-game HUD screens (spawn screen, maps, commander
++// screen). Retail moves the HUD pointer by relative mouse motion only; the touch controls
++// (android/app FpsPad, android/jni/AndroidJni.cpp) read whether the pointer is up and in which HUD
++// mode, and place it where the finger touches before they click.
++namespace {
++std::atomic<int> g_androidHud{-1};             // -1 pointer off, else the HUD mode
++std::atomic<bool> g_androidTarget{false};
++std::atomic<float> g_androidTargetX{0.5f}, g_androidTargetY{0.5f};
++}
++extern "C" int bf2AndroidHudPointer() { return g_androidHud.load(std::memory_order_relaxed); }
++extern "C" void bf2AndroidPlaceHudPointer(float x, float y)
++{
++    g_androidTargetX.store(x, std::memory_order_relaxed);
++    g_androidTargetY.store(y, std::memory_order_relaxed);
++    g_androidTarget.store(true, std::memory_order_release);
++}
+ namespace dice { namespace hfe { namespace hud {
+ namespace {
+ float centeredInputOrigin(float origin, float dimension)
+@@ -152,6 +170,8 @@ void BF2HudManager::handleGameInput(float /*delta*/, io::GameInput& input)
+     if (!ref2System) return;
+     ref2System->refreshHudLayout();
+     ref2System->setInput(input, 0);
++    // [CHOSEN, not recovered] Android port: see bf2AndroidHudPointer above.
++    g_androidHud.store(isPointerEnabled() ? getMode() : -1, std::memory_order_relaxed);
+     if (!m_field258) return;
+     int sensitivity = m_field180;
+     const float y = (input.mappingFlags & 0x200000u) ? input.inputs[21] : 0.0f;
+@@ -176,6 +196,12 @@ void BF2HudManager::handleGameInput(float /*delta*/, io::GameInput& input)
+         sensitivity = m_field17c;
+     }
+     float* position = ref2System->getPointerPosition();
++    // [CHOSEN, not recovered] Android port: a touch places the pointer (0..1 of the screen; the HUD
++    // spans the whole screen, centred, widescreen::width by 600 units).
++    if (g_androidTarget.exchange(false, std::memory_order_acquire)) {
++        position[0] = (g_androidTargetX.load(std::memory_order_relaxed) - 0.5f) * widescreen::width(ref2System);
++        position[1] = (g_androidTargetY.load(std::memory_order_relaxed) - 0.5f) * 600.0f;
++    }
+     const bool absolute = static_cast<io::IInputDeviceManager*>(io::inputDeviceManager)
+             ->getInputDevice(io::IDFFalcon)
+         && static_cast<io::IInputDeviceManager*>(io::inputDeviceManager)
 diff --git a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp b/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp
 index a7260387..1683c1c1 100644
 --- a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp

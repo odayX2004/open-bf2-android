@@ -94,6 +94,29 @@ JNIEXPORT jint JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativeInG
     return window && SDL_GetWindowRelativeMouseMode(window) ? 1 : 0;
 }
 
+// The player control map the engine selected last (IO/Input/InputManager.cpp, Android port): 0 on foot,
+// 1 land vehicle, 2 jet, 3 helicopter, 4 boat. The touch controls lay their buttons out for it.
+int bf2AndroidPlayerControlMap();
+JNIEXPORT jint JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativeControlMap(JNIEnv*, jclass)
+{
+    return bf2AndroidPlayerControlMap();
+}
+
+// The in-game HUD pointer (Menu/BF2HudManagerInput.cpp, Android port): -1 when it is off, else the HUD
+// mode it is up in (1 spawn screen, 15 commander screen, 3-8/30/31 the commo roses, ...).
+int bf2AndroidHudPointer();
+void bf2AndroidPlaceHudPointer(float x, float y);
+JNIEXPORT jint JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativeHudPointer(JNIEnv*, jclass)
+{
+    return bf2AndroidHudPointer();
+}
+
+// Places the HUD pointer at a point of the screen (0..1 across and down) on the next game frame.
+JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativePlaceHudPointer(JNIEnv*, jclass, jfloat x, jfloat y)
+{
+    bf2AndroidPlaceHudPointer(x, y);
+}
+
 // A line from the Java shell in the log (the build, the phone's memory, how the previous run ended).
 JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativeLog(JNIEnv* env, jclass, jstring line)
 {

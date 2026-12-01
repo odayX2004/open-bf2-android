@@ -25,6 +25,12 @@ public class GameActivity extends SDLActivity {
     private static native boolean nativeSetGameDir(String dir, String log);
     /** 1 while the game holds the mouse (playing), 0 in menus. */
     private static native int nativeInGame();
+    /** The player control map: 0 on foot, 1 land vehicle, 2 jet, 3 helicopter, 4 boat. */
+    private static native int nativeControlMap();
+    /** The in-game HUD pointer: -1 off, else the HUD mode it is up in (1 spawn screen, 15 commander...). */
+    private static native int nativeHudPointer();
+    /** Places the HUD pointer at a point of the screen, 0..1 across and down. */
+    private static native void nativePlaceHudPointer(float x, float y);
     /** A line in the game's log. */
     private static native void nativeLog(String line);
 
@@ -145,14 +151,20 @@ public class GameActivity extends SDLActivity {
 
     private final Runnable poll = new Runnable() {
         @Override public void run() {
-            int inGame;
+            int inGame, map, hud;
             try {
                 inGame = nativeInGame();
+                map = nativeControlMap();
+                hud = nativeHudPointer();
             } catch (UnsatisfiedLinkError e) {
                 inGame = 0;
+                map = 0;
+                hud = -1;
             }
+            pad.setControlMap(map);
+            pad.setHud(hud);
             pad.setPlaying(inGame != 0);
-            ui.postDelayed(this, 150);
+            ui.postDelayed(this, 100);
         }
     };
 
@@ -193,6 +205,12 @@ public class GameActivity extends SDLActivity {
         }
     }
 
+    static void placeHudPointer(float x, float y) {
+        try {
+            nativePlaceHudPointer(x, y);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
     static void keyDown(int code) { onNativeKeyDown(code); }
     static void keyUp(int code) { onNativeKeyUp(code); }
     static void mouse(int button, int action, float x, float y, boolean relative) {

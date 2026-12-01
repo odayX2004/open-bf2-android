@@ -7,9 +7,22 @@
 //    it, so a sample at v = 0 reads the top) and D3D's 0..w clip depth moved to OpenGL's -w..w. Inputs
 //    flagged in bf2_bgra (D3DDECLTYPE_D3DCOLOR, bytes B,G,R,A) are read with red and blue swapped.
 //    Below vs_3_0 the colour outputs are saturated, as D3D9 clamps oD0/oD1. gl_Position is invariant.
+//    gl_PointSize is written (OpenGL ES leaves the size of a point undefined otherwise; D3D9's is 1).
 //  - fragment: high float precision (Mali's mediump is 16-bit), the fog variant and D3DRS_ALPHATEST* as a
 //    discard on the 8-bit colour-0 alpha (bf2_alpha = {func, ref}), as the Metal version does.
+//  - both: high int and sampler precision. MojoShader declares `precision mediump int` and leaves
+//    samplers at GLSL ES's default lowp, which on Mali returns 16-bit texels: float textures (the
+//    shadow-map depths, the glow targets) lost their precision there.
 namespace glslpatch {
+// Every int and sampler type at high precision (see above), inserted after the float precision line.
+inline void highPrecision(std::string& s) {
+    for (std::size_t at = s.find("precision mediump int;"); at != std::string::npos; at = s.find("precision mediump int;", at))
+        s.replace(at, std::strlen("precision mediump int;"), "precision highp int;");
+    const std::size_t prec = s.find("precision highp float;");
+    if (prec == std::string::npos) return;
+    s.insert(prec + std::strlen("precision highp float;"),
+             "\nprecision highp int;\nprecision highp sampler2D;\nprecision highp samplerCube;\nprecision highp sampler3D;");
+}
 inline bool startsWithAt(const std::string& s, std::size_t at, const char* t) { return s.compare(at, std::strlen(t), t) == 0; }
 // The position just after "void main()\n{" and the position of main's closing brace.
 inline bool mainBody(const std::string& s, std::size_t& open, std::size_t& close) {
@@ -148,7 +161,8 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
         std::string tail = fogTail +
             "\tgl_Position.xy = gl_Position.xy * bf2_fixup.zw + bf2_fixup.xy * gl_Position.w;\n"
             "\tgl_Position.y = -gl_Position.y;\n"
-            "\tgl_Position.z = gl_Position.z * 2.0 - gl_Position.w;\n";
+            "\tgl_Position.z = gl_Position.z * 2.0 - gl_Position.w;\n"
+            "\tgl_PointSize = 1.0;\n";
         if (clampColors) for (const char* c : {"io_10_0", "io_10_1"})
             if (declared(s, c)) tail += std::string("\t") + c + " = clamp(" + c + ", 0.0, 1.0);\n";
         s.insert(close, tail);
@@ -157,6 +171,7 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
         if (prec == std::string::npos) { error = "no vertex precision line"; return false; }
         s.insert(prec + std::strlen("precision highp float;"),
                  "\ninvariant gl_Position;\nuniform highp vec4 bf2_fixup;\nuniform highp int bf2_bgra;");
+        highPrecision(s);
         out = s;
         return true;
     }
@@ -236,6 +251,7 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
     const std::size_t prec = s.find("precision highp float;");
     if (prec == std::string::npos) { error = "no fragment precision line"; return false; }
     s.insert(prec + std::strlen("precision highp float;"), extra);
+    highPrecision(s);
     out = s;
     return true;
 }
