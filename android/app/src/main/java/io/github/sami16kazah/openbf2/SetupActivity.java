@@ -23,6 +23,8 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * First-start screen. The game data is not part of the APK: the player picks the folder of their own
@@ -32,6 +34,8 @@ import java.nio.charset.StandardCharsets;
  */
 public class SetupActivity extends Activity {
     private static final int PICK_FOLDER = 1;
+    private static final int PICK_MAPS = 2;
+    private static final String MAPS_LABEL = "Add maps (a folder of map folders, e.g. a 64-player singleplayer pack)";
     /** What OpenBF2 reads from an installation: folders, then single files (optional ones may be missing). */
     private static final String[] NEEDED_DIRS = {"mods", "python"};
     private static final String[] OPTIONAL_DIRS = {"Settings"};
@@ -40,6 +44,11 @@ public class SetupActivity extends Activity {
     private TextView status;
     private Button pick;
     private File game;
+    /** The launcher's buttons, disabled while maps are updated or added. */
+    private Button playButton, againButton, mapsButton;
+    /** Where and under which label a copy reports its progress (the setup text, or the Add maps button). */
+    private volatile TextView copyView;
+    private volatile String copyLabel = "Copying game files...";
 
     static File gameDir(Activity a) {
         return new File(a.getExternalFilesDir(null), "game");
@@ -88,6 +97,7 @@ public class SetupActivity extends Activity {
         status.setGravity(Gravity.CENTER);
         status.setPadding(0, 32, 0, 32);
         root.addView(status);
+        copyView = status;
 
         pick = new Button(this);
         pick.setText("Choose Battlefield 2 folder");
@@ -274,9 +284,15 @@ public class SetupActivity extends Activity {
             recreate();
         });
         root.addView(again);
+        Button maps = new Button(this);
+        maps.setText(MAPS_LABEL);
+        maps.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_MAPS));
+        root.addView(maps);
+        playButton = play;
+        againButton = again;
+        mapsButton = maps;
         if (mapsPending) {
-            play.setEnabled(false);
-            again.setEnabled(false);
+            setLauncherEnabled(false);
             play.setText("Updating the maps for bots...");
             new Thread(() -> {
                 try {
@@ -285,8 +301,7 @@ public class SetupActivity extends Activity {
                 }
                 runOnUiThread(() -> {
                     play.setText("Play");
-                    play.setEnabled(true);
-                    again.setEnabled(true);
+                    setLauncherEnabled(true);
                 });
             }).start();
         }
@@ -389,9 +404,114 @@ public class SetupActivity extends Activity {
         }
     }
 
+    private void setLauncherEnabled(boolean enabled) {
+        for (Button b : new Button[] {playButton, againButton, mapsButton})
+            if (b != null) b.setEnabled(enabled);
+    }
+
+    /**
+     * Copies the maps of a picked folder into the game: every folder holding a server.zip, the picked folder
+     * itself or up to three folders below it (a pack's Levels folder, or a single map). A map the game already
+     * has is replaced where it is (Battlefield 2 or Special Forces), any other map goes to mods/bf2/Levels. The
+     * old map is moved away only once the new copy is complete. Each added map then gets its bot layers
+     * ({@link MapSizes#level}), which keep the 32/64-player layers a pack brings.
+     */
+    private void addMaps(Uri tree) {
+        final Button maps = mapsButton;
+        setLauncherEnabled(false);
+        maps.setText("Looking for maps...");
+        new Thread(() -> {
+            String result;
+            String current = null;
+            int added = 0;
+            try {
+                List<String[]> levels = new ArrayList<>();
+                String rootId = DocumentsContract.getTreeDocumentId(tree);
+                findLevels(tree, rootId, nameOf(rootId), 0, levels);
+                // beside mods/, on the same storage: a rename puts a finished copy in place
+                File work = new File(game, ".adding"), old = new File(game, ".replaced");
+                long[] copied = new long[1];
+                for (String[] level : levels) {
+                    current = level[1];
+                    File dest = levelTarget(current);
+                    File parent = dest.getParentFile();
+                    if (!parent.isDirectory() && !parent.mkdirs()) throw new Exception("cannot create " + parent);
+                    deleteTree(work);
+                    copyLabel = "Adding map " + (added + 1) + " of " + levels.size() + ": " + current + "...";
+                    copyView = maps;
+                    copyTree(tree, level[0], work, copied);
+                    deleteTree(old);
+                    if (dest.exists() && !dest.renameTo(old)) throw new Exception("cannot move the old " + dest);
+                    File placed = new File(parent, current);
+                    if (!work.renameTo(placed)) {
+                        old.renameTo(dest);
+                        throw new Exception("cannot move the copy to " + placed);
+                    }
+                    deleteTree(old);
+                    final String name = current;
+                    runOnUiThread(() -> maps.setText("Adding bots to " + name + "..."));
+                    try {
+                        MapSizes.level(placed);
+                    } catch (Exception e) {
+                        // the map is in place; without bot layers it still plays with people
+                    }
+                    added++;
+                }
+                result = levels.isEmpty()
+                        ? "No maps in that folder (a map is a folder with server.zip). Tap to choose another one."
+                        : "Added " + added + (added == 1 ? " map" : " maps") + ". Tap to add more.";
+            } catch (Exception e) {
+                result = "Stopped at " + current + ": " + e.getMessage() + " (" + added + " added). Tap to try again.";
+            }
+            final String text = result;
+            runOnUiThread(() -> {
+                maps.setText(text);
+                setLauncherEnabled(true);
+            });
+        }).start();
+    }
+
+    /** The maps (folders holding a server.zip) in a picked folder: the folder itself or up to three levels down. */
+    private void findLevels(Uri tree, String dirId, String dirName, int depth, List<String[]> out) {
+        String[][] kids = list(tree, dirId);
+        for (String[] k : kids)
+            if (!isDir(k) && k[1].equalsIgnoreCase("server.zip")) {
+                out.add(new String[] {dirId, dirName});
+                return;
+            }
+        if (depth >= 3) return;
+        for (String[] k : kids)
+            if (isDir(k)) findLevels(tree, k[0], k[1], depth + 1, out);
+    }
+
+    /** The last name in a document id ("primary:Download/Levels" -> "Levels"). */
+    private static String nameOf(String docId) {
+        return docId.substring(Math.max(docId.lastIndexOf('/'), docId.lastIndexOf(':')) + 1);
+    }
+
+    /** Where a map of this name goes: the folder of the map it replaces, else a new one in mods/bf2/Levels. */
+    private File levelTarget(String name) {
+        for (String mod : new String[] {"bf2", "xpack"}) {
+            File[] levels = new File(game, "mods/" + mod + "/Levels").listFiles();
+            if (levels != null) for (File level : levels)
+                if (level.isDirectory() && level.getName().equalsIgnoreCase(name)) return level;
+        }
+        return new File(game, "mods/bf2/Levels/" + name);
+    }
+
+    private static void deleteTree(File f) {
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) deleteTree(k);
+        f.delete();
+    }
+
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == PICK_MAPS) {
+            if (res == RESULT_OK && data != null && data.getData() != null && mapsButton != null) addMaps(data.getData());
+            return;
+        }
         if (req != PICK_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;
         final Uri tree = data.getData();
         pick.setEnabled(false);
@@ -497,6 +617,8 @@ public class SetupActivity extends Activity {
         }
         final long mb = copied[0] >> 20;
         final String cur = k[1];
-        runOnUiThread(() -> status.setText("Copying game files... " + mb + " MB\n" + cur));
+        final TextView view = copyView;
+        final String label = copyLabel;
+        if (view != null) runOnUiThread(() -> view.setText(label + " " + mb + " MB\n" + cur));
     }
 }

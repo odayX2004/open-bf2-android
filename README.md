@@ -17,12 +17,15 @@ Status: work in progress. No APK yet. Progress is tracked in [docs/gles-backend.
 ## In the app
 
 - Bots in singleplayer and in co-op games you host (LAN or internet), on every map at 16, 32 and 64
-  players. BF2's navigation data for bots covers only each map's 16-player area, so 32/64-player bot
-  games play the 16-player bot layout (DICE's own AI areas) with more bots, as the community "64 player
-  SP" packs do; bots cannot move on the big conquest layouts. Community map addons that bring navigation
-  data for the whole map (64-player co-op layers, e.g. on ModDB) are kept, and singleplayer at that size
-  plays them. The layers are made on your own copy at import, and an older import is repaired at the next
-  launcher start.
+  players. BF2's own navigation data for bots covers only each map's 16-player area, so on the original
+  maps 32/64-player bot games play the 16-player area (its border included) with more bots; bots cannot
+  move on the big conquest layouts. Community map packs that bring navigation data for the whole map
+  (16/32/64-player singleplayer packs, 64-player co-op layers) give 32/64 the full map, and their own
+  32/64 layers are kept: add them with Add maps. The layers are made on your own copy at import, and an
+  older import is repaired at the next launcher start.
+- Add maps (launcher): pick a folder on the phone that holds maps (folders with a server.zip, such as a
+  pack's Levels folder). Each map replaces the one of the same name once its copy is complete, and then
+  gets its bot layers.
 - Launcher options: Battlefield 2 or Special Forces, number of bots, bot skill, all weapons unlocked,
   intro videos (off by default; the ESC button skips videos and closes menus), graphics Low / Medium /
   High. The phone's GPU has no DXT (S3TC) support, so textures are unpacked when loaded: Medium (the

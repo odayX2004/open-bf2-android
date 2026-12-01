@@ -22,6 +22,10 @@ only within one layer) remain only for levels without one.
 v10: a 32/64 bot layer that came with the level or an addon (community 64-player co-op maps bring their own
 navigation data for the whole map) is never replaced, and singleplayer at that size copies it.
 
+v11: the desc edited is Info/<level>.desc (FuShe Pass and Dalian Plant ship a second, <level>_AI.desc). A layout
+that only repeats conquest's without hand-made areas (a pack's co-op layers) gets the best bot layer in the first
+pass, and shipped objects keep their regenerated areas, so a second pass changes nothing.
+
     tools/map_sizes.py out/content
 """
 import re
@@ -30,7 +34,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-MARK = ".mapsizes-v10"
+MARK = ".mapsizes-v11"
 GENERATED = b"generated from the control points (OpenBF2 Android port)"
 SP = {"32": "sp2", "64": "sp3"}          # sp1 (16) ships with the game
 MAPTYPE = re.compile(r"<maptype([^>]*)>(.*?)</maptype>", re.S)
@@ -199,13 +203,16 @@ def level(path):
                 old_area_data = z.read(old_areas) if old_areas else None
                 # a layout without control points is an empty placeholder (Dragon Valley, Highway Tampa)
                 stub = old_object_data is not None and not has_control_points(old_object_data)
-                # what an earlier version wrote here: generated areas, or at 32/64 a copy of a 16-player
-                # layout. Anything else came with the level or an addon (a community 32/64 layer brings its
-                # own navigation data) and is kept.
-                ours = (old_area_data is not None and GENERATED in old_area_data) or \
-                    (size != "16" and old_object_data is not None and copy_of16(z, names, old_object_data))
-                if old_object_data is not None and not stub and not ours:
-                    if old_area_data is not None:
+                # objects that get the best bot layer below: what an earlier version wrote here (at 32/64 a copy
+                # of a 16-player layout), or conquest's layout repeated without hand-made areas (a pack that copied
+                # conquest to co-op without areas: Morning Breeze). Any other objects came with the level or an
+                # addon (a community 32/64 layer brings its own navigation data) and are kept; generated areas
+                # beside them are what an earlier pass made for them, and are remade.
+                generated_areas = old_area_data is not None and GENERATED in old_area_data
+                our_objects = (size != "16" and old_object_data is not None and copy_of16(z, names, old_object_data)) \
+                    or (old_object_data == object_data and (old_area_data is None or generated_areas))
+                if old_object_data is not None and not stub and not our_objects:
+                    if old_area_data is not None and not generated_areas:
                         listed = True
                         continue
                     new_objects, new_areas = old_object_data, strategic_areas(old_object_data)
@@ -233,8 +240,11 @@ def level(path):
         rewrite(server, add, drop)
     info = path / "Info"
     descs = sorted(info.glob("*.desc")) if info.is_dir() else []
+    # the game reads Info/<level>.desc; some levels ship a second one beside it (FuShe Pass, Dalian Plant:
+    # <level>_AI.desc)
+    named = [d for d in descs if d.name.lower() == (path.name + ".desc").lower()]
     if sizes and descs:
-        desc(descs[0], info, sizes)
+        desc((named or descs)[0], info, sizes)
     return sorted(add)
 
 

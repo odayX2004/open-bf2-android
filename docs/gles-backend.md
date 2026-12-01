@@ -127,6 +127,18 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       on every level archive (Java and Python): 82 of 96 bot layers copy a hand-made 16-player layout,
       4 keep DICE's 32-player areas (Taraba Quarry, Zatar Wetlands), 8 use conquest 16 with generated
       areas (Highway Tampa, Mashtuur City), Kubra Dam has no navigation data; a second pass changes nothing.
+      v10: a 32/64 bot layer that came with the level or an addon is never replaced. Community 16/32/64
+      singleplayer packs bring navigation data for the whole map (one pack's Gulf of Oman: 3.3 MB of
+      infantry navigation against retail's 0.7 MB, and an sp3/64 layer whose combat area is the whole
+      1.19 km² map, where retail sp1/16 gives ground forces 0.10 km²); the launcher's Add maps copies such
+      a pack into the game and runs the same step on each map.
+      v11: the desc edited is Info/<level>.desc (FuShe Pass and Dalian Plant ship a second
+      <level>_AI.desc, which v10 could edit instead, leaving 32/64 out of their menus), and a pack's co-op
+      layout that only repeats conquest's without areas gets the best bot layer in the first pass (v10 kept
+      it with generated areas, and a second pass then swapped it). Checked offline, Java and Python: the
+      30 retail levels give byte-identical archives and descs in both (bar number formatting in generated
+      areas), a second pass changes nothing, and on top of v10's output only those two descs change; on
+      five maps of the pack every layer the pack brings is kept and a second pass changes nothing.
 - [x] Bot count and skill: the launcher writes the documented override block into mods/bf2/AI/AIDefault.ai
       (aiSettings.overrideMenuSettings 1, setMaxNBots, maxBotsIncludeHumans 0, setBotSkill) and
       sv.coopBotCount/Difficulty (tools/bot_settings.py on a PC). Without the override, singleplayer at 16

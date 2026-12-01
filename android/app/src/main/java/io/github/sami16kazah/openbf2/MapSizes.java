@@ -42,11 +42,15 @@ import java.util.zip.ZipFile;
  * layer (AIStrategicObjectManager::addNeighbour).
  * v10: a 32/64 bot layer that came with the level or an addon (community 64-player co-op maps bring their own
  * navigation data for the whole map) is never replaced, and singleplayer at that size copies it.
+ * v11: the desc edited is Info/&lt;level&gt;.desc (FuShe Pass and Dalian Plant ship a second, &lt;level&gt;_AI.desc,
+ * and v10 could edit that one, leaving 32/64 out of their menus). A layout that only repeats conquest's without
+ * hand-made areas (a pack's co-op layers) gets the best bot layer in the first pass, and shipped objects keep
+ * their regenerated areas, so a second pass changes nothing.
  */
 final class MapSizes {
     interface Progress { void report(String message); }
 
-    private static final String DONE = ".mapsizes-v10";
+    private static final String DONE = ".mapsizes-v11";
     /** The line every generated areas file carries: such a file is ours to regenerate. */
     static final String GENERATED = "generated from the control points (OpenBF2 Android port)";
     private static final String[] SIZES = {"16", "32", "64"};
@@ -89,7 +93,8 @@ final class MapSizes {
         new FileOutputStream(new File(game, DONE)).close();
     }
 
-    private static void level(File level) throws Exception {
+    /** The bot layers of one level folder (also for a map added from the launcher). Idempotent. */
+    static void level(File level) throws Exception {
         File server = new File(level, "server.zip");
         if (!server.isFile()) return;
         Map<String, String> names = new LinkedHashMap<>(); // lower-case -> stored name
@@ -125,15 +130,18 @@ final class MapSizes {
                     byte[] oldAreaData = oldAreas != null ? read(z, oldAreas) : null;
                     // a layout without control points is an empty placeholder (Dragon Valley, Highway Tampa)
                     final boolean stub = oldObjectData != null && !hasControlPoints(oldObjectData);
-                    // what an earlier version wrote here: generated areas, or at 32/64 a copy of a
-                    // 16-player layout. Anything else came with the level or an addon (a community 32/64
-                    // layer brings its own navigation data) and is kept.
-                    final boolean ours = (oldAreaData != null && generated(oldAreaData))
-                            || (!size.equals("16") && oldObjectData != null && copyOf16(z, names, oldObjectData));
+                    // objects that get the best bot layer below: what an earlier version wrote here (at 32/64 a
+                    // copy of a 16-player layout), or conquest's layout repeated without hand-made areas (a pack
+                    // that copied conquest to co-op without areas: Morning Breeze). Any other objects came with
+                    // the level or an addon (a community 32/64 layer brings its own navigation data) and are
+                    // kept; generated areas beside them are what an earlier pass made for them, and are remade.
+                    final boolean generatedAreas = oldAreaData != null && generated(oldAreaData);
+                    final boolean ourObjects = (!size.equals("16") && oldObjectData != null && copyOf16(z, names, oldObjectData))
+                            || (java.util.Arrays.equals(oldObjectData, objects) && (oldAreaData == null || generatedAreas));
                     byte[] newObjects, newAreas;
-                    if (oldObjectData != null && !stub && !ours) {
-                        if (oldAreaData != null) { listed = true; continue; }
-                        newObjects = oldObjectData;            // shipped objects without areas
+                    if (oldObjectData != null && !stub && !ourObjects) {
+                        if (oldAreaData != null && !generatedAreas) { listed = true; continue; }
+                        newObjects = oldObjectData;            // shipped objects without hand-made areas
                         newAreas = strategicAreas(oldObjectData);
                     } else if (retailAreas) {
                         newObjects = objects;                  // DICE made bot areas for this conquest size
@@ -365,7 +373,11 @@ final class MapSizes {
         File info = new File(level, "Info");
         File[] descs = info.listFiles((d, n) -> n.toLowerCase(Locale.ROOT).endsWith(".desc"));
         if (descs == null || descs.length == 0) return;
+        // the game reads Info/<level>.desc; some levels ship a second one beside it (FuShe Pass, Dalian Plant:
+        // <level>_AI.desc), and the file system lists them in any order
+        java.util.Arrays.sort(descs);
         File f = descs[0];
+        for (File d : descs) if (d.getName().equalsIgnoreCase(level.getName() + ".desc")) f = d;
         String text = new String(readAll(new FileInputStream(f)), StandardCharsets.ISO_8859_1);
         String cq = modeBlock(text, "gpm_cq");
         if (cq == null) return;
