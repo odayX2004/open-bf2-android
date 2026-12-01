@@ -128,6 +128,11 @@ inline bool fogVarying(std::string& s, std::string& tail, std::string& error) {
     return true;
 }
 // vs_1_x loads a0 with mov: MojoShader assigns the float to `ivec4 vs_a0`. D3D9 floors it (Wine's SM1 mov).
+// The floor allows for a rounding error just below a whole number. Bone indices arrive as
+// D3DCOLORtoUBYTE4 (x * 255.001953, minus its fraction, times 3): exact on D3D9 hardware, where each
+// instruction rounds, but a GLSL compiler may fuse the multiply into the subtraction (Mali does), and
+// bone 1 then came out as 2.9999998, floored to register 2: every part but the first (a tank's hull)
+// read a mixed-up matrix. The vs_2_0+ mova path rounds to nearest and never had the problem.
 inline void addressLoads(std::string& s) {
     std::size_t at = 0;
     while ((at = s.find("\tvs_a0", at)) != std::string::npos) {
@@ -138,7 +143,7 @@ inline void addressLoads(std::string& s) {
         const std::size_t dot = lhs.find('.');
         const std::size_t n = dot == std::string::npos ? 4 : lhs.size() - dot - 1;
         const std::string conv = n == 1 ? "int" : "ivec" + std::to_string(n);
-        const std::string line = "\t" + lhs + " = " + conv + "(floor(" + rhs + "));\n";
+        const std::string line = "\t" + lhs + " = " + conv + "(floor(" + rhs + " + 0.001));\n";
         s.replace(at, end + 2 - at, line);
         at += line.size();
     }

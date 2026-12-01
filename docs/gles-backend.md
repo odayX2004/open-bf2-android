@@ -64,9 +64,17 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
 - Undefined registers: GLSL ES leaves globals without an initialiser undefined when `main` starts, and
   MojoShader declares every temporary that way (`vec4 vs_r0;`); BF2's hand-written vertex programs write
   registers and outputs a component at a time. Mesa starts them at zero (as D3D9 hardware does), Mali
-  with leftovers: soldiers and vehicles (skinned and bundled meshes) flickered, a tank was drawn in half
-  with a streak following it. `GlslPatch.inc` initialises every temporary and vertex output to zero.
-  Checked by patching all 922 distinct shaders of a Gulf of Oman run and compiling them with glslang.
+  may not. `GlslPatch.inc` initialises every temporary and vertex output to zero. Checked by patching
+  all 922 distinct shaders of a Gulf of Oman run and compiling them with glslang. (This did not cure
+  the broken vehicles; the next point did.)
+- Bone indices: vs_1_x shaders (what Low and Medium graphics use for vehicles and soldiers) load the
+  address register with `mov a0`, which D3D9 floors. The index comes from D3DCOLORtoUBYTE4
+  (`x * 255.001953`, minus its fraction, times 3): exact when every instruction rounds, but Mali fuses
+  the multiply into the subtraction, so bone 1 came out as 2.9999998 and was floored to register 2.
+  Every part but the first read a mixed-up matrix: a tank showed its hull (bone 0) and lost the rest
+  to streaks, soldiers and cars broke up and flickered. High graphics uses vs_2_0+ shaders, whose
+  `mova` rounds to nearest, and looked right. `GlslPatch.inc` floors `x + 0.001`. All 354 vertex
+  shaders of the run patch and compile with the NDK's glslc.
 
 - Precision: MojoShader writes `precision mediump int` and leaves samplers at GLSL ES's default `lowp`.
   Mali runs both at 16 bits (Mesa ignores precision), so float textures (shadow-map depths, glow
