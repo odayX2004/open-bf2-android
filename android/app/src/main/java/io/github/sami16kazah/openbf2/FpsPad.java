@@ -290,10 +290,11 @@ public class FpsPad extends View {
     private boolean attValid, tiltGaveUp;
     private float attPitch, attRoll, attPitchRate, attRollRate;
     private long attAt;
-    // pitch: mouse down lowers a helicopter's nose (flown on the phone, 2026-12-02); each axis may be
-    // turned round once by the direction check
-    private float tiltSignP = -1f, tiltSignR = 1f, tiltCorrP, tiltCorrR, tiltWorkP, tiltWorkR;
-    private boolean tiltFlippedP, tiltFlippedR;
+    // pitch: mouse down lowers a helicopter's nose (flown on the phone, 2026-12-02); every helicopter wires
+    // PIPitch / PIRoll to its rotor heads the same way
+    private static final float tiltSignP = -1f, tiltSignR = 1f;
+    private long heliLogAt;
+    private float heliClimbWant;
     // altitude hold: the vehicle's height (m), its vertical speed (m/s, smoothed), the left stick's climb push
     private boolean heightValid, altHeld;
     private float heightM, vSpeed, heliClimb;
@@ -486,6 +487,7 @@ public class FpsPad extends View {
 
     /** A new situation: whatever no finger holds goes up and every pending wish is dropped. */
     private void changeSituation(int s) {
+        if (s == HELI && sit != HELI) tiltGaveUp = false;
         sit = s;
         pendingSit = 0;
         unlock();
@@ -2410,35 +2412,22 @@ public class FpsPad extends View {
             wantR = tiltCurve(nx) * maxTilt;                              // right = roll right
             wantP = tiltCurve(ny) * maxTilt * (settings.invertFlight ? -1f : 1f);   // up (ny < 0) = nose down
         }
+        // two steps, so heavy transport helicopters and light attack ones both settle: the lean error asks
+        // for a turn rate (2 deg/s per degree, at most 35 deg/s), and the input pushes until the helicopter
+        // turns at that rate (input 1.0 per 45 deg/s of rate error, capped at 0.8)
         float gain = settings.flight / 100f;
-        float uP = clamp1((0.03f * (wantP - attPitch) - 0.015f * attPitchRate) * gain, 0.6f);
-        float uR = clamp1((0.03f * (wantR - attRoll) - 0.015f * attRollRate) * gain, 0.6f);
-        // direction check: a sustained correction must move the attitude its way; if it moves the other way
-        // (a different mouse invert in the game's air controls), that axis is turned round once
-        if (Math.abs(uP) > 0.4f && !tiltFlippedP) {
-            tiltCorrP += Math.signum(uP) * attPitchRate * dt;
-            tiltWorkP += dt;
-            if (tiltWorkP > 0.8f) {
-                if (tiltCorrP < -12f) {
-                    tiltSignP = -tiltSignP;
-                    tiltFlippedP = true;
-                }
-                tiltCorrP = tiltWorkP = 0;
-            }
-        }
-        if (Math.abs(uR) > 0.4f && !tiltFlippedR) {
-            tiltCorrR += Math.signum(uR) * attRollRate * dt;
-            tiltWorkR += dt;
-            if (tiltWorkR > 0.8f) {
-                if (tiltCorrR < -12f) {
-                    tiltSignR = -tiltSignR;
-                    tiltFlippedR = true;
-                }
-                tiltCorrR = tiltWorkR = 0;
-            }
+        float wantRateP = clamp1(2f * (wantP - attPitch), 35f), wantRateR = clamp1(2f * (wantR - attRoll), 35f);
+        float uP = clamp1((wantRateP - attPitchRate) / 45f * gain, 0.8f);
+        float uR = clamp1((wantRateR - attRollRate) / 45f * gain, 0.8f);
+        if (now - heliLogAt >= 1000) {                                    // one line a second for tuning
+            heliLogAt = now;
+            GameActivity.log(String.format(java.util.Locale.ROOT,
+                    "[heli] lean %.1f/%.1f want %.1f/%.1f rate %.1f/%.1f input %.2f/%.2f climb %.1f m/s (want %.1f) stick %s",
+                    attPitch, attRoll, wantP, wantR, attPitchRate, attRollRate, uP, uR, vSpeed, heliClimbWant,
+                    t != null ? "held" : "free"));
         }
         float rate = TICK_HELI * fps;                                     // counts per second = input 1.0
-        // mouse right rolls right; for the pitch see tiltSignP
+        // mouse right rolls right; mouse down lowers a helicopter's nose (tiltSignP)
         return new float[] {tiltSignR * uR * rate, tiltSignP * uP * rate};
     }
 
@@ -2461,8 +2450,9 @@ public class FpsPad extends View {
         altHeld = true;
         float push = Math.abs(heliClimb) < 0.25f ? 0f : Math.signum(heliClimb) * Math.min(1f, (Math.abs(heliClimb) - 0.25f) / 0.6f);
         float want = push * 8f;
-        float c = clamp1((want - vSpeed) / 3f, 1f);
-        boolean up = c > 0.1f && duty(c, 0), down = c < -0.1f && duty(-c, 0);
+        heliClimbWant = want;
+        float c = clamp1((want - vSpeed) / 2f, 1f);                     // 2 m/s off = the key held
+        boolean up = c > 0.08f && duty(c, 0), down = c < -0.08f && duty(-c, 0);
         if (up) hold(KW, OWN_ALT, 0); else release(KW, OWN_ALT);
         if (down) hold(KS, OWN_ALT, 0); else release(KS, OWN_ALT);
     }

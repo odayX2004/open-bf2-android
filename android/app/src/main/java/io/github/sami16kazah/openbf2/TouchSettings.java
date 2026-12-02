@@ -60,7 +60,7 @@ final class TouchSettings {
      *  it (off: the stick turns it, like a mouse). */
     boolean heliTilt = true;
     /** The lean at full stick in tilt mode, degrees. */
-    int heliTiltMax = 25;
+    int heliTiltMax = 15;
     /** The one-time tips already shown (FpsPad's TIP_* bits). */
     int tips;
 
@@ -89,7 +89,7 @@ final class TouchSettings {
         s.hints = p.getBoolean("hints", s.hints);
         s.spread = clamp(p.getInt("spread", s.spread), 25, 100);
         s.heliTilt = p.getBoolean("heliTilt", s.heliTilt);
-        s.heliTiltMax = clamp(p.getInt("heliTiltMax", s.heliTiltMax), 10, 45);
+        s.heliTiltMax = clamp(p.getInt("heliLean", s.heliTiltMax), 5, 35);
         s.tips = p.getInt("tips", 0);
         return s;
     }
@@ -104,7 +104,7 @@ final class TouchSettings {
                 .putBoolean("autoReload", autoReload).putBoolean("forwardLock", forwardLock)
                 .putBoolean("leftFire", leftFire).putInt("wpnTap", wpnNext ? 1 : 0).putInt("exitHold", exitHold)
                 .putInt("minPress", minPress).putBoolean("hints", hints).putInt("spread", spread)
-                .putBoolean("heliTilt", heliTilt).putInt("heliTiltMax", heliTiltMax).apply();
+                .putBoolean("heliTilt", heliTilt).putInt("heliLean", heliTiltMax).apply();
     }
 
     /** Remembers which one-time tips were shown (turning Control hints off and on does not repeat them). */

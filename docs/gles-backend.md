@@ -210,15 +210,20 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       at least the shortest press, held from 85 %; dead zone 0.30; the minor axis dropped when a push is
       mostly one way). Tilt mode (on by default): the engine publishes the vehicle's pitch, roll and height
       (BF2HudManagerUpdate.cpp: forward.y and right.y of the absolute transformation, world Y); the right
-      stick sets the wanted lean (25 degrees at full stick by default) and the pad sends mouse deltas from a
-      damped correction (0.03 of input 1.0 per degree, minus 0.015 per degree per second, capped at 0.6); a
-      released stick levels the helicopter. Altitude hold: the left stick's up/down sets a climb rate (up to
-      8 m/s, centred holds the height) and W/S are pulsed from the vertical-speed error, so leaning forward
-      flies forward instead of sinking. Flown on the phone: mouse down lowers a helicopter's nose (the first
-      version assumed the opposite, and the helicopter dived on a pull and flipped), so the pitch starts
-      that way and the rate stick sends it so too (pushed up = nose down); each axis may still be turned
-      round once if a sustained correction moves the attitude the other way. Beyond 60 degrees the stick is
-      a plain rate stick until the helicopter is within 15 degrees of level.
+      stick sets the wanted lean (15 degrees at full stick by default) and a released stick levels it. The
+      correction works in two steps, so heavy transports and light attack helicopters both settle: the lean
+      error asks for a turn rate (2 deg/s per degree, at most 35 deg/s) and the input pushes until the
+      measured rate matches (input 1.0 per 45 deg/s of rate error, capped at 0.8). A simulation with the
+      pad's 20 Hz attitude samples settles without overshoot for torque-driven and rate-driven responses
+      over a wide range of strengths. Altitude hold: the left stick's up/down sets a climb rate (up to 8 m/s,
+      centred holds the height) and W/S are pulsed from the vertical-speed error (held at 2 m/s off).
+      Direction: mouse down lowers a helicopter's nose (flown on the phone: with the opposite assumption a
+      pull made it dive and flip); every helicopter wires PIPitch / PIRoll to its rotor heads the same way
+      (usthe_uh60, the_mi17, chthe_z8, ahe_ah1z, ahe_havoc, ahe_z10 tweaks), so the direction is fixed (an
+      earlier automatic direction check could turn an axis round on a slow transport's late response).
+      Beyond 60 degrees the stick is a plain rate stick until the helicopter is within 15 degrees of level.
+      While flying, the log gets one [heli] line a second (lean, wanted lean, rate, input, climb rate) for
+      tuning.
 - [x] Bot count and skill: the launcher writes the documented override block into mods/bf2/AI/AIDefault.ai
       (aiSettings.overrideMenuSettings 1, setMaxNBots, maxBotsIncludeHumans 0, setBotSkill) and
       sv.coopBotCount/Difficulty (tools/bot_settings.py on a PC). Without the override, singleplayer at 16

@@ -268,7 +268,7 @@ public class SetupActivity extends Activity {
         slider(root, "Turret stick up and down speed (% of sideways)", 40, 100, touch.turretVertical, v -> touch.turretVertical = v);
         slider(root, "Flight stick speed, jets and helicopters (%)", 25, 300, touch.flight, v -> touch.flight = v);
         final CheckBox heliTilt = check(root, "Helicopter: the right stick tilts it and it levels itself when let go (off: the stick turns it, like a mouse)", touch.heliTilt);
-        slider(root, "Helicopter lean at full stick (degrees)", 10, 45, touch.heliTiltMax, v -> touch.heliTiltMax = v);
+        slider(root, "Helicopter lean at full stick (degrees)", 5, 35, touch.heliTiltMax, v -> touch.heliTiltMax = v);
         choice(root, "WPN tap", new String[] {"Previous weapon", "Next weapon"}, touch.wpnNext ? 1 : 0, v -> touch.wpnNext = v == 1);
         slider(root, "EXIT hold (ms; ejecting and aircraft seats +100)", 0, 800, touch.exitHold, v -> touch.exitHold = v);
         slider(root, "Shortest key press (ms)", 80, 200, touch.minPress, v -> touch.minPress = v);

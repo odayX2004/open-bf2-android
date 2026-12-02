@@ -137,6 +137,8 @@ in `out/android/dotandroid`.
   - `[lan]` and `[join]`: the LAN search (who answered, what was listed) and each step of a join, with
     the server's refusal code when it ends;
   - `[content]`: on the host, whether a joining player's files matched (misc files, archives, level);
+  - `[heli]`: once a second while flying a helicopter in tilt mode, its lean, the wanted lean, the turn
+    rate, the input sent and the climb rate;
   - `[crash]`: the signal and the backtrace of a crash.
 
 ## LAN games

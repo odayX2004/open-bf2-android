@@ -37,6 +37,14 @@ public class GameActivity extends SDLActivity {
     /** A line in the game's log. */
     private static native void nativeLog(String line);
 
+    /** A line in the game's log from the touch controls (helicopter tuning). */
+    static void log(String line) {
+        try {
+            nativeLog(line);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** The build, the phone's memory and how the previous run ended: Android ends a game that outgrows
      *  memory without a crash report, the next start can still name it. */
     private void logStart() {
