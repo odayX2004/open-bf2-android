@@ -10,6 +10,9 @@ import android.provider.DocumentsContract;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.Toast;
+import android.text.InputType;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -199,6 +202,29 @@ public class SetupActivity extends Activity {
         unlocks.setTextColor(Color.WHITE);
         unlocks.setChecked(Unlocks.enabled(game));   // on by default
         root.addView(unlocks);
+        // CD keys: BF2 answers each server with one; LAN games accept the random key the app makes
+        final File keyDir = CdKeys.dataDir(getFilesDir());
+        CdKeys.ensure(keyDir);
+        TextView keysLabel = new TextView(this);
+        keysLabel.setTextColor(Color.WHITE);
+        keysLabel.setPadding(0, 16, 0, 0);
+        keysLabel.setText("CD keys (joining a game sends one; LAN games accept the random key this app made, servers "
+                + "that check keys need your own). Leave a field empty to use a random key.");
+        root.addView(keysLabel);
+        final EditText[] keyFields = new EditText[CdKeys.PRODUCTS.length];
+        for (int i = 0; i < keyFields.length; i++) {
+            EditText field = new EditText(this);
+            field.setSingleLine(true);
+            field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+            field.setTextColor(Color.WHITE);
+            field.setHintTextColor(Color.GRAY);
+            field.setHint(CdKeys.PRODUCTS[i] + " CD key (random key in use)");
+            String own = CdKeys.own(keyDir, i);
+            if (own != null) field.setText(own);
+            root.addView(field);
+            keyFields[i] = field;
+        }
         final CheckBox intros = new CheckBox(this);
         intros.setText("Play the intro videos");
         intros.setTextColor(Color.WHITE);
@@ -268,6 +294,19 @@ public class SetupActivity extends Activity {
             touch.invertFlight = invertFlight.isChecked();
             touch.haptics = haptics.isChecked();
             touch.heliTilt = heliTilt.isChecked();
+            // a CD key that is not 20 letters and digits is refused, and the game does not start
+            for (int i = 0; i < keyFields.length; i++) {
+                String text = keyFields[i].getText().toString().trim();
+                String key = text.isEmpty() ? null : CdKeys.normalize(text);
+                if (!text.isEmpty() && key == null) {
+                    Toast.makeText(this, CdKeys.PRODUCTS[i] + " CD key: 20 letters and digits (dashes are fine)",
+                            Toast.LENGTH_LONG).show();
+                    keyFields[i].requestFocus();
+                    return;
+                }
+                boolean wasOwn = CdKeys.own(keyDir, i) != null;
+                if (key != null || wasOwn) CdKeys.setOwn(keyDir, i, key);
+            }
             touch.save(this);
             BotSettings.apply(game, values[0], values[1]);
             int quality = graphics.getCheckedRadioButtonId() - 200;

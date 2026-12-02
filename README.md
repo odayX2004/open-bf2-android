@@ -17,7 +17,8 @@ Known problems:
   PC client, which runs the phone's join code, joined one and loaded the map. The phone joining another
   game is not tested on a phone yet. Joining needs a CD key: BF2 answers the server's challenge with it,
   and without one the client left every server right after connecting. The app makes a random key for
-  each install (LAN servers accept any key); it is not a key for internet servers. A game the phone hosts
+  each install (LAN servers accept any key); servers that check keys need your own, which you can enter in
+  the launcher (CD keys, for Battlefield 2 and Special Forces; kept in the app's private files). A game the phone hosts
   does not check the joining player's files ("modified content"): the app adds bot layers to every map,
   so they never match DICE's fingerprints. Joining a PC server that checks content still fails.
 - Bots in boats, on maps whose navigation data has no boat route type (Gulf of Oman, Sharqi Peninsula,

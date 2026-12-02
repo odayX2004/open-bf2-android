@@ -119,7 +119,7 @@ public class GameActivity extends SDLActivity {
             Os.setenv("XDG_DATA_HOME", new File(files, "state").getAbsolutePath(), true);
             Os.setenv("XDG_CACHE_HOME", new File(files, "cache").getAbsolutePath(), true);
             // the CD keys a server's challenge is answered with (joining a LAN game needs them)
-            CdKeys.ensure(new File(files, "state/OpenBF2"));
+            CdKeys.ensure(CdKeys.dataDir(files));
             // SDLHost starts text input for the whole session: the keyboard opens from the pad instead
             Os.setenv("SDL_ENABLE_SCREEN_KEYBOARD", "0", true);
             // a draw the phone's GPU driver refuses (a shader it will not compile) is logged and skipped
