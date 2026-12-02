@@ -1248,25 +1248,67 @@ index 88923cef..57fe3c9f 100644
      // and the kit at its feet
      const int kitKey2 = player->getKit() + (player->getTeam() << 8);
 diff --git a/Code/BF2/Game/GameServer/GameServer.cpp b/Code/BF2/Game/GameServer/GameServer.cpp
-index 1c703d3a..a0b19dd9 100644
+index 1c703d3a..05c1470f 100644
 --- a/Code/BF2/Game/GameServer/GameServer.cpp
 +++ b/Code/BF2/Game/GameServer/GameServer.cpp
-@@ -313,6 +313,15 @@ bool GameServer::init()
+@@ -313,6 +313,12 @@ bool GameServer::init()
      const bool booster = loadStdArchiveFingerprints("bst_archive.md5", m_bstArchiveMd5);
      const bool boosterMod = loadStdArchiveFingerprints("bst_archive_mod.md5", m_bstArchiveModMd5);
      m_useContentChecking = standard && standardMod && booster && boosterMod;
 +    // [CHOSEN, not recovered] Android port: the levels on the phone carry the bot layers the app adds
 +    // (MapSizes rewrites each server.zip) and community map packs, so their fingerprints never match
-+    // DICE's lists and every client was kicked "for using modified data" (disconnect 27). A game this
-+    // port hosts does not check content unless BF2_CONTENT_CHECK=1.
-+    {
-+        const char* check = std::getenv("BF2_CONTENT_CHECK");
-+        if (!check || check[0] != '1')
-+            m_useContentChecking = false;
-+    }
++    // DICE's lists. Content is always checked, and a client whose files are the same as the host's own
++    // is accepted too (onContentCheckEvent): another phone with the same game files can join, and a
++    // client with different files is turned away cleanly instead of failing on an unknown template.
++    m_useContentChecking = true;
      loadMiscFingerprints();
      serverInfo->m_block.useContentChecking = m_useContentChecking;
      m_initComplete = true;
+@@ -1771,6 +1777,44 @@ void GameServer::onContentCheckEvent(int connectionId, const unsigned char* misc
+         }
+     }
+ 
++    // [CHOSEN, not recovered] Android port: a client whose misc, archive and level hashes equal the host's
++    // own (the same ChecksumContext over the host's archives, for this map's challenge ordinal) is valid.
++    // The host's hashes are computed at the first check of a map and kept.
++    if (!valid)
++    {
++        static std::string s_key, s_misc, s_archive, s_level;
++        std::vector<io::IArchive*> archives;
++        io::fileManager->getAllArchives(archives);
++        std::vector<std::string> levelArchives;
++        for (std::size_t i = 0; i < archives.size(); ++i)
++        {
++            const std::string name = getLowerCase(archives[i]->getFilename());
++            if (name.find("/levels/") != std::string::npos)
++                levelArchives.push_back(name);
++        }
++        std::sort(levelArchives.begin(), levelArchives.end());
++        std::string key = formatString("%d|%u", ordinal, static_cast<unsigned int>(archives.size()));
++        for (std::size_t i = 0; i < levelArchives.size(); ++i)
++            key += "|" + levelArchives[i];
++        if (key != s_key)
++        {
++            io::ChecksumContext own;
++            own.setChallengeOrdinal(ordinal);
++            own.runMiscChecksum();
++            own.runArchiveChecksum();
++            s_misc = io::hash_to_string(own.getMiscHash());
++            s_archive = io::hash_to_string(own.getArchiveHash());
++            s_level = io::hash_to_string(own.getLevelHash());
++            s_key = key;
++        }
++        valid = misc == s_misc && archive == s_archive && level == s_level;
++        std::fprintf(stderr, "[content] client %d: %s (misc %s, archives %s, level %s)\n", connectionId,
++                     valid ? "same files as this host" : "different files, turned away",
++                     misc == s_misc ? "same" : "differs", archive == s_archive ? "same" : "differ",
++                     level == s_level ? "same" : "differs");
++        std::fflush(stderr);
++    }
++
+     // This virtual lookup is retained even on success, when its result is discarded.
+     world::IPlayer* const player = world::playerManager->getPlayerFromId(connectionId);
+     if (valid)
 diff --git a/Code/BF2/Game/Main/BF2.cpp b/Code/BF2/Game/Main/BF2.cpp
 index e0a89056..ab4fb70c 100644
 --- a/Code/BF2/Game/Main/BF2.cpp

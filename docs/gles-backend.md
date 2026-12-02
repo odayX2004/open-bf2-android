@@ -196,11 +196,16 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       a key, OpenBF2's PC client joined the phone's Gulf of Oman conquest 64 game and loaded the map.
       [join] log lines name each step (menu join, disc check, profile, network join result, the server's
       disconnect code).
-- [x] Content check off in games the phone hosts (engine patch, GameServer::init): with DICE's fingerprint
-      lists present (std_archive.md5, bst_archive.md5 and the _mod ones) the server compares each client's
-      level and archive hashes with them and kicks a mismatch (disconnect 27, "modified content"). The
-      phone's levels always differ (MapSizes rewrites server.zip; community packs), so a joining PC was
-      kicked after loading. BF2_CONTENT_CHECK=1 restores the check.
+- [x] Content check against the host's own files (engine patch, GameServer::init / onContentCheckEvent): with
+      DICE's fingerprint lists the server compares each client's misc, archive and level hashes with them and
+      kicks a mismatch (disconnect 27, "modified content"); the phone's levels never match (MapSizes adds to
+      server.zip; community packs). Switching the check off let a PC with other files load the phone's game
+      and then stop on "Template id 5752 not found". Now the check is always on in a game the port hosts,
+      and a client whose hashes equal the host's own (a ChecksumContext over the host's archives for the
+      map's challenge ordinal, computed at the map's first check and kept) is valid too; [content] lines
+      say which part differed. MapSizes writes its entries with a fixed date, so phones that processed the
+      same files with the same version match; MapSizes appends to server.zip, so a phone with an older
+      upgrade history can differ from a fresh install.
 - [x] Helicopter controls (FpsPad): the left stick pulses W/S (collective) and A/D (yaw) in proportion to the
       push (420 ms period, at least the shortest press, held from 85 %), with a 0.25 / 0.30 dead zone and the
       minor axis dropped when a push is mostly one way. Tilt mode (on by default): the engine publishes the
