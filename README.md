@@ -9,20 +9,18 @@ aimed at phones whose GPUs have only Vulkan 1.1 and no BC texture compression, s
 The APK builds with `tools/build_apk.sh` and runs on a Galaxy A25 (Android 16, Mali-G68): menus,
 singleplayer and co-op with bots at 16, 32 and 64 players on the Battlefield 2 and Special Forces maps,
 and touch controls. Big maps play without crashing, including the whole-map 64-player layers of
-community packs. Progress and the reasons behind each fix are in [docs/gles-backend.md](docs/gles-backend.md).
+community packs. A game hosted on the phone shows in LAN lists and a PC client has joined one (see
+[LAN games](#lan-games)). Progress and the reasons behind each fix are in
+[docs/gles-backend.md](docs/gles-backend.md).
 
 Known problems:
 
-- LAN: a game hosted on the phone (singleplayer and co-op included) shows in the LAN list, and OpenBF2's
-  PC client, which runs the phone's join code, joined one and loaded the map. The phone joining another
-  game is not tested on a phone yet. Joining needs a CD key: BF2 answers the server's challenge with it,
-  and without one the client left every server right after connecting. The app makes a random key for
-  each install (LAN servers accept any key); servers that check keys need your own, which you can enter in
-A game the phone hosts checks the joining player's files ("modified content") against its own as
-  well as DICE's fingerprints: the app adds bot layers to every map, so they never match DICE's, but
-  another phone with the same game files and app version does. Different files are turned away (the
-  host's log says which part, [content]); a phone that went through older app versions can differ from a
-  fresh install in its map archives. Joining a PC server that checks content still fails.
+- LAN between two phones is not tested yet. Players need the same game files and app version (see
+  [LAN games](#lan-games)); a phone that went through older app versions can differ from a fresh install
+  in its map archives, and is then turned away as "modified content".
+- Joining a PC server that checks content against DICE's files fails ("modified content"): the app adds
+  bot layers to every map. Internet servers need your own CD key, and GameSpy's servers are gone.
+- Helicopter tilt mode and altitude hold are new: how strongly they steer may still need tuning.
 - Bots in boats, on maps whose navigation data has no boat route type (Gulf of Oman, Sharqi Peninsula,
   Zatar Wetlands, and Devils Perch, Ghost Town and Mass Destruction in Special Forces), plan with the
   tank routes, so they may not find a way across water.
@@ -83,9 +81,13 @@ in `out/android/dotandroid`.
   Android/data/io.github.sami16kazah.openbf2/files/game/mods/bf2/Levels (Android keeps the phone's own
   file apps out of Android/data): the launcher sets up the new or replaced ones at its next start.
 - Launcher options: Battlefield 2 or Special Forces, number of bots, bot skill, all weapons unlocked,
-  intro videos (off by default; the ESC button skips videos and closes menus), graphics Low / Medium /
-  High. The phone's GPU has no DXT (S3TC) support, so textures are unpacked when loaded: Medium (the
-  default) loads them at half size, a quarter of the memory, which big maps need on a phone.
+  CD keys (see [LAN games](#lan-games)), intro videos (off by default; the ESC button skips videos and
+  closes menus), graphics Low / Medium / High. The phone's GPU has no DXT (S3TC) support, so textures are
+  unpacked when loaded: Medium (the default) loads them at half size, a quarter of the memory, which big
+  maps need on a phone.
+- Weapon spread (launcher): the spread of your own weapons, 25-100 % of the game's (100 = unchanged), in
+  games the phone hosts; bots keep theirs, and other servers are not affected. LMGs and sniper rifles
+  spread most while a move key is held (the RUN lock too), so stand, crouch or lie down to shoot them.
 - Singleplayer lists each map at 16/32/64 when the map has bot navigation data. The original Kubra Dam,
   Wake Island 2007, Operation Blue Pearl, Iron Gator and Leviathan shipped without it; some community
   versions add it.
@@ -101,11 +103,14 @@ in `out/android/dotandroid`.
   - land vehicles and boats: a drive stick; the right side is an aim stick that keeps the turret turning
     while held; FIRE, MG/TOW/ALT, SMOKE, WPN, CAM, SEAT (tap = next free seat, hold = pick one) and EXIT
     (hold to confirm); gunner and passenger seats get a left FIRE;
-  - jets and helicopters: the stick is throttle (push all the way for afterburner) or collective, and
-    rudder/yaw sideways; the right side is a flight stick; FIRE, missiles/bombs, FLARES, LOOK (hold and
-    slide), EJECT (hold). In a helicopter, tilt mode (on by default): the right stick sets how far
-    it leans (push up to fly forward) and a released stick levels it; the left stick's up/down sets the
-    climb rate and centred holds the height; sideways turns it, harder the further you push;
+  - jets: the stick is throttle (push all the way for afterburner) and rudder sideways; the right side is
+    a flight stick; FIRE, missiles/bombs, FLARES, LOOK (hold and slide), EJECT
+    (hold);
+  - helicopters, tilt mode (on by default): the right (blue) stick sets how far the helicopter leans (push
+    up to fly forward, sideways to bank) and a released stick levels it so it hovers; the left stick's
+    up/down sets the climb rate and centred holds the height; sideways turns it, harder the further you
+    push. Past 60 degrees of lean the right stick turns it directly until it is nearly level. With tilt
+    mode off the right stick turns the helicopter like a mouse and the left stick presses the collective;
   - locks: lift the left thumb in the ring above the stick to keep running (RUN), driving (CRUISE) or
     full throttle (THR); tap the tag to unlock;
   - AIM and RELOAD check the weapon's answer and press again when a press was lost; an empty magazine
@@ -115,12 +120,12 @@ in `out/android/dotandroid`.
   - the spawn screen, the commander screen and the other in-game screens: tap where you want to click;
     R-CLICK makes the next tap a right click (commander orders), ZOOM +/- zoom the map;
   - menus: touch is the mouse; KEYS opens the keyboard.
+  - quick FIRE taps each fire a shot (semi-automatic and bolt-action weapons).
   The launcher sets look speed (and while zoomed), the AIM button (toggle, hold, toggle + peek), turret
   and flight stick speed, vehicle aiming (stick or drag), the WPN tap, the exit hold, the shortest key
   press, button size and visibility, the crouch toggle, re-zoom, auto-reload, the forward lock, the left
-  FIRE, hints, the flight stick direction and vibration, helicopter tilt mode and its lean at full stick, and the
-  spread of your own weapons (25-100 % of the
-  game's, in games the phone hosts; bots keep theirs).
+  FIRE, hints, the flight stick direction, vibration, helicopter tilt mode and the lean at full stick.
+- LAN games: see [LAN games](#lan-games).
 - Log for bug reports: Android/data/io.github.sami16kazah.openbf2/files/openbf2.log (the run before it
   is openbf2.prev.log, which is the one to send after a crash). The launcher shows the build's date and
   commit. Besides the engine's own lines the log has:
@@ -131,7 +136,24 @@ in `out/android/dotandroid`.
     open to bots);
   - `[lan]` and `[join]`: the LAN search (who answered, what was listed) and each step of a join, with
     the server's refusal code when it ends;
+  - `[content]`: on the host, whether a joining player's files matched (misc files, archives, level);
   - `[crash]`: the signal and the backtrace of a crash.
+
+## LAN games
+
+- Host: Multiplayer > Create Game (choose LAN; Co-op for bots), or a singleplayer game. Both show in the
+  LAN lists of players on the same Wi-Fi (the game answers on UDP query port 29900, the game port is
+  16567).
+- Join: Multiplayer > Join Local > Update Server List, pick the game and Join Server, or Connect to IP.
+- CD key: joining sends one (BF2 answers the host's challenge with it; without one the client left every
+  server right after connecting). The app makes a random key for each install, which LAN games accept,
+  and different phones get different keys. Servers that check keys need your own: enter it in the
+  launcher's CD keys fields (Battlefield 2 and Special Forces, 20 letters and digits); an empty field goes
+  back to the random key. Keys stay in the app's private files.
+- Files: a game the phone hosts checks each joining player's files and accepts those that match DICE's
+  fingerprints or the host's own. The app adds bot layers to every map, so players need the same game
+  files (the same map packs) and the same app version. Different files are turned away with "modified
+  content"; the host's log has a `[content]` line saying which part differed.
 
 ## Game data
 
