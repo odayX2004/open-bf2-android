@@ -188,3 +188,12 @@ tools/build_linux_gles.sh
 ```
 
 Both PC build scripts use podman and the engine's own `tools/linux/Containerfile`.
+
+To play the PC build in a window (it reads the PC copy of the game files in `out/content`):
+
+```bash
+tools/play_pc.sh                    # the main menu: Multiplayer > Join Local finds phones' games
+tools/play_pc.sh host Gulf_of_Oman  # hosts the map with bots for phones to join (port 16697)
+```
+
+The PC and the phones need the same map files to play together (see [LAN games](#lan-games)).
