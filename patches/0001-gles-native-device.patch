@@ -1558,11 +1558,14 @@ index bdfe0de1..268aeda7 100644
              ->getInputDevice(io::IDFFalcon)
          && static_cast<io::IInputDeviceManager*>(io::inputDeviceManager)
 diff --git a/Code/BF2/Menu/BF2HudManagerUpdate.cpp b/Code/BF2/Menu/BF2HudManagerUpdate.cpp
-index 960be141..ba571c9c 100644
+index 960be141..b209f3f6 100644
 --- a/Code/BF2/Menu/BF2HudManagerUpdate.cpp
 +++ b/Code/BF2/Menu/BF2HudManagerUpdate.cpp
-@@ -35,12 +35,51 @@
+@@ -33,14 +33,58 @@
+ #include "../Core/System.h"
+ #include "../Core/SettingsRepostitory.h"
  #if !defined(_M_IX86)
++#include <climits>   // [CHOSEN, not recovered] INT_MIN: the Android height export
  #include <cmath>
  #endif
 +#if defined(__ANDROID__)
@@ -1598,6 +1601,10 @@ index 960be141..ba571c9c 100644
 +// in tenths of a degree; 0x80008000 when the player is in no vehicle.
 +std::atomic<int> g_androidAttitude{static_cast<int>(0x80008000u)};
 +extern "C" int bf2AndroidAttitudeState() { return g_androidAttitude.load(std::memory_order_relaxed); }
++// [CHOSEN, not recovered] Android port: the vehicle's height for the helicopter altitude hold, decimetres of
++// world Y; INT_MIN when the player is in no vehicle.
++std::atomic<int> g_androidHeight{INT_MIN};
++extern "C" int bf2AndroidHeightState() { return g_androidHeight.load(std::memory_order_relaxed); }
 +#endif
  
  namespace dice { namespace hfe {
@@ -1613,7 +1620,7 @@ index 960be141..ba571c9c 100644
  namespace hud {
  namespace {
  // Retail stores the timer but compares the retained x87 result, before float
-@@ -127,10 +166,177 @@ std::string requestInUseMessage(int type)
+@@ -127,10 +171,180 @@ std::string requestInUseMessage(int type)
      default: return "";
      }
  }
@@ -1656,6 +1663,7 @@ index 960be141..ba571c9c 100644
 +    static unsigned s_frames = 0;
 +    unsigned state = 0, weapon = 0, seats = 0, context = 15u << 16;
 +    unsigned attitude = 0x80008000u;
++    int height = INT_MIN;
 +    unsigned category = 4;
 +    IObject* const vehicle = player ? player->getVehicle() : 0;
 +    if (vehicle && vehicle->getTemplate()) {
@@ -1742,6 +1750,7 @@ index 960be141..ba571c9c 100644
 +                    const float roll = -std::asin(std::max(-1.0f, std::min(1.0f, m.m[1]))) * 572.9578f;
 +                    attitude = (static_cast<unsigned>(static_cast<int>(pitch)) & 0xffffu)
 +                             | ((static_cast<unsigned>(static_cast<int>(roll)) & 0xffffu) << 16);
++                    height = static_cast<int>(root->getAbsolutePosition().y * 10.0f);
 +                }
 +                if (kind == 3 && root && root->getTemplate()) {
 +                    if (const IPlayerControlObjectTemplate* const t = static_cast<const IPlayerControlObjectTemplate*>(
@@ -1778,6 +1787,7 @@ index 960be141..ba571c9c 100644
 +    g_androidSeats.store(static_cast<int>(seats), std::memory_order_relaxed);
 +    g_androidContext.store(static_cast<int>(context), std::memory_order_relaxed);
 +    g_androidAttitude.store(static_cast<int>(attitude), std::memory_order_relaxed);
++    g_androidHeight.store(height, std::memory_order_relaxed);
 +}
 +#endif
  } // namespace

@@ -157,7 +157,7 @@ public class GameActivity extends SDLActivity {
         ui.post(poll);
     }
 
-    private final int[] states = new int[5];
+    private final int[] states = new int[6];
     /** 20 times a second: the touch controls follow what the player is doing (the engine updates it every
      *  frame; AIM and RELOAD check the weapon's answer to their press). */
     private final Runnable poll = new Runnable() {
@@ -174,10 +174,12 @@ public class GameActivity extends SDLActivity {
                 hud = -1;
                 java.util.Arrays.fill(states, 0);
                 states[4] = 0x80008000;
+                states[5] = Integer.MIN_VALUE;
             }
             pad.setControlMap(map);
             pad.setHud(hud);
             pad.setAttitude(states[4]);
+            pad.setHeight(states[5]);
             pad.setState(states[0], states[1], states[2], states[3]);
             pad.setPlaying(inGame != 0);
             ui.postDelayed(this, 50);

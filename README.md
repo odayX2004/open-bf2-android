@@ -103,9 +103,9 @@ in `out/android/dotandroid`.
     (hold to confirm); gunner and passenger seats get a left FIRE;
   - jets and helicopters: the stick is throttle (push all the way for afterburner) or collective, and
     rudder/yaw sideways; the right side is a flight stick; FIRE, missiles/bombs, FLARES, LOOK (hold and
-    slide), EJECT (hold). In a helicopter the left stick is proportional (a part push pulses the
-    collective or yaw, a full push holds it), and in tilt mode (on by default) the right stick sets how
-    far the helicopter leans and a released stick levels it so it hovers;
+    slide), EJECT (hold). In a helicopter, tilt mode (on by default): the right stick sets how far
+    it leans (push up to fly forward) and a released stick levels it; the left stick's up/down sets the
+    climb rate and centred holds the height; sideways turns it, harder the further you push;
   - locks: lift the left thumb in the ring above the stick to keep running (RUN), driving (CRUISE) or
     full throttle (THR); tap the tag to unlock;
   - AIM and RELOAD check the weapon's answer and press again when a press was lost; an empty magazine

@@ -125,12 +125,13 @@ int bf2AndroidWeaponState();
 int bf2AndroidSeatState();
 int bf2AndroidContextState();
 int bf2AndroidAttitudeState();   // the vehicle's pitch and roll (helicopter tilt mode)
+int bf2AndroidHeightState();     // the vehicle's height (helicopter altitude hold)
 JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativePlayerStates(JNIEnv* env, jclass, jintArray out)
 {
-    if (!out || env->GetArrayLength(out) < 5) return;
-    const jint values[5] = {bf2AndroidPlayerState(), bf2AndroidWeaponState(), bf2AndroidSeatState(), bf2AndroidContextState(),
-                            bf2AndroidAttitudeState()};
-    env->SetIntArrayRegion(out, 0, 5, values);
+    if (!out || env->GetArrayLength(out) < 6) return;
+    const jint values[6] = {bf2AndroidPlayerState(), bf2AndroidWeaponState(), bf2AndroidSeatState(), bf2AndroidContextState(),
+                            bf2AndroidAttitudeState(), bf2AndroidHeightState()};
+    env->SetIntArrayRegion(out, 0, 6, values);
 }
 
 // A line from the Java shell in the log (the build, the phone's memory, how the previous run ended).
