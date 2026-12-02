@@ -7,13 +7,12 @@ aimed at phones whose GPUs have only Vulkan 1.1 and no BC texture compression, s
 ## Status
 
 The APK builds with `tools/build_apk.sh` and runs on a Galaxy A25 (Android 16, Mali-G68): menus,
-singleplayer and co-op with bots at 16, 32 and 64 players on the Battlefield 2 maps, and touch controls.
-Progress and the reasons behind each fix are in [docs/gles-backend.md](docs/gles-backend.md).
+singleplayer and co-op with bots at 16, 32 and 64 players on the Battlefield 2 and Special Forces maps,
+and touch controls. Big maps play without crashing, including the whole-map 64-player layers of
+community packs. Progress and the reasons behind each fix are in [docs/gles-backend.md](docs/gles-backend.md).
 
 Known problems:
 
-- Special Forces singleplayer: bots die right after they spawn. A log of such a round is needed to find
-  out why.
 - A PC that joins a game hosted on the phone returns to the menu.
 - Not tested yet: LAN or internet games between phones.
 - Bots in boats, on maps whose navigation data has no boat route type (Gulf of Oman, Sharqi Peninsula,

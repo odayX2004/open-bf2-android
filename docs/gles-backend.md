@@ -104,7 +104,9 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       Metal profile); the ATI shader path (adapter reports AMD, as under DXVK)
 - [x] Android build: out/android/OpenBF2.apk (NDK arm64, SDL3, data import, touch controls, crash log)
 - [x] Android: runs on the phone (Galaxy A25, Android 16, Mali-G68): menus, singleplayer and co-op with bots
-      at 16/32/64 players, touch controls. Open: Special Forces singleplayer bots die right after spawning.
+      at 16/32/64 players, Battlefield 2 and Special Forces, touch controls. Special Forces singleplayer
+      bots, which earlier died right after spawning, spawn and fight on the build with the route-finder
+      fixes below (reported from the phone; which change fixed it was not isolated).
 - [x] Bots on every map size: co-op 16/32/64 and singleplayer sp2 (32) / sp3 (64) layers from the conquest
       layouts; conquest 32/64 ship empty AI strategic areas, so they are generated from the control points
       (tools/map_sizes.py on a PC copy, MapSizes.java on the phone at import).
@@ -155,7 +157,7 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       cluster 1087, the last, has 4 portals at 7436, and with cost type 1 (ArmedCar) portal 4 is record
       7444. Infantry.clb has the same case (cluster 2073, cost type 0, record 8854). The function now
       answers "no portal" for an index at or past the cluster's portal count; every caller discards the
-      answer for such an index, so routes are unchanged.
+      answer for such an index, so routes are unchanged. Tested on the phone: no crash since.
 - [x] Bot boats on maps without a boat cost type (engine patch, AIPathfinding::MapContainer::init). Each
       route map lists its cost types in the level's ai/AI.ai (`aiPathfinding.map.addVehicleForClusterCost`),
       and each vehicle type maps to one (AIBehaviours.ai: Boat and LandingCraft to LandingCraft). Retail
