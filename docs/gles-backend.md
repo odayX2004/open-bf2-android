@@ -187,6 +187,15 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       deviation adds speedDev 3 (assault rifles 1) whenever a move input is held (|throttle| or |yaw| over
       0.01, not the actual speed), and the snipers' minDev is 5, so moving (or the RUN lock) while firing
       keeps them at their widest.
+- [x] LAN join: the LAN list worked (the engine's ServerBrowser listed the phone's game; [lan] log lines),
+      but every join left the server about 0.2 s after connecting. GameClient::handleChallenge answers the
+      server's challenge with the CD key from the registry (HKLM\...\Battlefield 2\ergc; on Linux and
+      Android the file Registry.con in XDG_DATA_HOME/OpenBF2) and disconnects with reason 7 when there is
+      none (OpenBF2's retail fix for the shipped crash). The app now writes a random key per install for
+      Battlefield 2 and Special Forces (CdKeys.java); a LAN server's authentication accepts any key. With
+      a key, OpenBF2's PC client joined the phone's Gulf of Oman conquest 64 game and loaded the map.
+      [join] log lines name each step (menu join, disc check, profile, network join result, the server's
+      disconnect code).
 - [x] Bot count and skill: the launcher writes the documented override block into mods/bf2/AI/AIDefault.ai
       (aiSettings.overrideMenuSettings 1, setMaxNBots, maxBotsIncludeHumans 0, setBotSkill) and
       sv.coopBotCount/Difficulty (tools/bot_settings.py on a PC). Without the override, singleplayer at 16

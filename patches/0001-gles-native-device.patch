@@ -675,6 +675,52 @@ index d5656dcf..fff3d344 100644
  		//there was an error - how should we handle these? or should we?
  		gsDebugFormat(GSIDebugCat_Common, GSIDebugType_Misc, GSIDebugLevel_WarmError,
  			"Failed to cancel thread\r\n");
+diff --git a/Code/BF2/External/GameSpy/serverbrowsing/sb_serverlist.c b/Code/BF2/External/GameSpy/serverbrowsing/sb_serverlist.c
+index b2a3cfff..838f346e 100644
+--- a/Code/BF2/External/GameSpy/serverbrowsing/sb_serverlist.c
++++ b/Code/BF2/External/GameSpy/serverbrowsing/sb_serverlist.c
+@@ -1853,6 +1853,11 @@ static SBError ProcessLanData(SBServerList *slist)
+ 		server = SBAllocServer(slist, saddr.sin_addr.s_addr, saddr.sin_port);
+ 		if (SBIsNullServer(server))
+ 			return sbe_allocerror;
++#if !defined(_WIN32)
++		// [CHOSEN, not recovered] port diagnostic: each server that answered the LAN broadcast
++		fprintf(stderr, "[lan] broadcast answered by %s:%d\n", inet_ntoa(saddr.sin_addr), (int)ntohs(saddr.sin_port));
++		fflush(stderr);
++#endif
+ 		SBServerSetFlags(server, UNSOLICITED_UDP_FLAG|NONSTANDARD_PORT_FLAG);
+ 		SBServerListAppendServer(slist, server);
+ 	}
+diff --git a/Code/BF2/External/gameswf/SwiffPlayer/SwiffPlayer.cpp b/Code/BF2/External/gameswf/SwiffPlayer/SwiffPlayer.cpp
+index d8b5475f..548fc067 100644
+--- a/Code/BF2/External/gameswf/SwiffPlayer/SwiffPlayer.cpp
++++ b/Code/BF2/External/gameswf/SwiffPlayer/SwiffPlayer.cpp
+@@ -7973,6 +7973,9 @@ void as_multiplay_joinServer(const gameswf::fn_call& fn)
+     ISwiffHost* h = g_swiffPlayerInstance->getSwiffHost();
+     bool running = false;
+     (void) h->isGameRunning(&running);                                         // +0xB8
++    // [CHOSEN, not recovered] port diagnostic: the menu's join request
++    std::fprintf(stderr, "[join] menu join %s: game running %d\n", fn.arg(0).to_string(), running ? 1 : 0);
++    std::fflush(stderr);
+     if (running)
+         fn.result->set_bool(false);
+     else if (h->checkDisc())                                                   // +0x2D0
+@@ -7988,10 +7991,15 @@ void as_multiplay_joinServer(const gameswf::fn_call& fn)
+         ::sscanf(id.c_str(), "%259s %d %d", buf, &first, &second);
+         address = buf;
+         const bool ok = h->joinServer(address, second, first);                 // +0x100
++        std::fprintf(stderr, "[join] queued %s port %d query port %d: %s\n", address.c_str(), second, first,
++                     ok ? "yes" : "no (SwiffHost::joinServer refused)");      // [CHOSEN] port diagnostic
++        std::fflush(stderr);
+         fn.result->set_bool(ok);
+     }
+     else
+     {
++        std::fprintf(stderr, "[join] refused: the disc check failed\n");     // [CHOSEN] port diagnostic
++        std::fflush(stderr);
+         h->reportNoDisc();                                                     // +0x2D4
+         fn.result->set_bool(false);
+     }
 diff --git a/Code/BF2/External/python-embedded/linux/CMakeLists.txt b/Code/BF2/External/python-embedded/linux/CMakeLists.txt
 index dfa5812e..0fa52cf9 100644
 --- a/Code/BF2/External/python-embedded/linux/CMakeLists.txt
@@ -696,6 +742,41 @@ index dfa5812e..0fa52cf9 100644
          message(FATAL_ERROR
              "dice_py/linux: pyconfig.h here is configure's output for Linux x86-64 (LP64, "
              "little-endian, 16-byte fpos_t); this is ${CMAKE_SYSTEM_PROCESSOR} with "
+diff --git a/Code/BF2/Game/GameClient/GameClient.cpp b/Code/BF2/Game/GameClient/GameClient.cpp
+index faaebc68..0f07c3d0 100644
+--- a/Code/BF2/Game/GameClient/GameClient.cpp
++++ b/Code/BF2/Game/GameClient/GameClient.cpp
+@@ -915,11 +915,18 @@ bool GameClient::receive(float dt)
+             const bool read = m_demoRecorder->readData(WorldPref::getTickCount(), m_bitStream);   // 54C3B0
+             code = (read && m_bitStream->m_highWaterBits != 0) ? 0 : 8;
+         }
++        if (code != 0 && code != 8 && code != 11 && code != 14)   // [CHOSEN, not recovered] port diagnostic
++        {
++            std::fprintf(stderr, "[join] network notification %d\n", code);
++            std::fflush(stderr);
++        }
+         switch (code)
+         {
+         case 0:
+             if (!m_connection->processReceivedPacket(m_bitStream))
+             {
++                std::fprintf(stderr, "[join] a server packet could not be decoded\n");   // [CHOSEN] diagnostic
++                std::fflush(stderr);
+                 disconnected = true;
+                 reason = 8;
+                 host->setMessageId(23);
+@@ -976,6 +983,11 @@ bool GameClient::receive(float dt)
+     while (code != 8);
+     if (!disconnected)
+         return !m_abortLoadingLevel;
++    // [CHOSEN, not recovered] port diagnostic: why the server connection ended (the last NetClient code,
++    // the disconnect reason and the menu message the player sees)
++    std::fprintf(stderr, "[join] disconnected: network code %d, reason %d, menu message %d\n", code, reason,
++                 host ? host->getMessageId() : -1);
++    std::fflush(stderr);
+     if (hudManager)
+         hudManager->showDisconnectMessage(
+             hudManager->getLocalizedString(std::string("GAME_MESSAGE_DISCONNECTED")));
 diff --git a/Code/BF2/Game/GameLogic/GameLogic.cpp b/Code/BF2/Game/GameLogic/GameLogic.cpp
 index ecc8820c..4b22fa54 100644
 --- a/Code/BF2/Game/GameLogic/GameLogic.cpp
@@ -1182,6 +1263,36 @@ index e0a89056..ab4fb70c 100644
  static void bf2NativeExitTrace()
  {
      void* frames[64];
+diff --git a/Code/BF2/Game/Main/BF2Engine.cpp b/Code/BF2/Game/Main/BF2Engine.cpp
+index 2dfdc7c5..8c6c0413 100644
+--- a/Code/BF2/Game/Main/BF2Engine.cpp
++++ b/Code/BF2/Game/Main/BF2Engine.cpp
+@@ -1785,6 +1785,10 @@ bool BF2Engine::startGame(bool noAutoJoin, bool startFromMenu)   // 2nd bool fro
+ 
+         // Join uses a five-second timeout; only result 1 indicates success.
+         const int joinResult = gameClient->joinServer(joinAddress, port, password, 5.0f, clPunkBuster);
++        // [CHOSEN, not recovered] port diagnostic: 1 joined; the rest are the menu's failure messages
++        std::fprintf(stderr, "[join] network join %s:%d -> %d%s\n", joinAddress.c_str(), port, joinResult,
++                     joinResult == 1 ? " (connected)" : "");
++        std::fflush(stderr);
+         if (joinResult == 1)
+         {
+ #if !DEDICATED
+@@ -2890,8 +2894,14 @@ bool BF2Engine::joinServer(const std::string& address, int /*port - taken and ne
+     {
+         IBase* lpm = classManager->getSingleton("LocalProfileManager");
+         if (!static_cast<ILocalProfileManager*>(lpm)->getCurrentProfile())
++        {
++            std::fprintf(stderr, "[join] %s refused: no profile is logged in\n", address.c_str());   // [CHOSEN] diagnostic
++            std::fflush(stderr);
+             return false;
++        }
+     }
++    std::fprintf(stderr, "[join] joining %s\n", address.c_str());   // [CHOSEN, not recovered] port diagnostic
++    std::fflush(stderr);
+     shutdownGame(false);
+     deactivateMenu();
+     settings->boolSet("GSIsServer", false);                 // vptr+0x54
 diff --git a/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.cpp b/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.cpp
 index d3c5fcf8..5b08a3b7 100644
 --- a/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.cpp
@@ -1603,6 +1714,113 @@ index 960be141..e0105b9b 100644
      if (menuLogic) return false;
      // [CHOSEN, not recovered] Issue #33: map/crosshair updates see the current projection.
      if (ref2System) ref2System->refreshHudLayout();
+diff --git a/Code/BF2/Menu/ServerBrowser.cpp b/Code/BF2/Menu/ServerBrowser.cpp
+index d7e04f1f..32c541d7 100644
+--- a/Code/BF2/Menu/ServerBrowser.cpp
++++ b/Code/BF2/Menu/ServerBrowser.cpp
+@@ -20,6 +20,19 @@
+ #include "../Game/Utility/BuildNrUtil.h"        // getServerName, getModName, getOS
+ #include "../Scene/Object/PlayerManager.h"      // world::playerManager (PE ds:0xA08F60)
+ #include "../Scene/Object/PlayerScoreData.h"
++#include <cstdio>   // [CHOSEN, not recovered] port diagnostic: LAN browse lines
++
++namespace {
++// [CHOSEN, not recovered] port diagnostic: one stderr line per LAN browse event (the log's [lan] lines).
++void lanLog(const char* what, SBServer server, const char* extra)
++{
++    in_addr address;
++    address.s_addr = server ? SBServerGetPublicInetAddress(server) : 0;
++    std::fprintf(stderr, "[lan] %s %s:%d %s\n", what, server ? inet_ntoa(address) : "-",
++                 server ? static_cast<int>(SBServerGetPublicQueryPort(server)) : 0, extra ? extra : "");
++    std::fflush(stderr);
++}
++}
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+@@ -311,6 +324,9 @@ bool ServerBrowser::startUpdate(bool async)
+         const SBError lanError = ServerBrowserLANUpdate(m_browser, async ? SBTrue : SBFalse, 29900, 29950);
+         if (ServerBrowserLANSendError(m_browser) != 0)   // [CHOSEN, not recovered], see reportLanBroadcastFailure
+             reportLanBroadcastFailure(ServerBrowserLANSendError(m_browser));
++        std::fprintf(stderr, "[lan] search started on query ports 29900-29950: %s\n",   // [CHOSEN] diagnostic
++                     lanError == sbe_noerror ? "ok" : "refused by the SDK");
++        std::fflush(stderr);
+         if (lanError != sbe_noerror)
+             return false;
+ #else
+@@ -737,6 +753,8 @@ void ServerBrowser::dispatchCallback(_ServerBrowser* browser, int reason, SBServ
+ // filled from its cached keys and added.
+ void ServerBrowser::onServerAdded(SBServer server)
+ {
++    if (!m_internet)   // [CHOSEN, not recovered] port diagnostic
++        lanLog("server answered", server, SBServerHasBasicKeys(server) ? "(with its keys)" : "(no keys yet)");
+     if (!SBServerHasBasicKeys(server) && !m_keepUnansweredServers)
+         return;
+     ui::ServerBrowserRecord record;
+@@ -752,6 +770,8 @@ void ServerBrowser::onServerUpdated(SBServer server)
+     ++m_results.revision;
+     if (m_suppressCallbacks)
+     {
++        if (!m_internet)   // [CHOSEN, not recovered] port diagnostic
++            lanLog("server info dropped (callbacks suppressed)", server, "");
+         ++m_results.revision;
+         return;
+     }
+@@ -762,6 +782,15 @@ void ServerBrowser::onServerUpdated(SBServer server)
+         sameGame = _stricmp(SBServerGetStringValue(server, qr2_registered_key_list[GAMENAME_KEY], ""), gameName.c_str()) == 0;
+     }
+     const bool hasBasicKeys = SBServerHasBasicKeys(server) != SBFalse;
++    if (!m_internet)   // [CHOSEN, not recovered] port diagnostic
++    {
++        char extra[160];
++        std::snprintf(extra, sizeof(extra), "gamename '%s' %s, %s",
++                      SBServerGetStringValue(server, qr2_registered_key_list[GAMENAME_KEY], ""),
++                      sameGame ? "matches" : "does not match",
++                      hasBasicKeys ? "keys complete: listed" : "keys missing: not listed");
++        lanLog("server info", server, extra);
++    }
+     if ((hasBasicKeys || m_keepUnansweredServers) && sameGame)
+     {
+         if (ui::ServerBrowserRecord* record = findRecord(m_results, server))
+@@ -788,6 +817,13 @@ void ServerBrowser::onServerDeleted(SBServer server)
+ // started flag falls either way.
+ void ServerBrowser::onUpdateComplete()
+ {
++    if (!m_internet)   // [CHOSEN, not recovered] port diagnostic
++    {
++        std::fprintf(stderr, "[lan] search complete: %u servers listed%s\n",
++                     static_cast<unsigned int>(m_results.records.size()),
++                     m_suppressCallbacks ? " (callbacks suppressed)" : "");
++        std::fflush(stderr);
++    }
+     if (!m_suppressCallbacks)
+     {
+         ++m_results.revision;
+diff --git a/Code/BF2/Menu/SwiffHost.cpp b/Code/BF2/Menu/SwiffHost.cpp
+index 6502805b..3c6f18bf 100644
+--- a/Code/BF2/Menu/SwiffHost.cpp
++++ b/Code/BF2/Menu/SwiffHost.cpp
+@@ -740,7 +740,11 @@ bool SwiffHost::moveServerEntry(unsigned int index, bool up)
+ bool SwiffHost::joinServer(const std::string& address, int port, int queryPort)
+ {
+     if (m_flagEC4)
++    {
++        std::fprintf(stderr, "[join] SwiffHost: a join is already pending\n");   // [CHOSEN] port diagnostic
++        std::fflush(stderr);
+         return false;
++    }
+     resetEndOfRoundInfo();
+     setPage(0);
+     IBase* profiles = classManager->getSingleton(std::string("LocalProfileManager"));
+@@ -750,6 +754,8 @@ bool SwiffHost::joinServer(const std::string& address, int port, int queryPort)
+     const std::string resolved = resolveHostName(address);
+     if (resolved == "")
+     {
++        std::fprintf(stderr, "[join] SwiffHost: '%s' does not resolve\n", address.c_str());   // [CHOSEN] diagnostic
++        std::fflush(stderr);
+         SwiffHostMessage message(3, std::string("invalidip"), 3);
+         postMessage(message);
+         return false;
 diff --git a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp b/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp
 index a7260387..1683c1c1 100644
 --- a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp

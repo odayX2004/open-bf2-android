@@ -13,9 +13,11 @@ community packs. Progress and the reasons behind each fix are in [docs/gles-back
 
 Known problems:
 
-- LAN: a game hosted on the phone, singleplayer included, answers LAN searches (checked from a PC on the
-  same Wi-Fi), and Battlefield 2 on a PC has joined one through GameRanger. Joining another LAN game from
-  the phone is not verified: OpenBF2's PC client, which runs the same join code, stayed at "connecting".
+- LAN: a game hosted on the phone (singleplayer and co-op included) shows in the LAN list, and OpenBF2's
+  PC client, which runs the phone's join code, joined one and loaded the map. The phone joining another
+  game is not tested on a phone yet. Joining needs a CD key: BF2 answers the server's challenge with it,
+  and without one the client left every server right after connecting. The app makes a random key for
+  each install (LAN servers accept any key); it is not a key for internet servers.
 - Bots in boats, on maps whose navigation data has no boat route type (Gulf of Oman, Sharqi Peninsula,
   Zatar Wetlands, and Devils Perch, Ghost Town and Mass Destruction in Special Forces), plan with the
   tank routes, so they may not find a way across water.
@@ -119,6 +121,8 @@ in `out/android/dotandroid`.
   - `[bots]`: spawns, refused spawns with the reason, deaths with who hit them and with what, revives,
     and every 20 s a summary per team (bots up, down and dead, moving or not, tickets, spawn groups
     open to bots);
+  - `[lan]` and `[join]`: the LAN search (who answered, what was listed) and each step of a join, with
+    the server's refusal code when it ends;
   - `[crash]`: the signal and the backtrace of a crash.
 
 ## Game data
