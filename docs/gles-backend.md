@@ -196,6 +196,21 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       a key, OpenBF2's PC client joined the phone's Gulf of Oman conquest 64 game and loaded the map.
       [join] log lines name each step (menu join, disc check, profile, network join result, the server's
       disconnect code).
+- [x] Content check off in games the phone hosts (engine patch, GameServer::init): with DICE's fingerprint
+      lists present (std_archive.md5, bst_archive.md5 and the _mod ones) the server compares each client's
+      level and archive hashes with them and kicks a mismatch (disconnect 27, "modified content"). The
+      phone's levels always differ (MapSizes rewrites server.zip; community packs), so a joining PC was
+      kicked after loading. BF2_CONTENT_CHECK=1 restores the check.
+- [x] Helicopter controls (FpsPad): the left stick pulses W/S (collective) and A/D (yaw) in proportion to the
+      push (420 ms period, at least the shortest press, held from 85 %), with a 0.25 / 0.30 dead zone and the
+      minor axis dropped when a push is mostly one way. Tilt mode (on by default): the engine publishes the
+      vehicle's pitch and roll (BF2HudManagerUpdate.cpp, from the absolute transformation's forward.y and
+      right.y), the right stick sets the wanted lean (up to 25 degrees by default) and the pad sends mouse
+      deltas from a damped correction (0.045 of input 1.0 per degree, minus 0.012 per degree per second of
+      turn rate, capped at 0.9); a released stick levels the helicopter. Each axis checks that its
+      correction moves the attitude its way and turns round once if not (a different air mouse invert);
+      beyond 75 degrees the stick is a plain rate stick until the helicopter is within 20 degrees of level.
+      Not flown on the phone yet: the gains may need tuning.
 - [x] Bot count and skill: the launcher writes the documented override block into mods/bf2/AI/AIDefault.ai
       (aiSettings.overrideMenuSettings 1, setMaxNBots, maxBotsIncludeHumans 0, setBotSkill) and
       sv.coopBotCount/Difficulty (tools/bot_settings.py on a PC). Without the override, singleplayer at 16

@@ -1247,6 +1247,26 @@ index 88923cef..57fe3c9f 100644
  
      // and the kit at its feet
      const int kitKey2 = player->getKit() + (player->getTeam() << 8);
+diff --git a/Code/BF2/Game/GameServer/GameServer.cpp b/Code/BF2/Game/GameServer/GameServer.cpp
+index 1c703d3a..a0b19dd9 100644
+--- a/Code/BF2/Game/GameServer/GameServer.cpp
++++ b/Code/BF2/Game/GameServer/GameServer.cpp
+@@ -313,6 +313,15 @@ bool GameServer::init()
+     const bool booster = loadStdArchiveFingerprints("bst_archive.md5", m_bstArchiveMd5);
+     const bool boosterMod = loadStdArchiveFingerprints("bst_archive_mod.md5", m_bstArchiveModMd5);
+     m_useContentChecking = standard && standardMod && booster && boosterMod;
++    // [CHOSEN, not recovered] Android port: the levels on the phone carry the bot layers the app adds
++    // (MapSizes rewrites each server.zip) and community map packs, so their fingerprints never match
++    // DICE's lists and every client was kicked "for using modified data" (disconnect 27). A game this
++    // port hosts does not check content unless BF2_CONTENT_CHECK=1.
++    {
++        const char* check = std::getenv("BF2_CONTENT_CHECK");
++        if (!check || check[0] != '1')
++            m_useContentChecking = false;
++    }
+     loadMiscFingerprints();
+     serverInfo->m_block.useContentChecking = m_useContentChecking;
+     m_initComplete = true;
 diff --git a/Code/BF2/Game/Main/BF2.cpp b/Code/BF2/Game/Main/BF2.cpp
 index e0a89056..ab4fb70c 100644
 --- a/Code/BF2/Game/Main/BF2.cpp
@@ -1496,10 +1516,10 @@ index bdfe0de1..268aeda7 100644
              ->getInputDevice(io::IDFFalcon)
          && static_cast<io::IInputDeviceManager*>(io::inputDeviceManager)
 diff --git a/Code/BF2/Menu/BF2HudManagerUpdate.cpp b/Code/BF2/Menu/BF2HudManagerUpdate.cpp
-index 960be141..e0105b9b 100644
+index 960be141..ba571c9c 100644
 --- a/Code/BF2/Menu/BF2HudManagerUpdate.cpp
 +++ b/Code/BF2/Menu/BF2HudManagerUpdate.cpp
-@@ -35,12 +35,46 @@
+@@ -35,12 +35,51 @@
  #if !defined(_M_IX86)
  #include <cmath>
  #endif
@@ -1531,6 +1551,11 @@ index 960be141..e0105b9b 100644
 +extern "C" int bf2AndroidWeaponState() { return g_androidWeapon.load(std::memory_order_relaxed); }
 +extern "C" int bf2AndroidSeatState() { return g_androidSeats.load(std::memory_order_relaxed); }
 +extern "C" int bf2AndroidContextState() { return g_androidContext.load(std::memory_order_relaxed); }
++// [CHOSEN, not recovered] Android port: the vehicle's attitude for the touch controls' helicopter tilt mode:
++// pitch (nose up positive) in the low 16 bits and roll (right side down positive) in the high 16 bits, both
++// in tenths of a degree; 0x80008000 when the player is in no vehicle.
++std::atomic<int> g_androidAttitude{static_cast<int>(0x80008000u)};
++extern "C" int bf2AndroidAttitudeState() { return g_androidAttitude.load(std::memory_order_relaxed); }
 +#endif
  
  namespace dice { namespace hfe {
@@ -1546,7 +1571,7 @@ index 960be141..e0105b9b 100644
  namespace hud {
  namespace {
  // Retail stores the timer but compares the retained x87 result, before float
-@@ -127,10 +161,167 @@ std::string requestInUseMessage(int type)
+@@ -127,10 +166,177 @@ std::string requestInUseMessage(int type)
      default: return "";
      }
  }
@@ -1588,6 +1613,7 @@ index 960be141..e0105b9b 100644
 +    static unsigned s_nearby = 0;
 +    static unsigned s_frames = 0;
 +    unsigned state = 0, weapon = 0, seats = 0, context = 15u << 16;
++    unsigned attitude = 0x80008000u;
 +    unsigned category = 4;
 +    IObject* const vehicle = player ? player->getVehicle() : 0;
 +    if (vehicle && vehicle->getTemplate()) {
@@ -1667,6 +1693,14 @@ index 960be141..e0105b9b 100644
 +                            }
 +                    }
 +                }
++                if (kind == 3 && root) {
++                    // rows of the absolute transformation are the right, up and forward axes
++                    const Mat4& m = root->getAbsoluteTransformation();
++                    const float pitch = std::asin(std::max(-1.0f, std::min(1.0f, m.m[9]))) * 572.9578f;
++                    const float roll = -std::asin(std::max(-1.0f, std::min(1.0f, m.m[1]))) * 572.9578f;
++                    attitude = (static_cast<unsigned>(static_cast<int>(pitch)) & 0xffffu)
++                             | ((static_cast<unsigned>(static_cast<int>(roll)) & 0xffffu) << 16);
++                }
 +                if (kind == 3 && root && root->getTemplate()) {
 +                    if (const IPlayerControlObjectTemplate* const t = static_cast<const IPlayerControlObjectTemplate*>(
 +                            root->getTemplate()->queryInterface(IID_IPlayerControlObjectTemplate)))
@@ -1701,6 +1735,7 @@ index 960be141..e0105b9b 100644
 +    g_androidWeapon.store(static_cast<int>(weapon), std::memory_order_relaxed);
 +    g_androidSeats.store(static_cast<int>(seats), std::memory_order_relaxed);
 +    g_androidContext.store(static_cast<int>(context), std::memory_order_relaxed);
++    g_androidAttitude.store(static_cast<int>(attitude), std::memory_order_relaxed);
 +}
 +#endif
  } // namespace

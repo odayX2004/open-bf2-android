@@ -17,7 +17,9 @@ Known problems:
   PC client, which runs the phone's join code, joined one and loaded the map. The phone joining another
   game is not tested on a phone yet. Joining needs a CD key: BF2 answers the server's challenge with it,
   and without one the client left every server right after connecting. The app makes a random key for
-  each install (LAN servers accept any key); it is not a key for internet servers.
+  each install (LAN servers accept any key); it is not a key for internet servers. A game the phone hosts
+  does not check the joining player's files ("modified content"): the app adds bot layers to every map,
+  so they never match DICE's fingerprints. Joining a PC server that checks content still fails.
 - Bots in boats, on maps whose navigation data has no boat route type (Gulf of Oman, Sharqi Peninsula,
   Zatar Wetlands, and Devils Perch, Ghost Town and Mass Destruction in Special Forces), plan with the
   tank routes, so they may not find a way across water.
@@ -98,7 +100,9 @@ in `out/android/dotandroid`.
     (hold to confirm); gunner and passenger seats get a left FIRE;
   - jets and helicopters: the stick is throttle (push all the way for afterburner) or collective, and
     rudder/yaw sideways; the right side is a flight stick; FIRE, missiles/bombs, FLARES, LOOK (hold and
-    slide), EJECT (hold);
+    slide), EJECT (hold). In a helicopter the left stick is proportional (a part push pulses the
+    collective or yaw, a full push holds it), and in tilt mode (on by default) the right stick sets how
+    far the helicopter leans and a released stick levels it so it hovers;
   - locks: lift the left thumb in the ring above the stick to keep running (RUN), driving (CRUISE) or
     full throttle (THR); tap the tag to unlock;
   - AIM and RELOAD check the weapon's answer and press again when a press was lost; an empty magazine
@@ -111,7 +115,8 @@ in `out/android/dotandroid`.
   The launcher sets look speed (and while zoomed), the AIM button (toggle, hold, toggle + peek), turret
   and flight stick speed, vehicle aiming (stick or drag), the WPN tap, the exit hold, the shortest key
   press, button size and visibility, the crouch toggle, re-zoom, auto-reload, the forward lock, the left
-  FIRE, hints, the flight stick direction and vibration, and the spread of your own weapons (25-100 % of the
+  FIRE, hints, the flight stick direction and vibration, helicopter tilt mode and its lean at full stick, and the
+  spread of your own weapons (25-100 % of the
   game's, in games the phone hosts; bots keep theirs).
 - Log for bug reports: Android/data/io.github.sami16kazah.openbf2/files/openbf2.log (the run before it
   is openbf2.prev.log, which is the one to send after a crash). The launcher shows the build's date and

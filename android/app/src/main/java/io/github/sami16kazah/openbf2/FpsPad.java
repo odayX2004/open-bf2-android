@@ -285,6 +285,33 @@ public class FpsPad extends View {
     void setHud(int mode) { hudMode = mode; }
 
     /** The player, weapon, seat and context words (bit layouts: engine Menu/BF2HudManagerUpdate.cpp). */
+    // helicopter tilt mode: the attitude the engine publishes (tenths of a degree; 0x80008000 = no vehicle),
+    // its rate (deg/s, smoothed), and the per-axis direction check
+    private boolean attValid, tiltGaveUp;
+    private float attPitch, attRoll, attPitchRate, attRollRate;
+    private long attAt;
+    private float tiltSignP = 1f, tiltSignR = 1f, tiltCorrP, tiltCorrR, tiltWorkP, tiltWorkR;
+
+    void setAttitude(int a) {
+        long t = SystemClock.uptimeMillis();
+        if (a == 0x80008000) {
+            attValid = false;
+            return;
+        }
+        float p = (short) (a & 0xffff) / 10f, r = (short) (a >> 16) / 10f;
+        float dt = (t - attAt) / 1000f;
+        if (attValid && dt > 0.01f && dt < 0.5f) {
+            attPitchRate += ((p - attPitch) / dt - attPitchRate) * 0.5f;
+            attRollRate += ((r - attRoll) / dt - attRollRate) * 0.5f;
+        } else {
+            attPitchRate = attRollRate = 0;
+        }
+        attPitch = p;
+        attRoll = r;
+        attAt = t;
+        attValid = true;
+    }
+
     void setState(int player, int weapon, int seats, int context) {
         pw = player;
         ww = weapon;
@@ -2106,13 +2133,17 @@ public class FpsPad extends View {
                     if (axis(old, K_D, nx, 0.30f, 0.24f)) mask |= K_D;
                     if ((mask & K_W) != 0 && fullForward(old, mag, ang)) mask |= K_SHIFT;   // afterburner
                     break;
-                case SM_HELI:
-                    // centred sends nothing: BF2's vertical regulator then holds the height
-                    if (axis(old, K_W, ny, 0.30f, 0.24f)) mask |= K_W;
-                    if (axis(old, K_S, -ny, 0.30f, 0.24f)) mask |= K_S;
-                    if (axis(old, K_A, -nx, 0.25f, 0.20f)) mask |= K_A;
-                    if (axis(old, K_D, nx, 0.25f, 0.20f)) mask |= K_D;
+                case SM_HELI: {
+                    // centred sends nothing: BF2's vertical regulator then holds the height. BF2 reads W/S
+                    // (collective) and A/D (yaw) as on or off, so a part push pulses the key and a full push
+                    // holds it; a push that is mostly one way leaves the other axis alone
+                    float vx = nx, vy = ny;
+                    if (Math.abs(vx) > 1.8f * Math.abs(vy)) vy = 0;
+                    else if (Math.abs(vy) > 1.8f * Math.abs(vx)) vx = 0;
+                    if (heliPulse(vy, 0.25f, 0)) mask |= vy > 0 ? K_W : K_S;
+                    if (heliPulse(vx, 0.30f, 210)) mask |= vx > 0 ? K_D : K_A;
                     break;
+                }
                 default:
                     break;
             }
@@ -2124,6 +2155,18 @@ public class FpsPad extends View {
         // a held crouch would keep the soldier from sprinting
         if ((mask & K_SHIFT) != 0 && (old & K_SHIFT) == 0 && sit == FOOT) setCrouchLatch(false);
         setStickKeys(mask, true);
+    }
+
+    /** A helicopter stick axis: off inside the dead zone, then pulses of the key over a 420 ms period whose
+     *  share grows with the push (at least the shortest press), held from 85 % of the way out. */
+    private boolean heliPulse(float v, float dead, long phase) {
+        float a = Math.abs(v);
+        if (a < dead) return false;
+        float u = Math.min(1f, (a - dead) / (0.85f - dead));
+        final long period = 420;
+        long on = Math.max(minHold() + 20, (long) (u * period));
+        if (u >= 0.999f || on >= period - 80) return true;
+        return (now + phase) % period < on;
     }
 
     private static boolean axis(int old, int bit, float v, float on, float off) {
@@ -2245,12 +2288,17 @@ public class FpsPad extends View {
      *  delta of each tick, capped, and only while new delta arrives: a held deflection sends a steady
      *  stream, full deflection being input 1.0 per engine tick at the measured frame rate. */
     private void sticks() {
+        if (sit == HELI && stick != null && !drawerOpen) stickMap();   // the collective and yaw pulses run on time
         boolean cam = false, any = false;
+        Track flightTrack = null;
         for (int i = 0; i < tracks.size(); i++) {
             int d = tracks.valueAt(i).drag;
             if (d == D_CAM) cam = true;
+            if (d == D_FLIGHT) flightTrack = tracks.valueAt(i);
             if (d == D_AIM || d == D_CAM || d == D_FLIGHT) any = true;
         }
+        boolean tilt = heliTilt();
+        if (tilt) any = true;
         if (!any || roseOverlay) {
             rateActive = false;
             restX = restY = 0;
@@ -2277,7 +2325,7 @@ public class FpsPad extends View {
                     vx += dx * f;
                     vy += dy * f * settings.turretVertical / 100f;
                 }
-            } else if (t.drag == D_FLIGHT && !cam) {                       // free look holds the stick
+            } else if (t.drag == D_FLIGHT && !cam && !tilt) {              // free look holds the stick
                 float rate = (sit == HELI ? TICK_HELI : TICK_JET) * fps * settings.flight / 100f;
                 float r = FLIGHT_R * h;
                 float nx = (t.x - t.ax) / r, ny = (t.y - t.ay) / r;
@@ -2290,6 +2338,11 @@ public class FpsPad extends View {
                 vy += flightCurve(ny) * rate * (settings.invertFlight ? -1f : 1f);
             }
         }
+        if (tilt && !cam) {
+            float[] v = tiltCommand(flightTrack, dt);
+            vx += v[0];
+            vy += v[1];
+        }
         restX += vx * dt;
         restY += vy * dt;
         int sx = (int) restX, sy = (int) restY;                           // whole counts; the rest waits
@@ -2297,6 +2350,74 @@ public class FpsPad extends View {
         restY -= sy;
         if (sx != 0 || sy != 0) GameActivity.mouse(0, MotionEvent.ACTION_MOVE, sx, sy, true);
     }
+
+    /** Tilt mode flies the pilot's helicopter by attitude: the right stick sets the pitch and roll it leans
+     *  to (up to the launcher's angle; pushed up = nose down unless the flight stick is inverted) and a
+     *  released stick levels it, so it hovers. BF2 turns an aircraft by the mouse delta of each tick, so the
+     *  pad sends what a pilot's hand would: a correction toward the wanted angle, damped by the turn rate. */
+    private boolean heliTilt() {
+        if (sit != HELI || !settings.heliTilt || !attValid || !bit(pw, 7)) return false;
+        if (tiltGaveUp) {
+            // upside down or spinning: the stick is a plain rate stick until the helicopter is near level
+            if (Math.abs(attPitch) < 20f && Math.abs(attRoll) < 20f) tiltGaveUp = false;
+            return false;
+        }
+        if (Math.abs(attPitch) > 75f || Math.abs(attRoll) > 75f) {
+            tiltGaveUp = true;
+            return false;
+        }
+        return true;
+    }
+
+    /** Mouse counts per second for the tilt controller, X then Y. */
+    private float[] tiltCommand(Track t, float dt) {
+        float maxTilt = settings.heliTiltMax;
+        float wantP = 0f, wantR = 0f;
+        if (t != null) {
+            float r = FLIGHT_R * h;
+            float nx = (t.x - t.ax) / r, ny = (t.y - t.ay) / r;
+            float len = (float) Math.sqrt(nx * nx + ny * ny);
+            if (len > 1f) {
+                nx /= len;
+                ny /= len;
+            }
+            wantR = tiltCurve(nx) * maxTilt;                              // right = roll right
+            wantP = tiltCurve(ny) * maxTilt * (settings.invertFlight ? -1f : 1f);   // up (ny < 0) = nose down
+        }
+        float gain = settings.flight / 100f;
+        float uP = clamp1((0.045f * (wantP - attPitch) - 0.012f * attPitchRate) * gain, 0.9f);
+        float uR = clamp1((0.045f * (wantR - attRoll) - 0.012f * attRollRate) * gain, 0.9f);
+        // direction check: a sustained correction must move the attitude its way; if it moves the other way
+        // (a different mouse invert in the game's air controls), that axis is turned round once
+        if (Math.abs(uP) > 0.3f) {
+            tiltCorrP += Math.signum(uP) * attPitchRate * dt;
+            tiltWorkP += dt;
+            if (tiltWorkP > 0.6f) {
+                if (tiltCorrP < -6f) tiltSignP = -tiltSignP;
+                tiltCorrP = tiltWorkP = 0;
+            }
+        }
+        if (Math.abs(uR) > 0.3f) {
+            tiltCorrR += Math.signum(uR) * attRollRate * dt;
+            tiltWorkR += dt;
+            if (tiltWorkR > 0.6f) {
+                if (tiltCorrR < -6f) tiltSignR = -tiltSignR;
+                tiltCorrR = tiltWorkR = 0;
+            }
+        }
+        float rate = TICK_HELI * fps;                                     // counts per second = input 1.0
+        // mouse right rolls right; mouse down (positive Y) raises the nose
+        return new float[] {tiltSignR * uR * rate, tiltSignP * uP * rate};
+    }
+
+    private static float tiltCurve(float v) {
+        float a = Math.abs(v);
+        if (a < 0.06f) return 0f;
+        float u = (a - 0.06f) / 0.94f;
+        return Math.signum(v) * (0.4f * u + 0.6f * u * u);
+    }
+
+    private static float clamp1(float v, float max) { return Math.max(-max, Math.min(max, v)); }
 
     /** Per axis: dead zone 0.08, then 0.25u + 0.75u^2 (fine corrections near the centre). */
     private static float flightCurve(float v) {
@@ -2334,7 +2455,8 @@ public class FpsPad extends View {
         }
         pumpAll();
         boolean busy = tracks.size() > 0 || keysBusy() || hudBtn != 0 || roseWaitKey != 0 || keyboardAt != 0
-                || secondTickAt != 0 || aimWish != zoomed;
+                || secondTickAt != 0 || aimWish != zoomed
+                || (sit == HELI && mode == MODE_PLAY && heliTilt());   // tilt mode levels with no finger down
         if (busy && !serviceQueued) {
             serviceQueued = true;
             postOnAnimation(serviceRun);
