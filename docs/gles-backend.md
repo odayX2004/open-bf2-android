@@ -231,5 +231,8 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
 - [x] All weapons unlocked: BF2_UNLOCK_ALL=1 turns on ServerGameLogic's unlock-all mode (engine patch).
       Editing unlocks.py does nothing: pers_plrSetUnlocks stores 0 for every slot (a retail defect that
       OpenBF2 keeps).
-- [ ] LAN and multiplayer tested phone-to-phone / phone-to-PC (a PC that joins a game hosted on the phone
-      returns to the menu)
+- [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
+      joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
+      up). The first try was turned away with "level differs": the PC copy's server.zip carried an older
+      tool's bot layers (map_sizes.py v8), the phone's was the pack's untouched file (MapSizes keeps a pack's
+      own layers). Phone-to-phone is not tested yet.
