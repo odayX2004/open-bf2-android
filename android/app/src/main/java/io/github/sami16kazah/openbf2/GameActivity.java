@@ -242,7 +242,11 @@ public class GameActivity extends SDLActivity {
     static void mouse(int button, int action, float x, float y, boolean relative) {
         onNativeMouse(button, action, x, y, relative);
     }
+    /** The Android keyboard for the game's text fields (chat, Connect to IP, names). A plain text field with
+     *  no suggestions, so every key is committed at once and reaches the game as SDL text input; with input
+     *  type 0 (none) many keyboards, Samsung's among them, sent nothing for digits and the dot. */
     void showKeyboard() {
-        showTextInput(0, 0, 0, 1, 1);
+        showTextInput(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, 0, 0, 1, 1);
     }
 }
