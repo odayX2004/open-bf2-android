@@ -103,7 +103,8 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
 - [x] MojoShader GLSL: SM1.4 TEXCRD/TEXLD (patches/mojoshader-glsl-sm14.patch, ported from OpenBF2's
       Metal profile); the ATI shader path (adapter reports AMD, as under DXVK)
 - [x] Android build: out/android/OpenBF2.apk (NDK arm64, SDL3, data import, touch controls, crash log)
-- [ ] Android: first run on the phone (Galaxy A25) - not yet tested on a device
+- [x] Android: runs on the phone (Galaxy A25, Android 16, Mali-G68): menus, singleplayer and co-op with bots
+      at 16/32/64 players, touch controls. Open: Special Forces singleplayer bots die right after spawning.
 - [x] Bots on every map size: co-op 16/32/64 and singleplayer sp2 (32) / sp3 (64) layers from the conquest
       layouts; conquest 32/64 ship empty AI strategic areas, so they are generated from the control points
       (tools/map_sizes.py on a PC copy, MapSizes.java on the phone at import).
@@ -177,4 +178,5 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
 - [x] All weapons unlocked: BF2_UNLOCK_ALL=1 turns on ServerGameLogic's unlock-all mode (engine patch).
       Editing unlocks.py does nothing: pers_plrSetUnlocks stores 0 for every slot (a retail defect that
       OpenBF2 keeps).
-- [ ] LAN and multiplayer tested phone-to-phone / phone-to-PC
+- [ ] LAN and multiplayer tested phone-to-phone / phone-to-PC (a PC that joins a game hosted on the phone
+      returns to the menu)
