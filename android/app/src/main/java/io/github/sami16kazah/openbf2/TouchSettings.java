@@ -53,6 +53,9 @@ final class TouchSettings {
     int minPress = 120;
     /** Stick legends, ghost sticks and one-time tips. */
     boolean hints = true;
+    /** The spread of the player's own weapons, % of the game's (100: unchanged), in games the phone hosts;
+     *  the engine reads it as BF2_SPREAD (set by GameActivity). Bots keep theirs. */
+    int spread = 100;
     /** The one-time tips already shown (FpsPad's TIP_* bits). */
     int tips;
 
@@ -79,6 +82,7 @@ final class TouchSettings {
         s.exitHold = clamp(p.getInt("exitHold", s.exitHold), 0, 800);
         s.minPress = clamp(p.getInt("minPress", s.minPress), 80, 200);
         s.hints = p.getBoolean("hints", s.hints);
+        s.spread = clamp(p.getInt("spread", s.spread), 25, 100);
         s.tips = p.getInt("tips", 0);
         return s;
     }
@@ -92,7 +96,7 @@ final class TouchSettings {
                 .putBoolean("haptics", haptics).putInt("aimMode", aimMode).putBoolean("rezoom", rezoom)
                 .putBoolean("autoReload", autoReload).putBoolean("forwardLock", forwardLock)
                 .putBoolean("leftFire", leftFire).putInt("wpnTap", wpnNext ? 1 : 0).putInt("exitHold", exitHold)
-                .putInt("minPress", minPress).putBoolean("hints", hints).apply();
+                .putInt("minPress", minPress).putBoolean("hints", hints).putInt("spread", spread).apply();
     }
 
     /** Remembers which one-time tips were shown (turning Control hints off and on does not repeat them). */

@@ -125,6 +125,9 @@ public class GameActivity extends SDLActivity {
             Os.setenv("BF2_METAL_SKIP_REFUSED_DRAWS", "1", true);
             // the launcher's "all weapons unlocked" (the engine's unlock-all mode)
             Os.setenv("BF2_UNLOCK_ALL", Unlocks.enabled(SetupActivity.gameDir(this)) ? "1" : "0", true);
+            // the launcher's weapon spread for the player (percent of the game's; the engine scales it only in
+            // games the phone hosts)
+            Os.setenv("BF2_SPREAD", Integer.toString(TouchSettings.load(this).spread), true);
             // the launcher's graphics quality: texture size (memory) and the video preset
             int graphics = Graphics.current(SetupActivity.gameDir(this));
             Os.setenv("BF2_SKIP_MIP_LEVELS", Graphics.skipMipLevels(graphics), true);

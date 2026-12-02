@@ -115,8 +115,10 @@ public class FpsPad extends View {
         boolean queued;           // one more press waits for its turn
         long queuedHold;          // its length when longer than the minimum hold
         long tapUntil;            // the running press ends then (0: none)
+        long fresh;               // fingers that pressed while only a tap's minimum hold kept it down: they
+                                  // get their own press after the key has been up (every tap counts)
         Key(int code) { this.code = code; }
-        boolean busy() { return sent || queued || owners != 0 || tapUntil != 0; }
+        boolean busy() { return sent || queued || owners != 0 || tapUntil != 0 || fresh != 0; }
     }
 
     /** A control at a fixed place; what it does, its label and its size follow the situation. */
@@ -148,6 +150,7 @@ public class FpsPad extends View {
         boolean zoomedAtDown;     // AIM: the weapon was zoomed when it went down
         boolean fireCut;          // FIRE let go of LMB for a reload and presses again after it
         float bufX, bufY;         // rose steering that waits for the rose to open
+        boolean heldBack;         // it went down while the rose hid the controls: it acts when the rose goes
     }
 
     private final TouchSettings settings;
@@ -181,8 +184,13 @@ public class FpsPad extends View {
     private int lock = LOCK_NONE;
     private Track stick, fanTrack, chipsTrack;
     private int stickMask, sector = -1;
-    private int roseWaitKey;
-    private long roseWaitUntil, keyboardAt, secondTickAt;
+    // a rose pick after the lift: Q / T held by OWN_ROSE, then one LMB click on the item (see roseLift)
+    private static final int ROSE_IDLE = 0, ROSE_WAIT = 1, ROSE_CLICK = 2, ROSE_LET_GO = 3;
+    private static final long ROSE_SETTLE = 100;          // BF2 moves its pointer on the next input ticks
+    private int roseWaitKey, roseStep;
+    private long roseAt, keyboardAt, secondTickAt;
+    private float roseBufX, roseBufY;
+    private boolean wakeHeldBack;
     private long carryAt;
     private float carryDx, carryDy;
     private int carryDrag;
@@ -418,6 +426,10 @@ public class FpsPad extends View {
             roseOpen = roseOverlay = questionShown = false;
         }
         layout();
+        if (wakeHeldBack) {
+            wakeHeldBack = false;
+            if (mode == MODE_PLAY && !roseOverlay) wakeTouches();
+        }
         lastPoll = now;
         service();
         invalidate();
@@ -550,7 +562,13 @@ public class FpsPad extends View {
     private void hold(int code, long owner, long at) {
         Key k = key(code);
         if (at > k.notBefore) k.notBefore = at;
-        k.owners |= owner;
+        if (k.sent && k.owners == 0 && owner < OWN_STICK) {
+            // only the last tap's minimum hold keeps it down: a new finger press is a new press (a
+            // semi-auto or bolt-action shot), not part of the old one
+            k.fresh |= owner;
+        } else {
+            k.owners |= owner;
+        }
         pump(k);
     }
 
@@ -558,7 +576,15 @@ public class FpsPad extends View {
      *  so a quick tap is never lost. */
     private void release(int code, long owner) {
         Key k = keys[code];
-        if (k == null || (k.owners & owner) == 0) return;
+        if (k == null) return;
+        if ((k.fresh & owner) != 0) {
+            k.fresh &= ~owner;
+            k.queued = true;                             // its own press still comes, as a tap
+            k.queuedHold = 0;
+            pump(k);
+            return;
+        }
+        if ((k.owners & owner) == 0) return;
         k.owners &= ~owner;
         if (k.owners == 0 && !k.sent && k.tapUntil == 0 && !k.queued) {
             k.queued = true;
@@ -570,8 +596,9 @@ public class FpsPad extends View {
     /** The owner lets go and any press it still waited for is dropped (cancels, latches, locks). */
     private void drop(int code, long owner) {
         Key k = keys[code];
-        if (k == null || (k.owners & owner) == 0) return;
+        if (k == null || ((k.owners | k.fresh) & owner) == 0) return;
         k.owners &= ~owner;
+        k.fresh &= ~owner;
         pump(k);
     }
 
@@ -603,6 +630,10 @@ public class FpsPad extends View {
     /** Sends what is due for one key; the service calls it again on later frames for what is not due yet. */
     private void pump(Key k) {
         if (k.tapUntil != 0 && now >= k.tapUntil) k.tapUntil = 0;
+        if (k.fresh != 0 && !k.sent) {                   // the old press is up: the new one takes over
+            k.owners |= k.fresh;
+            k.fresh = 0;
+        }
         boolean want = k.owners != 0 || k.tapUntil != 0 || (k.queued && !k.sent);
         if (want && !k.sent) {
             if (now < Math.max(k.upAt + gapOf(k), k.notBefore)) return;
@@ -662,6 +693,7 @@ public class FpsPad extends View {
         crouchLatch = false;
         lock = LOCK_NONE;
         roseWaitKey = 0;
+        roseStep = ROSE_IDLE;
         keyboardAt = 0;
         stickMask = 0;
         sector = -1;
@@ -963,6 +995,7 @@ public class FpsPad extends View {
             fanTrack = null;
             chipsTrack = null;
         }
+        if (!overlay && roseOverlay) wakeHeldBack = true;   // after the layout shows the controls again
         roseOpen = open;
         roseOverlay = overlay;
         if (open) {
@@ -1419,8 +1452,10 @@ public class FpsPad extends View {
         float x = t.x0, y = t.y0;
         boolean left = x < ZONE_X * w;
         if (roseOverlay) {
-            // any mouse movement would move the rose pointer: only the left stick works
+            // any mouse movement would move the rose pointer: only the left stick works; other touches
+            // wait and act when the rose goes (wakeTouches)
             if (left && y > BAR_Y * h && stickMode() != SM_NONE) stickDown(t);
+            else t.heldBack = true;
             return;
         }
         if (sit == SKYDIVE) {
@@ -1733,15 +1768,71 @@ public class FpsPad extends View {
         else selectSlot(s);
     }
 
-    /** A quick tap on SPOT / ORDERS keeps Q / T down until the rose shows (at most 300 ms), so the lift
-     *  picks the centre item (spot what the crosshair is on). */
+    /** Lifting SPOT / ORDERS / SQ ROSE sends the rose item under the pointer. BF2 sends an item only on a
+     *  left click while the rose is open (its buttons act on GIOk, which is LMB); letting go of Q / T just
+     *  closes the rose. So Q / T stays down (OWN_ROSE) until the rose shows (at most 400 ms), the steering
+     *  still held back goes in, LMB clicks once BF2 has moved its pointer, and Q / T goes up after the
+     *  click (roseService). A still tap picks the centre item: spot what the crosshair is on. */
     private void roseLift(Track t) {
-        boolean tapped = now - t.t0 < 250 && t.travel < TAP_MOVE * h;
-        if (!tapped || roseOpen) return;
-        if (roseWaitKey != 0 && roseWaitKey != t.key) release(roseWaitKey, OWN_ROSE);
+        if (roseWaitKey != 0 && roseWaitKey != t.key) roseEnd();
         hold(t.key, OWN_ROSE, 0);
         roseWaitKey = t.key;
-        roseWaitUntil = now + 300;
+        roseStep = ROSE_WAIT;
+        roseAt = now + 400;
+        roseBufX = t.bufX;
+        roseBufY = t.bufY;
+        t.bufX = t.bufY = 0;
+    }
+
+    private void roseService() {
+        if (roseWaitKey == 0) return;
+        switch (roseStep) {
+            case ROSE_WAIT:
+                if (roseOpen) {
+                    look(roseBufX, roseBufY);
+                    roseBufX = roseBufY = 0;
+                    roseStep = ROSE_CLICK;
+                    roseAt = now + ROSE_SETTLE;
+                } else if (now >= roseAt) {
+                    roseEnd();                           // no rose came (dead, a menu): nothing to pick
+                }
+                break;
+            case ROSE_CLICK:
+                if (now < roseAt) break;
+                if (!roseOpen) {
+                    roseEnd();                           // the game closed it: a click now would fire
+                    break;
+                }
+                tap(LMB, 0);
+                roseStep = ROSE_LET_GO;
+                roseAt = now + minHold() + ROSE_SETTLE;  // the click is read while Q / T is still down
+                break;
+            default:
+                if (now >= roseAt) roseEnd();
+                break;
+        }
+    }
+
+    private void roseEnd() {
+        if (roseWaitKey != 0) release(roseWaitKey, OWN_ROSE);
+        roseWaitKey = 0;
+        roseStep = ROSE_IDLE;
+    }
+
+    /** Touches that went down while the rose hid the controls act now, from where they are. */
+    private void wakeTouches() {
+        for (int i = 0; i < tracks.size(); i++) {
+            Track t = tracks.valueAt(i);
+            if (!t.heldBack || t.kind != T_IGNORE) continue;
+            t.heldBack = false;
+            t.x0 = t.lx = t.ax = t.x;
+            t.y0 = t.ly = t.ay = t.y;
+            t.t0 = now;
+            t.travel = 0;
+            Btn b = hit(t.x, t.y);
+            if (b != null) buttonDown(t, b);
+            else zoneDown(t);
+        }
     }
 
     private void scoreUp() {
@@ -2228,10 +2319,7 @@ public class FpsPad extends View {
     private void service() {
         holdTimers();
         hudPointService();
-        if (roseWaitKey != 0 && (roseOpen || now >= roseWaitUntil)) {
-            release(roseWaitKey, OWN_ROSE);
-            roseWaitKey = 0;
-        }
+        roseService();
         if (keyboardAt != 0 && now >= keyboardAt) {
             keyboardAt = 0;
             keyboard();

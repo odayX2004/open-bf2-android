@@ -234,6 +234,8 @@ public class SetupActivity extends Activity {
         slider(root, "Look speed (%)", 25, 300, touch.look, v -> touch.look = v);
         slider(root, "Look speed while zoomed (% of look speed)", 30, 100, touch.zoomLook, v -> touch.zoomLook = v);
         choice(root, "AIM button", new String[] {"Toggle", "Hold", "Toggle + peek"}, touch.aimMode, v -> touch.aimMode = v);
+        slider(root, "Weapon spread, yours only (% of the game's; 100 = unchanged; bots keep theirs; games the phone hosts)",
+                25, 100, touch.spread, v -> touch.spread = v);
         choice(root, "Aiming in tanks, gunner seats, jeeps and boats",
                 new String[] {"Stick (hold to keep turning)", "Drag"}, touch.vehicleDrag ? 1 : 0, v -> touch.vehicleDrag = v == 1);
         slider(root, "Turret stick speed (%)", 50, 200, touch.turret, v -> touch.turret = v);

@@ -13,8 +13,9 @@ community packs. Progress and the reasons behind each fix are in [docs/gles-back
 
 Known problems:
 
-- A PC that joins a game hosted on the phone returns to the menu.
-- Not tested yet: LAN or internet games between phones.
+- LAN: a game hosted on the phone, singleplayer included, answers LAN searches (checked from a PC on the
+  same Wi-Fi), and Battlefield 2 on a PC has joined one through GameRanger. Joining another LAN game from
+  the phone is not verified: OpenBF2's PC client, which runs the same join code, stayed at "connecting".
 - Bots in boats, on maps whose navigation data has no boat route type (Gulf of Oman, Sharqi Peninsula,
   Zatar Wetlands, and Devils Perch, Ghost Town and Mass Destruction in Special Forces), plan with the
   tank routes, so they may not find a way across water.
@@ -86,8 +87,8 @@ in `out/android/dotandroid`.
   - on foot: a floating move stick (push it all the way for sprint), drag the right side to look, FIRE
     (slide it to aim while firing), AIM, JUMP, CROUCH (hold or swipe down for prone), and WPN for the left
     thumb (tap = previous weapon, hold = a fan of your weapon slots); RELOAD, ENTER and PICKUP appear
-    only when they would do something; SPOT beside the minimap (tap to spot, hold and slide for the
-    commo rose); tap the minimap for the big map;
+    only when they would do something; SPOT beside the minimap (tap to spot; hold, slide to a radio
+    message and lift to send it); tap the minimap for the big map;
   - skydiving shows only CHUTE (on both sides; a tap opens the parachute as soon as the game allows it);
     under the canopy the stick glides; on ladders and ziplines it climbs and LET GO lets go;
   - land vehicles and boats: a drive stick; the right side is an aim stick that keeps the turret turning
@@ -108,7 +109,8 @@ in `out/android/dotandroid`.
   The launcher sets look speed (and while zoomed), the AIM button (toggle, hold, toggle + peek), turret
   and flight stick speed, vehicle aiming (stick or drag), the WPN tap, the exit hold, the shortest key
   press, button size and visibility, the crouch toggle, re-zoom, auto-reload, the forward lock, the left
-  FIRE, hints, the flight stick direction and vibration.
+  FIRE, hints, the flight stick direction and vibration, and the spread of your own weapons (25-100 % of the
+  game's, in games the phone hosts; bots keep theirs).
 - Log for bug reports: Android/data/io.github.sami16kazah.openbf2/files/openbf2.log (the run before it
   is openbf2.prev.log, which is the one to send after a crash). The launcher shows the build's date and
   commit. Besides the engine's own lines the log has:

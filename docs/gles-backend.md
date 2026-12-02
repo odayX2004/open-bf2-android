@@ -173,6 +173,20 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       The same check found no other problem in the .clb graphs: every file reads whole, the cost types in
       the file match AI.ai, no 16-bit offset wraps, and the only out-of-range neighbours (Great Wall,
       Sharqi Peninsula) are the 0xFFFF "no neighbour" mark, which every reader compares or checks.
+- [x] Commo rose on touch (FpsPad): BF2 sends a rose item only on a left click while the rose is open (its
+      buttons act on GIOk, which Controls/Common.con maps to mouse button 0); letting go of Q / T only closes
+      it (BF2HudManager's commonTail resetRadio). The pad let go of Q without a click, so no radio message
+      and no spot was ever sent. Lifting SPOT / ORDERS / SQ ROSE now keeps the key down until the rose
+      shows, sends the steering it held back, clicks LMB after the pointer has moved, then lets the key go;
+      a still tap clicks the centre item (spotted). Touches that start while the rose hides the controls act
+      when it goes, and a finger press during a tap's minimum hold is a press of its own (quick FIRE taps
+      each fire a semi-auto or bolt-action shot).
+- [x] Weapon spread option (launcher; engine patch, DeviationComp/SoldierDeviationComp/SimpleDeviationComp):
+      BF2_SPREAD (25-100 %) scales the deviation of human players' weapons in games the phone hosts, never on
+      another server; bots keep theirs. Why LMGs and snipers feel worse than Special Forces: their soldier
+      deviation adds speedDev 3 (assault rifles 1) whenever a move input is held (|throttle| or |yaw| over
+      0.01, not the actual speed), and the snipers' minDev is 5, so moving (or the RUN lock) while firing
+      keeps them at their widest.
 - [x] Bot count and skill: the launcher writes the documented override block into mods/bf2/AI/AIDefault.ai
       (aiSettings.overrideMenuSettings 1, setMaxNBots, maxBotsIncludeHumans 0, setBotSkill) and
       sv.coopBotCount/Difficulty (tools/bot_settings.py on a PC). Without the override, singleplayer at 16

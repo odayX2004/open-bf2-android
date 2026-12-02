@@ -1182,6 +1182,90 @@ index e0a89056..ab4fb70c 100644
  static void bf2NativeExitTrace()
  {
      void* frames[64];
+diff --git a/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.cpp b/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.cpp
+index d3c5fcf8..5b08a3b7 100644
+--- a/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.cpp
++++ b/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include "DeviationComp.h"
+ 
++#include <cstdlib>   // [CHOSEN, not recovered] getenv/atoi for portHumanSpreadScale
+ #include <string>
+ 
+ #include "../GenericFireArm.h"
+@@ -14,6 +15,7 @@
+ #include "../../../../Core/Ids.h"
+ #include "../../../../Core/StringUtil.h"
+ #include "../../../IGame.h"
++#include "../../../IGameLogic.h"      // [CHOSEN, not recovered] gameLogic->isServer: portHumanSpreadScale
+ #include "../../../GameServer/ServerSettings.h"
+ #include "../../../../Physics/IPhysicsNode.h"
+ 
+@@ -163,6 +165,22 @@ float DeviationComp::getMinDeviation() const { return m_template->getMinDev(); }
+ float DeviationComp::getMaxDeviation() const { return 0.0f; }
+ float DeviationComp::getDeviation() const { return m_deviation; }
+ 
++// [CHOSEN, not recovered] Android port: BF2_SPREAD (percent, 10-100, set by the launcher) scales the
++// deviation of human players' weapons in a game this process hosts (singleplayer, co-op and LAN games
++// started on the phone), never on another server. Unset or 100 keeps retail spread; bots keep theirs.
++float portHumanSpreadScale()
++{
++    static const float scale = [] {
++        const char* value = std::getenv("BF2_SPREAD");
++        int percent = value ? std::atoi(value) : 100;
++        if (percent < 10) percent = 10;
++        if (percent > 100) percent = 100;
++        return static_cast<float>(percent) / 100.0f;
++    }();
++    if (scale >= 1.0f || !gameLogic || !gameLogic->isServer()) return 1.0f;
++    return scale;
++}
++
+ } // namespace world
+ } // namespace hfe
+ } // namespace dice
+diff --git a/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.h b/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.h
+index 0d880045..1ab6ea9d 100644
+--- a/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.h
++++ b/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.h
+@@ -79,6 +79,10 @@ protected:
+ static_assert(sizeof(DeviationComp) == 0x2C, "DeviationComp x86 ABI drift");
+ #endif
+ 
++// [CHOSEN, not recovered] Android port: the launcher's weapon spread option. The factor (0.1-1) by which
++// a human player's weapon deviation is scaled in a game this process hosts; 1 everywhere else.
++float portHumanSpreadScale();
++
+ } // namespace world
+ } // namespace hfe
+ } // namespace dice
+diff --git a/Code/BF2/Game/Objects/Weapons/DeviationComponents/SimpleDeviationComp.cpp b/Code/BF2/Game/Objects/Weapons/DeviationComponents/SimpleDeviationComp.cpp
+index eaa7f56b..4f949fd2 100644
+--- a/Code/BF2/Game/Objects/Weapons/DeviationComponents/SimpleDeviationComp.cpp
++++ b/Code/BF2/Game/Objects/Weapons/DeviationComponents/SimpleDeviationComp.cpp
+@@ -80,6 +80,8 @@ void SimpleDeviationComp::updateDeviation(io::PlayerInput, bool, bool firing)
+         IPlayer* const player = firearm()->getPlayer();
+         if (player && player->getIsAIPlayer())
+             m_deviation += m_aiDeviation;
++        else if (player)
++            m_deviation *= portHumanSpreadScale();   // [CHOSEN, not recovered] Android port: BF2_SPREAD
+     }
+ }
+ 
+diff --git a/Code/BF2/Game/Objects/Weapons/DeviationComponents/SoldierDeviationComp.cpp b/Code/BF2/Game/Objects/Weapons/DeviationComponents/SoldierDeviationComp.cpp
+index 35859179..c46a6011 100644
+--- a/Code/BF2/Game/Objects/Weapons/DeviationComponents/SoldierDeviationComp.cpp
++++ b/Code/BF2/Game/Objects/Weapons/DeviationComponents/SoldierDeviationComp.cpp
+@@ -223,6 +223,8 @@ void SoldierDeviationComp::updateDeviation(io::PlayerInput input,
+         IPlayer* const player = firearm()->getPlayer();
+         if (player && player->getIsAIPlayer())
+             m_deviation += m_aiDeviation;
++        else if (player)
++            m_deviation *= portHumanSpreadScale();   // [CHOSEN, not recovered] Android port: BF2_SPREAD
+     }
+ }
+ 
 diff --git a/Code/BF2/Game/VideoSettings.cpp b/Code/BF2/Game/VideoSettings.cpp
 index d63539f7..f6499eb4 100644
 --- a/Code/BF2/Game/VideoSettings.cpp
