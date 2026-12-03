@@ -282,13 +282,21 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       - AIPathfinding::MapContainer::isValidPosition(island) indexed the island list with 0xFFFFFFFF when an
         area's order position lies off the navigation data (generated 32/64 areas on dconx's Daqing, whose
         navigation covers less than the layout): now not valid, and getControlpointPos tries other points.
-      - AITemplate::createObject gave a plain part the unit and armament plug-ins of a control-object template
-        (the TOW Humvee's turret, a RotationalBundle, uses TOWAI), and AIObjectArmament::traverseObject and
-        AIObjectUnit::mustBorrowArmament use the control object unchecked. Such a part now gets the other
-        plug-ins only, with one "[AI] <template> is on a part that is not a vehicle" line. Gulf of Oman sp1/16
-        with 15 bots logs none (BF2's content never hits it).
+      - AITemplate::createObject gave a plain part the unit, armament and control-info plug-ins of a
+        control-object template (the TOW Humvee's turret, a RotationalBundle, uses TOWAI), and
+        AIObjectArmament::traverseObject, AIObjectUnit::mustBorrowArmament and
+        AITemplateControlInfo::initFromObject use the control object unchecked (the mobile and physical
+        plug-ins test for it). Such a part now gets the other plug-ins only, with one "[AI] <template> is on a
+        part that is not a vehicle" line. Gulf of Oman sp1/16 with 15 bots logs none (BF2's content never hits it).
+      - StrategyManager::setPrerequisite / addRequiredPrecedingStrategy / addProhibitedPrecedingStrategy with no
+        active strategy were fatal Errors. dconx's Mashtuur City runs "/mods/bf2/ai/AIDefaultStrategies.ai" from
+        its AI.ai, and the game runs the mod's copy again, so every second createStrategy fails. Each line is now
+        skipped as the code already does, with one "[AI] ... (skipped)" line on stderr (libaidll cannot reach
+        the game log on Linux).
       Daqing Oilfields sp2/32 then ran over 3 minutes with 15 bots; some stand still ("[bots] not moving") where
-      the generated areas lie outside the navigation data.
+      the generated areas lie outside the navigation data. A sweep of all 16 dconx bot layers (11 maps, sp2/32
+      and sp3/64; join, spawn screen, 45 s of play each) found the last two (FuShe Pass sp3/64, Mashtuur City
+      sp2/32; the other 14 ran with 15-17 bots); with the last two fixes both run (17 and 15 bots).
 - [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
       joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
       up). The first try was turned away with "level differs": the PC copy's server.zip carried an older

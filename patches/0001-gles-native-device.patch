@@ -650,8 +650,83 @@ index 1daf04d8..daff4bbb 100644
      unsigned int polygon;
      const bool found = m_quadTreeManager->getIsland(island)->findPolygon(
          position, polygon, materials, m_properties->m_allowedHeightDiff);
+diff --git a/Code/BF2/AI/AIDLL/AI/Main/StrategyManager.cpp b/Code/BF2/AI/AIDLL/AI/Main/StrategyManager.cpp
+index cb14c3a5..14f7bcf4 100644
+--- a/Code/BF2/AI/AIDLL/AI/Main/StrategyManager.cpp
++++ b/Code/BF2/AI/AIDLL/AI/Main/StrategyManager.cpp
+@@ -1,5 +1,8 @@
+ // static init: ELF 0x3EAC80 (__tcf_0 0x3EACE0, _GLOBAL__I 0x3EAD10): <iostream>'s Init object only.
++#include <cstdio>
+ #include <iostream>
++#include <set>
++#include <string>
+ 
+ #include "StrategyManager.h"
+ 
+@@ -18,6 +21,18 @@ namespace dice {
+ namespace hfe {
+ namespace ai {
+ 
++namespace {
++// [CHOSEN, not recovered] port: the Error text of a skipped strategy line, on stderr (the AI library has
++// no access to the game's log here), once per text and name.
++void reportStrategyError(const char* before, const std::string& name, const char* after)
++{
++    static std::set<std::string> reported;
++    const std::string text = std::string(before) + name + after;
++    if (reported.insert(text).second)
++        std::fprintf(stderr, "[AI] %s (skipped)\n", text.c_str());
++}
++} // namespace
++
+ StrategyManager* StrategyManager::m_instance = 0;
+ 
+ // ELF 0x3E7A60 / 0x3E7D40. Initializes collections and installs the first singleton.
+@@ -220,13 +235,17 @@ StrategyCondition* StrategyManager::setActiveCondition(std::string name)
+ }
+ 
+ // ELF 0x3E8A50: the named prerequisite (null when unknown) goes to the active strategy; with
+-// none an Error debug (line 182) is raised.
++// none an Error (line 182) is logged as a content error (retail: a fatal diagnostic) and the line skipped.
+ void StrategyManager::setPrerequisite(std::string name)
+ {
+     if (!m_activeStrategy)
+     {
+-        Debug(DebugTypeError, "AI/AIDLL/AI/Main/StrategyManager.cpp", 182, "")
+-            << "Cannot set prerequisite " << name << " - there is no active strategy.";
++        // [CHOSEN, not recovered] port crash fix: logged, not fatal, and the line is skipped as below. A
++        // map can run Battlefield 2's strategy file itself (Desert Conflict's Mashtuur City: "run
++        // /mods/bf2/ai/AIDefaultStrategies.ai" in AI.ai) before the game runs it again; the second
++        // createStrategy of each name fails and leaves none active. Nobody hit it on PC, where such maps
++        // ran without bots; the port's added bot layers load it.
++        reportStrategyError("Cannot set prerequisite ", name, " - there is no active strategy.");
+         return;
+     }
+     m_activeStrategy->setPrerequisite(getPrerequisite(name));
+@@ -316,8 +335,8 @@ bool StrategyManager::addRequiredPrecedingStrategy(std::string name)
+ {
+     if (!m_activeStrategy)
+     {
+-        Debug(DebugTypeError, "AI/AIDLL/AI/Main/StrategyManager.cpp", 193, "")
+-            << "Cannot add required preceding strategy " << name << " - there is no active strategy.";
++        // [CHOSEN, not recovered] port crash fix: logged, not fatal (see setPrerequisite).
++        reportStrategyError("Cannot add required preceding strategy ", name, " - there is no active strategy.");
+         return false;
+     }
+     return m_activeStrategy->addRequiredPrecedingStrategy(getStrategy(name));
+@@ -328,8 +347,8 @@ bool StrategyManager::addProhibitedPrecedingStrategy(std::string name)
+ {
+     if (!m_activeStrategy)
+     {
+-        Debug(DebugTypeError, "AI/AIDLL/AI/Main/StrategyManager.cpp", 204, "")
+-            << "Cannot add prohibited preceding strategy " << name << " - there is no active strategy.";
++        // [CHOSEN, not recovered] port crash fix: logged, not fatal (see setPrerequisite).
++        reportStrategyError("Cannot add prohibited preceding strategy ", name, " - there is no active strategy.");
+         return false;
+     }
+     return m_activeStrategy->addProhibitedPrecedingStrategy(getStrategy(name));
 diff --git a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplate.cpp b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplate.cpp
-index e0cfdd9f..953efd09 100644
+index e0cfdd9f..936a5980 100644
 --- a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplate.cpp
 +++ b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplate.cpp
 @@ -17,6 +17,10 @@
@@ -665,12 +740,13 @@ index e0cfdd9f..953efd09 100644
  namespace dice {
  namespace hfe {
  namespace ai {
-@@ -77,12 +81,28 @@ IAIObject* AITemplate::createObject(int side, world::IObject* object)
+@@ -77,12 +81,29 @@ IAIObject* AITemplate::createObject(int side, world::IObject* object)
          aiObject = checkPointer(new AIObjectPrimaryReal(this, side, object));
      }
  
-+    // [CHOSEN, not recovered] port crash fix: the unit and armament plug-ins treat their object as a
-+    // control object (a vehicle, a seat, a soldier) and use its weapons, cameras and seats unchecked. A mod
++    // [CHOSEN, not recovered] port crash fix: the unit, armament and control-info plug-ins treat their object
++    // as a control object (a vehicle, a seat, a soldier) and use its weapons, cameras and seats unchecked
++    // (the mobile and physical ones test for it). A mod
 +    // can give a plain part the template of one (Desert Conflict's TOW Humvee: its turret, a
 +    // RotationalBundle, uses the TOW emplacement's TOWAI), which bots then crash on. Such a part gets the
 +    // template's other plug-ins only; the vehicle it belongs to keeps its own unit. Never seen in BF2's or
@@ -684,11 +760,11 @@ index e0cfdd9f..953efd09 100644
 -                aiObject->addPlugIn(m_plugIns[i]->createPlugIn(aiObject, this));
 +            if (!m_plugIns[i])
 +                continue;
-+            if (!controlObject && (i == AIOFUnit || i == AIOFArmament))
++            if (!controlObject && (i == AIOFUnit || i == AIOFArmament || i == AIOFControlInfo))
 +            {
 +                static std::set<std::string> reported;
 +                if (reported.insert(m_name).second)
-+                    std::fprintf(stderr, "[AI] %s is on a part that is not a vehicle: no unit or weapons for bots\n",
++                    std::fprintf(stderr, "[AI] %s is on a part that is not a vehicle: no unit, weapons or controls for bots\n",
 +                                 m_name.c_str());
 +                continue;
 +            }
