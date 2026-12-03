@@ -60,12 +60,45 @@ public class GameActivity extends SDLActivity {
                 java.util.List<android.app.ApplicationExitInfo> exits = am.getHistoricalProcessExitReasons(null, 0, 1);
                 if (!exits.isEmpty()) {
                     android.app.ApplicationExitInfo e = exits.get(0);
+                    // for "killed by a signal" the status is the signal: 9 (SIGKILL) is Android ending the
+                    // game from outside (usually memory), 11 or 6 a crash
                     nativeLog("[android] previous run ended " + new java.util.Date(e.getTimestamp()) + ": " + exitReason(e.getReason())
+                            + (e.getReason() == 2 ? " " + e.getStatus() : "")
                             + (e.getDescription() != null ? " (" + e.getDescription() + ")" : "")
                             + ", memory then " + (e.getPss() >> 10) + " MB PSS / " + (e.getRss() >> 10) + " MB resident");
+                    if (e.getReason() != 1 && e.getReason() != 10) keepCrashLog(e.getTimestamp());
                 }
             }
         } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Each start moves the last log to openbf2.prev.log, so a crash's log is gone after two more starts. A run
+     * that did not end by quitting or by the user closing it keeps its log as openbf2.crash-&lt;time&gt;.log
+     * beside them (the newest three).
+     */
+    private void keepCrashLog(long when) {
+        File dir = getExternalFilesDir(null);
+        if (dir == null) return;
+        File prev = new File(dir, "openbf2.prev.log");
+        if (!prev.isFile()) return;
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(new java.util.Date(when));
+        File keep = new File(dir, "openbf2.crash-" + stamp + ".log");
+        if (keep.exists()) return;
+        try (java.io.InputStream in = new java.io.FileInputStream(prev); java.io.OutputStream out = new java.io.FileOutputStream(keep)) {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        } catch (Exception ignored) {
+            keep.delete();
+            return;
+        }
+        nativeLog("[android] that run's log is kept as " + keep.getName());
+        File[] crashes = dir.listFiles((d, name) -> name.startsWith("openbf2.crash-") && name.endsWith(".log"));
+        if (crashes != null && crashes.length > 3) {
+            java.util.Arrays.sort(crashes);
+            for (int i = 0; i < crashes.length - 3; i++) crashes[i].delete();
         }
     }
 

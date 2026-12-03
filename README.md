@@ -157,8 +157,11 @@ in `out/android/dotandroid`.
   gamepad, mouse or keyboard is used, until a finger touches the screen; the default) or Hidden.
 - LAN games: see [LAN games](#lan-games).
 - Log for bug reports: Android/data/io.github.sami16kazah.openbf2/files/openbf2.log (the run before it
-  is openbf2.prev.log, which is the one to send after a crash). The launcher shows the build's date and
-  commit. Besides the engine's own lines the log has:
+  is openbf2.prev.log, which is the one to send after a crash). A run that crashed or that Android ended
+  (anything but quitting or closing it) also keeps its log as openbf2.crash-<date>-<time>.log, the newest
+  three, so a crash's log survives later starts; the next log's first lines say how it ended (for "killed by
+  a signal", 9 is Android ending it, usually for memory, 6 or 11 a crash). The launcher shows the build's
+  date and commit. Besides the engine's own lines the log has:
   - `[level]`: the layer each level plays;
   - `[AI]`: the bots' strategic areas, and the route types a map lacks;
   - `[bots]`: spawns, refused spawns with the reason, deaths with who hit them and with what, revives,

@@ -34,6 +34,7 @@ final class BotSettings {
      */
     private static void baseAI(File game, File mod) {
         if (!mod.isDirectory() || mod.getName().equalsIgnoreCase("bf2")) return;
+        if (child(mod, "mod.desc") == null) return;                       // not a mod (a folder of copies)
         File[] base = new File(game, "mods/bf2/AI").listFiles();
         if (base == null) return;
         File ai = null;
