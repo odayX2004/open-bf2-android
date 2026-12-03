@@ -326,6 +326,7 @@ public class SetupActivity extends Activity {
             }
             touch.save(this);
             BotSettings.apply(game, values[0], values[1]);
+            ModPython.apply(game);
             int quality = graphics.getCheckedRadioButtonId() - 200;
             Graphics.set(game, quality >= 0 && quality < Graphics.NAMES.length ? quality : Graphics.DEFAULT);
             int picked = mods.getCheckedRadioButtonId() - 100;

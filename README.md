@@ -90,9 +90,15 @@ in `out/android/dotandroid`.
   copy is complete; Battlefield 2 and Special Forces are never replaced, and Windows programs (.exe, .dll)
   are left out. A .zip or .exe that is cut short (an interrupted copy) is refused and nothing is added:
   copy it to the phone again. An installer that has to run on Windows (most NSIS or Inno Setup installers) cannot be
-  read on the phone: install it on a PC and add the mod's folder. A .zip or .exe needs free space for
-  the unpacked mod (about 1.2 GB for Desert Conflict Xtended). Mods can also be copied from a PC over USB
-  into Android/data/io.github.sami16kazah.openbf2/files/game/mods.
+  read on the phone: install it on a PC, or unpack it there without running it (Inno Setup:
+  `innoextract setup.exe`, e.g. Alpha Project 0.2), and add the mod's folder or a .zip of it. A .zip or .exe
+  needs free space for the unpacked mod (about 1.2 GB for Desert Conflict Xtended). Mods can also be copied
+  from a PC over USB into Android/data/io.github.sami16kazah.openbf2/files/game/mods; check the copy is
+  complete before using it (a cut-short copy loses the files copied last).
+- Mod repairs when Play is tapped: a mod without its own bot scripts gets Battlefield 2's (see below), and a
+  Python folder inside one of the mod's Python packages that lacks its __init__.py gets an empty one (Alpha
+  Project 0.2 ships game/gamemodes without it, so none of its game modes loaded and every map stopped with
+  "failed to initialize gamemode").
 - Bots in mods: a map gets bot games (singleplayer, co-op) when it has its AI setup (AI/AI.ai) and bot
   navigation data (AIPathFinding); the launcher adds the layers, as for Battlefield 2's maps. A mod made
   without bots (no AI folder of its own, such as Desert Conflict Xtended) gets Battlefield 2's bot scripts
