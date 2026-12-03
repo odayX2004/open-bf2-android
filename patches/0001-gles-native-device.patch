@@ -2755,10 +2755,33 @@ index 74e472ca..6e2a0959 100644
          result = D3DXSaveSurfaceToFileA(path.c_str(), D3DXIFF_PNG, opaque, nullptr, nullptr);
      if (opaque) opaque->Release();
 diff --git a/Code/BF2/Platform/Linux/SDLHost.cpp b/Code/BF2/Platform/Linux/SDLHost.cpp
-index 66fce7d8..453d123b 100644
+index 66fce7d8..92f028c9 100644
 --- a/Code/BF2/Platform/Linux/SDLHost.cpp
 +++ b/Code/BF2/Platform/Linux/SDLHost.cpp
-@@ -475,8 +475,21 @@ bool ClientHost::initApplication()
+@@ -22,6 +22,22 @@
+ 
+ namespace dice { namespace hfe { namespace host {
+ namespace {
++#if defined(__ANDROID__)
++// [CHOSEN, not recovered] Android port: starts SDL's text input with the screen keyboard type the app's
++// keyboard button asks for (GameActivity.showKeyboard): a visible-password field without suggestions. SDL's
++// default (plain text with auto-correct) let Samsung's and other keyboards hold each word as composing text
++// until a space, so an e-mail address, a password or an IP address never arrived (the game takes committed
++// text only). With SDL_HINT_ENABLE_SCREEN_KEYBOARD "0" this shows no keyboard; it only lets text through.
++bool startAndroidTextInput(SDL_Window* window)
++{
++    const SDL_PropertiesID properties = SDL_CreateProperties();
++    SDL_SetNumberProperty(properties, SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER,
++                          0x00000001 | 0x00000090 | 0x00080000);   // CLASS_TEXT | VISIBLE_PASSWORD | NO_SUGGESTIONS
++    const bool started = SDL_StartTextInputWithProperties(window, properties);
++    SDL_DestroyProperties(properties);
++    return started;
++}
++#endif
+ struct PhysicalKey { SDL_Scancode scan; unsigned char dik; };
+ const PhysicalKey keys[] = {
+     {SDL_SCANCODE_ESCAPE,1}, {SDL_SCANCODE_1,2}, {SDL_SCANCODE_2,3},
+@@ -475,8 +491,21 @@ bool ClientHost::initApplication()
  bool ClientHost::createWindow(const HostWindowDesc& desc)
  {
      if (hasWindow() || !initApplication() || desc.width <= 0 || desc.height <= 0) return false;
@@ -2781,29 +2804,35 @@ index 66fce7d8..453d123b 100644
                                       (m_impl->scriptedFocus ? SDL_WINDOW_NOT_FOCUSABLE : 0));
      if (!m_impl->window) { report("create window"); return false; }
      if (desc.fullscreen) applyFullscreenMode(m_impl->window, desc.width, desc.height);
-@@ -485,7 +498,22 @@ bool ClientHost::createWindow(const HostWindowDesc& desc)
+@@ -485,7 +514,14 @@ bool ClientHost::createWindow(const HostWindowDesc& desc)
      m_impl->hidden = desc.hideCursor;
      m_impl->quit = false;
      if (!desc.fullscreen) SDL_SetWindowPosition(m_impl->window, desc.x, desc.y);
 +#if defined(__ANDROID__)
-+    // [CHOSEN, not recovered] Android port: SDL shows its own screen keyboard when text input starts and
-+    // again whenever it restores it, with these properties. Its default (plain text with auto-correct and
-+    // auto-complete) lets Samsung's and other keyboards hold each word as composing text until a space, so
-+    // an e-mail address, a password or an IP address never arrived (the game takes committed text only).
-+    // A visible-password field without suggestions commits every key at once; the app's keyboard button
-+    // asks for the same (GameActivity.showKeyboard).
-+    const SDL_PropertiesID textInput = SDL_CreateProperties();
-+    SDL_SetNumberProperty(textInput, SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER,
-+                          0x00000001 | 0x00000090 | 0x00080000);    // CLASS_TEXT | VISIBLE_PASSWORD | NO_SUGGESTIONS
-+    const bool textStarted = SDL_StartTextInputWithProperties(m_impl->window, textInput);
-+    SDL_DestroyProperties(textInput);
-+    if (!textStarted) { report("start text input"); destroyWindow(); return false; }
++    // [CHOSEN, not recovered] Android port: SDL never shows a screen keyboard of its own (startAndroidTextInput);
++    // the app's keyboard button does.
++    SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
++    if (!startAndroidTextInput(m_impl->window)) { report("start text input"); destroyWindow(); return false; }
 +#else
      if (!SDL_StartTextInput(m_impl->window)) { report("start text input"); destroyWindow(); return false; }
 +#endif
      setCursorShape(HostCursorArrow);
      m_impl->focus((SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_INPUT_FOCUS) != 0);
      return true;
+@@ -538,6 +574,13 @@ bool ClientHost::isAppActive() const { return m_impl->focused; }
+ unsigned ClientHost::deactivationCount() const { return m_impl->deactivations; }
+ bool ClientHost::pumpEvents()
+ {
++#if defined(__ANDROID__)
++    // Closing the screen keyboard with Back stops SDL's text input (onNativeKeyboardFocusLost), and SDL then
++    // drops every character, even after the app's keyboard button opens the keyboard again: a dialog's
++    // second field (a password under the keyboard) took nothing. Text input is started again at once; with
++    // SDL's own keyboard off this shows nothing.
++    if (m_impl->window && !SDL_TextInputActive(m_impl->window)) startAndroidTextInput(m_impl->window);
++#endif
+     SDL_Event event;
+     while (SDL_PollEvent(&event)) m_impl->event(event);
+     m_impl->flushMotion();
 diff --git a/Code/BF2/Platform/macOS/MacSystem.cpp b/Code/BF2/Platform/macOS/MacSystem.cpp
 index 0792bd68..e6155fc1 100644
 --- a/Code/BF2/Platform/macOS/MacSystem.cpp

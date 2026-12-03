@@ -307,16 +307,21 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       With it, all 28 bot layers (sp1/16, sp2/32, sp3/64; map_sizes.py added Jungle Crash's and The Dam's)
       run with 15-20 bots, and none of the content-error guards above is hit. Its own PostProduction_nv3x.fx
       compiles.
-- [x] Typing in the account dialogs (login, retrieve, create: e-mail and passwords, 2026-12-03). SDL shows its own
-      screen keyboard when text input starts (SDLHost, at window creation) and again whenever it restores it
-      (Android_RestoreScreenKeyboard), with the start's properties: SDL's default is plain text with auto-correct
-      and auto-complete, so Samsung's keyboard kept each word as composing text (SDL_EVENT_TEXT_EDITING, which the
-      game ignores) until a space; an e-mail address or a password has none. Only the KEYS button
-      (GameActivity.showKeyboard) asked for a visible-password field without suggestions, which is why Connect to
-      IP worked after that fix. The engine now starts text input with SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER
-      = CLASS_TEXT | VISIBLE_PASSWORD | NO_SUGGESTIONS, so every keyboard SDL shows commits each key. On the PC
-      build (scripted keys and text) the Retrieve Account fields and all four Create Account fields take
-      letters, digits, '.', '-', '_', '!' and '@'. Not tried on a phone yet.
+- [x] Typing in the account dialogs (login, retrieve, create: e-mail and passwords, 2026-12-03). Two SDL behaviours
+      (SDLHost.cpp, Android only):
+      - SDL showed its own screen keyboard when text input started and whenever it restored it, with SDL's
+        default type (plain text with auto-correct): Samsung's keyboard kept each word as composing text
+        (SDL_EVENT_TEXT_EDITING, which the game ignores) until a space, so nothing without spaces arrived.
+      - Closing the keyboard with Back calls SDL_StopTextInput (SDLDummyEdit.onKeyPreIme ->
+        onNativeKeyboardFocusLost), after which SDL_SendKeyboardText drops every character, even once the KEYS
+        button has opened the keyboard again. A dialog's lower fields lie under the keyboard, so reaching them
+        meant closing it: the first field took text, the password fields of Retrieve and Create Account none.
+      Now SDL_HINT_ENABLE_SCREEN_KEYBOARD is "0" (only the KEYS button, GameActivity.showKeyboard, shows the
+      keyboard: a visible-password field without suggestions), text input starts with the same Android type
+      (SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER), and pumpEvents starts it again whenever it is off (SDL's
+      Android driver has no start/stop hooks, so this only lets text through). On the PC build (scripted keys
+      and text) the Retrieve Account fields and all four Create Account fields take letters, digits, '.', '-',
+      '_', '!' and '@'. Not tried on a phone yet.
 - [ ] Online play through a community GameSpy service (2026-12-03; logging in and joining not tried yet). The engine
       already redirects every GameSpy name with a provider file (+onlineProviderConfig, MatchMaking/OnlineProvider.h).
       The launcher's "Online play" (Online.java: Off, OpenSpy, BF2Hub; default OpenSpy) writes
