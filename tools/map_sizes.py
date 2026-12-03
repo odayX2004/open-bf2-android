@@ -307,7 +307,10 @@ def main():
     if (game / MARK).exists():
         print("already applied")
         return
-    for lvl in sorted(game.glob("mods/*/Levels/*")):
+    # "Levels" in DICE's mods, "levels" in some others (the app's MapSizes.java matches either)
+    level_dirs = [d for mod in sorted(game.glob("mods/*")) if mod.is_dir()
+                  for d in mod.iterdir() if d.is_dir() and d.name.lower() == "levels"]
+    for lvl in sorted(l for d in level_dirs for l in d.iterdir()):
         if lvl.is_dir():
             added = level(lvl)
             if added:

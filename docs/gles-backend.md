@@ -244,6 +244,20 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
 - [x] All weapons unlocked: BF2_UNLOCK_ALL=1 turns on ServerGameLogic's unlock-all mode (engine patch).
       Editing unlocks.py does nothing: pers_plrSetUnlocks stores 0 for every slot (a retail defect that
       OpenBF2 keeps).
+- [x] Mod import (ModImport, SetupActivity "Add mods"): a picked folder (Storage Access Framework tree) or
+      a .zip / self-extracting .exe is searched for mods (folders with a mod.desc, up to 3 levels down; the
+      search does not enter a mod). Archive mounts (`mods/<name>/` in ClientArchives.con / ServerArchives.con)
+      name the other folders a mod needs; those in the pick are added too, the rest are reported missing.
+      A self-extractor is read as a stream: the zip starts at the first "PK\3\4" followed by a plausible
+      entry header (known version and method, a name length of 1-1024), since the program in front can hold
+      the signature too. Names without the UTF-8 flag are read as Latin-1. Entries are unpacked into
+      game/.adding-mods (paths leaving it are never written; .exe and .dll are skipped) and each mod is
+      renamed into mods/ only when complete, the older copy moved away only then; bf2 and xpack are never
+      replaced. MapSizes then sets up the new maps, and it and tools/map_sizes.py now find a mod's levels
+      folder in any case (dconx has "levels"). Tested on the PC with Desert Conflict Xtended 0.22b
+      (dconxfull_0.22b.exe: 456 entries, 1193 MB; dconx plus its dcon): the PC build ran its menu, and
+      hosted dcon_el_alamein conquest 16 to a running round. None of its 38 maps has a singleplayer or
+      co-op layer, so it has no bots. Not tried on the phone yet.
 - [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
       joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
       up). The first try was turned away with "level differs": the PC copy's server.zip carried an older

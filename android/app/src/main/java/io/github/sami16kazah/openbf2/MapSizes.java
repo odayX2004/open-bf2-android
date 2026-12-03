@@ -68,7 +68,11 @@ final class MapSizes {
         List<File> out = new ArrayList<>();
         File[] mods = new File(game, "mods").listFiles();
         if (mods != null) for (File mod : mods) {
-            File[] levels = new File(mod, "Levels").listFiles();
+            // "Levels" in DICE's mods, "levels" in some others
+            File[] kids = mod.listFiles();
+            File dir = null;
+            if (kids != null) for (File k : kids) if (k.isDirectory() && k.getName().equalsIgnoreCase("levels")) dir = k;
+            File[] levels = dir != null ? dir.listFiles() : null;
             if (levels != null) for (File level : levels) if (level.isDirectory()) out.add(level);
         }
         return out;

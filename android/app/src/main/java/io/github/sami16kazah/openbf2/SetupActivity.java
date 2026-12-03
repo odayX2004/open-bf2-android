@@ -37,7 +37,8 @@ import java.util.List;
  */
 public class SetupActivity extends Activity {
     private static final int PICK_FOLDER = 1;
-    private static final int PICK_MAPS = 2;
+    private static final int PICK_MAPS = 2, PICK_MOD_FOLDER = 3, PICK_MOD_FILE = 4;
+    private static final String MODS_LABEL = "Add mods (a mod's folder, a folder of mods, or a mod's .zip / self-extracting .exe)";
     private static final String MAPS_LABEL = "Add maps (a folder of map folders, e.g. a 64-player singleplayer pack)";
     /** What OpenBF2 reads from an installation: folders, then single files (optional ones may be missing). */
     private static final String[] NEEDED_DIRS = {"mods", "python"};
@@ -48,7 +49,7 @@ public class SetupActivity extends Activity {
     private Button pick;
     private File game;
     /** The launcher's buttons, disabled while maps are updated or added. */
-    private Button playButton, againButton, mapsButton;
+    private Button playButton, againButton, mapsButton, modsButton;
     /** Where and under which label a copy reports its progress (the setup text, or the Add maps button). */
     private volatile TextView copyView;
     private volatile String copyLabel = "Copying game files...";
@@ -348,6 +349,24 @@ public class SetupActivity extends Activity {
         maps.setText(MAPS_LABEL);
         maps.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_MAPS));
         root.addView(maps);
+        Button modsAdd = new Button(this);
+        modsAdd.setText(MODS_LABEL);
+        modsAdd.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setTitle("Add mods from")
+                .setItems(new String[] {"A folder (a mod, a folder of mods, an unpacked installer)",
+                        "A .zip or a self-extracting .exe"}, (d, which) -> {
+                    if (which == 0) {
+                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_MOD_FOLDER);
+                    } else {
+                        Intent pickFile = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        pickFile.addCategory(Intent.CATEGORY_OPENABLE);
+                        pickFile.setType("*/*");
+                        startActivityForResult(pickFile, PICK_MOD_FILE);
+                    }
+                })
+                .show());
+        root.addView(modsAdd);
+        modsButton = modsAdd;
         playButton = play;
         againButton = again;
         mapsButton = maps;
@@ -465,7 +484,7 @@ public class SetupActivity extends Activity {
     }
 
     private void setLauncherEnabled(boolean enabled) {
-        for (Button b : new Button[] {playButton, againButton, mapsButton})
+        for (Button b : new Button[] {playButton, againButton, mapsButton, modsButton})
             if (b != null) b.setEnabled(enabled);
     }
 
@@ -534,6 +553,52 @@ public class SetupActivity extends Activity {
         }).start();
     }
 
+    /** Adds the mods of a picked folder or archive (ModImport), gives their maps their bot layers, and opens
+     *  the launcher again so the new mods are in its list. */
+    private void addMods(Uri picked, boolean archive) {
+        final Button button = modsButton;
+        setLauncherEnabled(false);
+        button.setText("Looking for mods...");
+        new Thread(() -> {
+            ModImport imp = new ModImport(getContentResolver(), game, msg -> runOnUiThread(() -> button.setText(msg)));
+            String result;
+            try {
+                if (archive) imp.fromArchive(picked, displayName(picked));
+                else imp.fromFolder(picked);
+                if (!imp.added.isEmpty()) {
+                    try {
+                        MapSizes.apply(game, msg -> runOnUiThread(() -> button.setText(msg.replace('\n', ' '))));
+                    } catch (Exception e) {
+                        // the mods are in place; the next launcher start makes the bot layers
+                    }
+                }
+                result = imp.summary();
+            } catch (Exception e) {
+                result = "Stopped: " + e.getMessage() + (imp.added.isEmpty() ? "" : " (added " + String.join(", ", imp.added) + ")");
+            }
+            final String text = result;
+            final boolean reopen = !imp.added.isEmpty();
+            runOnUiThread(() -> {
+                if (reopen) {
+                    Toast.makeText(this, text + " Choose it above Play.", Toast.LENGTH_LONG).show();
+                    recreate();                                   // the mod list shows the new mods
+                } else {
+                    button.setText(text + " Tap to try again.");
+                    setLauncherEnabled(true);
+                }
+            });
+        }).start();
+    }
+
+    private String displayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[] {android.provider.OpenableColumns.DISPLAY_NAME},
+                null, null, null)) {
+            if (c != null && c.moveToFirst()) return c.getString(0);
+        } catch (Exception ignored) {
+        }
+        return "mod";
+    }
+
     /** The maps (folders holding a server.zip) in a picked folder: the folder itself or up to three levels down. */
     private void findLevels(Uri tree, String dirId, String dirName, int depth, List<String[]> out) {
         String[][] kids = list(tree, dirId);
@@ -573,6 +638,11 @@ public class SetupActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (req == PICK_MAPS) {
             if (res == RESULT_OK && data != null && data.getData() != null && mapsButton != null) addMaps(data.getData());
+            return;
+        }
+        if (req == PICK_MOD_FOLDER || req == PICK_MOD_FILE) {
+            if (res == RESULT_OK && data != null && data.getData() != null && modsButton != null)
+                addMods(data.getData(), req == PICK_MOD_FILE);
             return;
         }
         if (req != PICK_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;

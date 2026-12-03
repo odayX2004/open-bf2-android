@@ -80,6 +80,22 @@ in `out/android/dotandroid`.
   gets its bot layers. Maps can also be copied from a PC over USB straight into
   Android/data/io.github.sami16kazah.openbf2/files/game/mods/bf2/Levels (Android keeps the phone's own
   file apps out of Android/data): the launcher sets up the new or replaced ones at its next start.
+- Add mods (launcher): adds any mod to the game folder's mods/, then lists it in the launcher's mod
+  choice. Pick either a folder (a mod's own folder, a folder holding several mods, or an installer
+  unpacked on a PC) or a file: a mod's .zip, or a self-extracting .exe that is a zip inside (WinZip and
+  7-Zip zip installers, such as Desert Conflict Xtended's dconxfull_0.22b.exe). A mod is a folder with a
+  mod.desc. Folders a mod loads files from (the `mods/<name>/` lines in its ClientArchives.con and
+  ServerArchives.con, e.g. Desert Conflict's dcon for dconx) are added with it when the picked folder or
+  file has them; the launcher names any that are missing. A mod replaces an older copy only once its new
+  copy is complete; Battlefield 2 and Special Forces are never replaced, and Windows programs (.exe, .dll)
+  are left out. An installer that has to run on Windows (most NSIS or Inno Setup installers) cannot be
+  read on the phone: install it on a PC and add the mod's folder. A .zip or .exe needs free space for
+  the unpacked mod (about 1.2 GB for Desert Conflict Xtended). Mods can also be copied from a PC over USB
+  into Android/data/io.github.sami16kazah.openbf2/files/game/mods.
+- Mods without bots: a mod's maps get bots only when they have a singleplayer or co-op layer and AI
+  navigation data. Desert Conflict Xtended has neither (it is a multiplayer mod), so its maps are played
+  by hosting a game (Multiplayer, Create local) for LAN players. The PC build loads it and runs a hosted
+  round; it is not tried on a phone yet.
 - Launcher options: the game or mod to play (Battlefield 2, Special Forces and every other mod in the
   game folder's mods/ that has a Mod.desc, such as a 64-player singleplayer pack; mods other than these
   may use content the port does not run yet, and bots need their maps' AI navigation), number of bots, bot skill, all weapons unlocked,
