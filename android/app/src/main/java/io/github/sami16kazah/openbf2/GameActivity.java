@@ -201,15 +201,40 @@ public class GameActivity extends SDLActivity {
         super.onDestroy();
     }
 
-    /** Back: Escape (the game's menu, closing maps and screens). */
+    /** Back: Escape (the game's menu, closing maps and screens). A gamepad's buttons go to the touch
+     *  controls, which turn them into the keys BF2 binds; a keyboard goes to the game as it is (and hides the
+     *  touch controls in the automatic setting). */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (nativeReady && pad != null && isGamepad(event.getDevice(), event.getSource())
+                && event.getKeyCode() != KeyEvent.KEYCODE_BACK) {
+            return pad.gamepadKey(event);
+        }
         if (nativeReady && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) onNativeKeyDown(KeyEvent.KEYCODE_ESCAPE);
             else if (event.getAction() == KeyEvent.ACTION_UP) onNativeKeyUp(KeyEvent.KEYCODE_ESCAPE);
             return true;
         }
+        if (pad != null && event.getDevice() != null && !event.getDevice().isVirtual()) pad.peripheralUsed();
         return super.dispatchKeyEvent(event);
+    }
+
+    /** A gamepad's sticks and triggers go to the touch controls (the engine does not read them); a mouse's
+     *  moves go to the game. */
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        if (nativeReady && pad != null && event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK)
+                && event.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
+            return pad.gamepadMotion(event);
+        }
+        if (pad != null && event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) pad.peripheralUsed();
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    private static boolean isGamepad(android.view.InputDevice device, int source) {
+        int sources = device != null ? device.getSources() : source;
+        return (sources & android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD
+                || (sources & android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK;
     }
 
     /** The mod the launcher picked (game folder's .mod): "bf2" or "xpack" (Special Forces). */

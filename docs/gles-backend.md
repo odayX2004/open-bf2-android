@@ -224,6 +224,16 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       Beyond 60 degrees the stick is a plain rate stick until the helicopter is within 15 degrees of level.
       While flying, the log gets one [heli] line a second (lean, wanted lean, rate, input, climb rate) for
       tuning.
+- [x] Gamepad, mouse and keyboard (FpsPad, GameActivity): a mouse's touch-style events (TOOL_TYPE_MOUSE) are no
+      longer taken by the touch layer, so SDL gets them (clicks in menus; in game SDL's relative mode
+      captures the pointer). Gamepad buttons, sticks and triggers are taken in GameActivity before SDL (so
+      the engine's NativeGameControllerDevice, which BF2's default controls do not bind, never sees them)
+      and FpsPad turns them into the keys and mouse it already sends, by situation and with its own press
+      engine (owner OWN_PAD): W/A/S/D from the left stick, the right stick as a rate stick at the touch
+      sticks' rates (or the tilt mode's target in a helicopter), LMB/RMB from the triggers, and the pointer
+      in menus and HUD screens. Touch controls: Shown, Auto (hidden while a gamepad, mouse or non-virtual
+      keyboard is used, until a finger touches) or Hidden (touches go to SDL as clicks). Not tried with a
+      real gamepad yet.
 - [x] Bot count and skill: the launcher writes the documented override block into mods/bf2/AI/AIDefault.ai
       (aiSettings.overrideMenuSettings 1, setMaxNBots, maxBotsIncludeHumans 0, setBotSkill) and
       sv.coopBotCount/Difficulty (tools/bot_settings.py on a PC). Without the override, singleplayer at 16

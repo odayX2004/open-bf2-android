@@ -257,6 +257,16 @@ public class SetupActivity extends Activity {
         touchLabel.setText("Touch controls (only the buttons that work right now are shown and MORE holds every other "
                 + "key; on the spawn and commander screens tap to click, R-CLICK gives orders)");
         root.addView(touchLabel);
+        choice(root, "Touch controls (Auto hides them while a gamepad, mouse or keyboard is used; a touch shows them)",
+                new String[] {"Shown", "Auto", "Hidden"}, touch.touchMode, v -> touch.touchMode = v);
+        TextView padHelp = new TextView(this);
+        padHelp.setTextColor(Color.LTGRAY);
+        padHelp.setText("Gamepad: left stick move (click: sprint), right stick look or aim, RT fire, LT aim, A jump, "
+                + "B crouch, X reload, Y enter/exit, LB radio (hold, aim, RT to send), RB next weapon, right stick "
+                + "click camera, d-pad prone / pick up kit / squad orders / map, Start menu, Select score. In menus "
+                + "and on the spawn screen the sticks move the pointer, A or RT clicks, B goes back, X is Enter. A "
+                + "mouse and a keyboard work as on a PC.");
+        root.addView(padHelp);
         slider(root, "Look speed (%)", 25, 300, touch.look, v -> touch.look = v);
         slider(root, "Look speed while zoomed (% of look speed)", 30, 100, touch.zoomLook, v -> touch.zoomLook = v);
         choice(root, "AIM button", new String[] {"Toggle", "Hold", "Toggle + peek"}, touch.aimMode, v -> touch.aimMode = v);

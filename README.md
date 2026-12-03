@@ -125,6 +125,14 @@ in `out/android/dotandroid`.
   and flight stick speed, vehicle aiming (stick or drag), the WPN tap, the exit hold, the shortest key
   press, button size and visibility, the crouch toggle, re-zoom, auto-reload, the forward lock, the left
   FIRE, hints, the flight stick direction, vibration, helicopter tilt mode and the lean at full stick.
+- Gamepad, mouse and keyboard: a mouse and a keyboard work as on a PC (mouse look in game, clicks in menus).
+  A gamepad is turned into BF2's keys and mouse by situation: left stick move (click: sprint toggle), right
+  stick look or aim (vehicles turn the turret, jets and helicopters fly; tilt mode works with it), RT fire,
+  LT aim, A jump, B crouch, X reload, Y enter/exit, LB radio (hold, aim at a message, RT sends it), RB next
+  weapon, right stick click camera, d-pad prone / pick up kit / squad orders / map, Start menu, Select
+  scoreboard; in menus and on the spawn and commander screens the sticks move the pointer, A or RT
+  clicks, B goes back and X is Enter. The launcher's Touch controls setting: Shown, Auto (hidden while a
+  gamepad, mouse or keyboard is used, until a finger touches the screen; the default) or Hidden.
 - LAN games: see [LAN games](#lan-games).
 - Log for bug reports: Android/data/io.github.sami16kazah.openbf2/files/openbf2.log (the run before it
   is openbf2.prev.log, which is the one to send after a crash). The launcher shows the build's date and

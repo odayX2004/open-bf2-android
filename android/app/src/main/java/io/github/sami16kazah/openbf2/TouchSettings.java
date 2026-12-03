@@ -56,6 +56,10 @@ final class TouchSettings {
     /** The spread of the player's own weapons, % of the game's (100: unchanged), in games the phone hosts;
      *  the engine reads it as BF2_SPREAD (set by GameActivity). Bots keep theirs. */
     int spread = 100;
+    /** The touch controls: shown, hidden while a gamepad, mouse or keyboard is used (a finger brings them
+     *  back), or hidden (touches then go to the game as clicks). */
+    static final int TOUCH_SHOWN = 0, TOUCH_AUTO = 1, TOUCH_HIDDEN = 2;
+    int touchMode = TOUCH_AUTO;
     /** Helicopter tilt mode: the right stick sets how far the helicopter leans and a released stick levels
      *  it (off: the stick turns it, like a mouse). */
     boolean heliTilt = true;
@@ -89,6 +93,7 @@ final class TouchSettings {
         s.hints = p.getBoolean("hints", s.hints);
         s.spread = clamp(p.getInt("spread", s.spread), 25, 100);
         s.heliTilt = p.getBoolean("heliTilt", s.heliTilt);
+        s.touchMode = clamp(p.getInt("touchMode", s.touchMode), TOUCH_SHOWN, TOUCH_HIDDEN);
         s.heliTiltMax = clamp(p.getInt("heliLean", s.heliTiltMax), 5, 35);
         s.tips = p.getInt("tips", 0);
         return s;
@@ -104,7 +109,7 @@ final class TouchSettings {
                 .putBoolean("autoReload", autoReload).putBoolean("forwardLock", forwardLock)
                 .putBoolean("leftFire", leftFire).putInt("wpnTap", wpnNext ? 1 : 0).putInt("exitHold", exitHold)
                 .putInt("minPress", minPress).putBoolean("hints", hints).putInt("spread", spread)
-                .putBoolean("heliTilt", heliTilt).putInt("heliLean", heliTiltMax).apply();
+                .putBoolean("heliTilt", heliTilt).putInt("touchMode", touchMode).putInt("heliLean", heliTiltMax).apply();
     }
 
     /** Remembers which one-time tips were shown (turning Control hints off and on does not repeat them). */
