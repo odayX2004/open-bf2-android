@@ -219,8 +219,13 @@ engine's provider file, +onlineProviderConfig). LAN games work with every choice
   with that install's client.zip, and makes out/retail-levels/OpenBF2-online-maps.zip (about 220 MB). Copy it
   to the phone and use the launcher's "Add online map files": each map gets it as server_retail.zip, used
   only when joining another game's server with the same layer; games the phone hosts keep the bot layers.
-- Hosting on the internet needs the phone to be reachable: on Wi-Fi with the router forwarding the game port
-  (UDP 16567) and the query port (UDP 29900) to the phone. Mobile data (carrier NAT) cannot host.
+- Hosting on the internet: BF2's menu has only Create Local, which takes the profile's internet setting
+  (GameServerSettings.setInternet); the launcher's "Create Local makes internet games" sets it. Such a game
+  announces itself to the chosen service and is listed under Join Internet, if the service can reach the
+  phone: on Wi-Fi with the router forwarding the game port (UDP 16567) and the query port (UDP 29900) to the
+  phone; mobile data (carrier NAT) cannot host. It plays the original map files when they give the same layer
+  (players with a normal BF2 join it), so bots only where the original maps have them. If the service cannot
+  be reached the game stops with "Your server cannot communicate with the required internet backends".
 - Tried on 2026-12-03: the phone logged in to OpenSpy, listed its servers and joined two; one refused the
   modified map, the other crashed on it, which the original map files above are for (checked on the PC: a
   client with them joined a host running the original Strike at Karkand and was accepted by DICE's

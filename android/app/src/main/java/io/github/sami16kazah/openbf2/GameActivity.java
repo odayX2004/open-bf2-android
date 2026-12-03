@@ -236,6 +236,7 @@ public class GameActivity extends SDLActivity {
             Os.setenv("BF2_SKIP_MIP_LEVELS", Graphics.skipMipLevels(graphics), true);
             Os.setenv("BF2_VIDEO_SCHEME", Integer.toString(graphics), true);
             Graphics.applyToProfiles(new File(files, "state"), graphics);
+            Online.applyHosting(SetupActivity.gameDir(this), new File(files, "state"));
         } catch (Exception ignored) {
         }
         super.onCreate(state);

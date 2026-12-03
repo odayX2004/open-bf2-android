@@ -342,6 +342,17 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       "*": bf2hub.p.bf2.org with ms14 at battlefield2.master.bf2hub.p.bf2.org: bf2hub.com's hosts answered none
       of the services (the phone showed "the server has not answered"), 5.252.33.100 answers availability,
       gpcm and the list port.
+- [x] Internet games from the phone (2026-12-03): the menu has no internet choice (English.utxt: JOIN INTERNET, JOIN
+      LOCAL, CREATE LOCAL; "use the dedicated server launcher"), but Create Local applies the profile's
+      GameServerSettings (GameServerSettings::apply copies setInternet to sv.internet) and GameServer::init starts
+      the internet services when it is on. Online.applyHosting writes the launcher's choice into every profile's
+      ServerSettings.con (GameServerSettings.setInternet, and sv.internet in the Default profile) at each start,
+      0 when online play is off. chooseServerArchive gives an internet host the retail archive when it gives
+      the same layer (a host with the changed archive crashed a client with the original one). PC check with a
+      fake availability service on 127.0.0.1:27900 (provider "*": 127.0.0.1, nothing published): "[level]
+      hosting on the internet: the retail server archive (gpm_cq 16 ...)". Without a reachable service the
+      retail check ends the game: "FATAL ERROR: Your server cannot communicate with the required internet
+      backends." Listing by OpenSpy and joins from outside are not tried.
 - [ ] Online play through a community GameSpy service (2026-12-03; logging in and joining not tried yet). The engine
       already redirects every GameSpy name with a provider file (+onlineProviderConfig, MatchMaking/OnlineProvider.h).
       The launcher's "Online play" (Online.java: Off, OpenSpy, BF2Hub; default OpenSpy) writes

@@ -221,6 +221,13 @@ public class SetupActivity extends Activity {
         choice(root, "Online play (Multiplayer > Join Internet; log in or create an account of the service in "
                 + "the game's login box; LAN games work with any choice)", Online.NAMES, Online.current(game),
                 v -> Online.set(game, v));
+        final CheckBox hostOnline = new CheckBox(this);
+        hostOnline.setText("Create Local makes internet games (listed under Join Internet by the service above; the "
+                + "router must forward UDP 16567 and 29900 to this phone, so Wi-Fi only, not mobile data)");
+        hostOnline.setTextColor(Color.WHITE);
+        hostOnline.setChecked(Online.hostOnInternet(game));
+        hostOnline.setOnCheckedChangeListener((b, on) -> Online.setHostOnInternet(game, on));
+        root.addView(hostOnline);
         // CD keys: BF2 answers each server with one; LAN games accept the random key the app makes
         final File keyDir = CdKeys.dataDir(getFilesDir());
         CdKeys.ensure(keyDir);

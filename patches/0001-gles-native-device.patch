@@ -984,10 +984,10 @@ index faaebc68..0f07c3d0 100644
          hudManager->showDisconnectMessage(
              hudManager->getLocalizedString(std::string("GAME_MESSAGE_DISCONNECTED")));
 diff --git a/Code/BF2/Game/GameLogic/GameLogic.cpp b/Code/BF2/Game/GameLogic/GameLogic.cpp
-index ecc8820c..73c6cfb8 100644
+index ecc8820c..8c67f9b4 100644
 --- a/Code/BF2/Game/GameLogic/GameLogic.cpp
 +++ b/Code/BF2/Game/GameLogic/GameLogic.cpp
-@@ -444,6 +444,60 @@ bool runScriptArg1(const std::string& file, const std::string& arg1)
+@@ -444,6 +444,64 @@ bool runScriptArg1(const std::string& file, const std::string& arg1)
      return io::mainConsole->run(file, arg1, none, none, none, none, none, none, none, out);
  }
  
@@ -1021,14 +1021,17 @@ index ecc8820c..73c6cfb8 100644
 +// does not check loaded objects that did not match the phone's ("Networkable already added"). A copy of the
 +// retail archive may be kept beside it as server_retail.zip. A client joining another game's server (not
 +// hosting) mounts it when it gives the same layer as server.zip for the server's mode and player count;
-+// otherwise (a bot layer hosted by another phone) server.zip stays. A game this process hosts always uses
-+// server.zip. The hosts of this port accept DICE's fingerprints too (GameServer::onContentCheckEvent).
++// otherwise (a bot layer hosted by another phone) server.zip stays. An internet game this process hosts
++// (sv.internet) does the same, since players with the original files join it: a host with the changed
++// archive crashed such a client. Other games it hosts (singleplayer, LAN) keep server.zip and its bot layers.
++// The hosts of this port accept DICE's fingerprints too (GameServer::onContentCheckEvent).
 +std::string chooseServerArchive(const std::string& levelPath, bool hosting)
 +{
 +    const std::string level = levelPath.substr(0, levelPath.size() - 1);
 +    const std::string own = level + "/server.zip";
 +    const std::string retail = level + "/server_retail.zip";
-+    if (hosting || !io::fileManager->fileExists(retail))
++    const bool internetHost = hosting && serverSettings && serverSettings->m_internet;
++    if ((hosting && !internetHost) || !io::fileManager->fileExists(retail))
 +        return own;
 +    const std::string mode(game->getCurrentMapGameMode());
 +    const int maxPlayers = game->getCurrentMapMaxPlayers();
@@ -1039,7 +1042,8 @@ index ecc8820c..73c6cfb8 100644
 +    const int ownSize = portLayerSize(levelPath, mode, maxPlayers);
 +    io::fileManager->unmountArchive(own);
 +    const bool useRetail = retailSize != 0 && retailSize == ownSize;
-+    std::fprintf(stderr, "[level] joining: %s (%s %d players: retail layer %d, own layer %d)\n",
++    std::fprintf(stderr, "[level] %s: %s (%s %d players: retail layer %d, own layer %d)\n",
++                 internetHost ? "hosting on the internet" : "joining",
 +                 useRetail ? "the retail server archive" : "this phone's server.zip", mode.c_str(), maxPlayers,
 +                 retailSize, ownSize);
 +    return useRetail ? retail : own;
@@ -1048,7 +1052,7 @@ index ecc8820c..73c6cfb8 100644
  } // namespace
  
  // Loads level content with explicit abort checkpoints. After loading, players sorted by score
-@@ -511,7 +565,7 @@ bool GameLogic::load(const std::string& levelPath)
+@@ -511,7 +569,7 @@ bool GameLogic::load(const std::string& levelPath)
      // Client runtime also mounts client.zip. Store the level path without its trailing slash.
      m_levelPath = levelPath.substr(0, levelPath.size() - 1);
      io::fileManager->permitMountArchives(true);
@@ -1057,7 +1061,7 @@ index ecc8820c..73c6cfb8 100644
      {
          const std::string none;
          std::string out;
-@@ -569,6 +623,16 @@ bool GameLogic::load(const std::string& levelPath)
+@@ -569,6 +627,16 @@ bool GameLogic::load(const std::string& levelPath)
          }
      }
      game->setCurrentMapSize(chosenSize);                       // +0x104

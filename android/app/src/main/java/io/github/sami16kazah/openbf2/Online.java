@@ -47,6 +47,54 @@ final class Online {
         }
     }
 
+    /** Whether the games the phone creates (Multiplayer > Create Local) are internet games: game/.online-host. */
+    static boolean hostOnInternet(File game) {
+        return new File(game, ".online-host").isFile();
+    }
+
+    static void setHostOnInternet(File game, boolean on) {
+        File f = new File(game, ".online-host");
+        try {
+            if (on) new FileOutputStream(f).close(); else f.delete();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * BF2's menu has no internet choice: Create Local copies the profile's GameServerSettings.setInternet (the
+     * Default profile's sv.internet) to the server, and an internet server announces itself to the online
+     * service, which lists it under Join Internet. Every profile gets the launcher's choice (and 0 when online
+     * play is off) each time the game starts.
+     */
+    static void applyHosting(File game, File state) {
+        String value = hostOnInternet(game) && current(game) != OFF ? "1" : "0";
+        File[] profiles = new File(state, "OpenBF2/Profiles").listFiles();
+        if (profiles == null) return;
+        for (File profile : profiles) {
+            File con = new File(profile, "ServerSettings.con");
+            if (!con.isFile()) continue;
+            try {
+                StringBuilder out = new StringBuilder();
+                boolean changed = false;
+                try (java.io.BufferedReader in = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(new FileInputStream(con), StandardCharsets.ISO_8859_1))) {
+                    for (String line; (line = in.readLine()) != null; ) {
+                        String name = line.trim().split("\\s+")[0];
+                        String now = line;
+                        if (name.equalsIgnoreCase("GameServerSettings.setInternet")) now = "GameServerSettings.setInternet " + value;
+                        else if (name.equalsIgnoreCase("sv.internet")) now = "sv.internet " + value;
+                        changed |= !now.equals(line);
+                        out.append(now).append('\n');   // the engine writes its profiles with \n
+                    }
+                }
+                if (changed) try (FileOutputStream w = new FileOutputStream(con)) {
+                    w.write(out.toString().getBytes(StandardCharsets.ISO_8859_1));
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     /** The provider file for the current choice, written into dir; null when online play is off. */
     static File providerFile(File game, File dir) {
         int choice = current(game);
