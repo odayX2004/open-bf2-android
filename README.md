@@ -207,17 +207,24 @@ engine's provider file, +onlineProviderConfig). LAN games work with every choice
 
 - Account: Multiplayer asks for an account of the chosen service. Create one in the game's login box (or on
   the service's website) and use a password you use nowhere else.
-- Servers: Multiplayer > Join Internet lists the service's servers. On 2026-12-03 OpenSpy listed no
-  Battlefield 2 servers (its statistics showed servers only for BF2142, BF Vietnam and BF1942), so its list
-  is empty until someone hosts one; BF2Hub is where the BF2 community plays.
-- Public servers that check content kick a player whose files differ from DICE's (disconnect "modified
-  content"); the bot layers the launcher adds change the levels' server.zip, so such servers may refuse the
-  phone. Not tried yet.
+- Servers: Multiplayer > Join Internet lists the service's servers. OpenSpy lists BF2 servers in the game
+  (its website's statistics showed none on 2026-12-03). BF2Hub's game services answer under bf2hub.p.bf2.org,
+  not under bf2hub.com, which is what the app uses.
+- Original map files: public servers that check content compare the player's map archives (client.zip and
+  server.zip) with DICE's fingerprints, and the bot layers the launcher adds (and community map packs) change
+  server.zip: such a server refuses the phone ("modified content"), and one that does not check crashes it
+  when its objects do not match the phone's map ("Networkable already added to network manager"). On a PC,
+  `tools/retail_levels.py --install "<BF2 folder>"` takes the original server.zip of every map from the free
+  BF2 1.50 dedicated server (a container image; nothing is run), checks each against the map's fingerprints
+  with that install's client.zip, and makes out/retail-levels/OpenBF2-online-maps.zip (about 220 MB). Copy it
+  to the phone and use the launcher's "Add online map files": each map gets it as server_retail.zip, used
+  only when joining another game's server with the same layer; games the phone hosts keep the bot layers.
 - Hosting on the internet needs the phone to be reachable: on Wi-Fi with the router forwarding the game port
   (UDP 16567) and the query port (UDP 29900) to the phone. Mobile data (carrier NAT) cannot host.
-- Checked from a PC on 2026-12-03: every OpenSpy service answers (availability "available", the login
-  server's challenge, the server list, search and statistics ports). Logging in and joining are not tried
-  yet.
+- Tried on 2026-12-03: the phone logged in to OpenSpy, listed its servers and joined two; one refused the
+  modified map, the other crashed on it, which the original map files above are for (checked on the PC: a
+  client with them joined a host running the original Strike at Karkand and was accepted by DICE's
+  fingerprints; with the modified map the same join crashed).
 - When the game restarts itself (a mod switch, joining a server that runs another mod, a new video profile),
   the launcher starts it again with the engine's new command line (the game runs in its own process; the
   launcher stays behind it and is back when the game quits).

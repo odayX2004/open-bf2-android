@@ -37,7 +37,7 @@ import java.util.List;
  */
 public class SetupActivity extends Activity {
     private static final int PICK_FOLDER = 1;
-    private static final int PICK_MAPS = 2, PICK_MOD_FOLDER = 3, PICK_MOD_FILE = 4;
+    private static final int PICK_MAPS = 2, PICK_MOD_FOLDER = 3, PICK_MOD_FILE = 4, PICK_ONLINE_MAPS = 5;
     private static final String MODS_LABEL = "Add mods (a mod's folder, a folder of mods, or a mod's .zip / self-extracting .exe)";
     private static final String MAPS_LABEL = "Add maps (a folder of map folders, e.g. a 64-player singleplayer pack)";
     /** What OpenBF2 reads from an installation: folders, then single files (optional ones may be missing). */
@@ -49,7 +49,7 @@ public class SetupActivity extends Activity {
     private Button pick;
     private File game;
     /** The launcher's buttons, disabled while maps are updated or added. */
-    private Button playButton, againButton, mapsButton, modsButton;
+    private Button playButton, againButton, mapsButton, modsButton, onlineMapsButton;
     /** Where and under which label a copy reports its progress (the setup text, or the Add maps button). */
     private volatile TextView copyView;
     private volatile String copyLabel = "Copying game files...";
@@ -380,6 +380,17 @@ public class SetupActivity extends Activity {
                 .show());
         root.addView(modsAdd);
         modsButton = modsAdd;
+        // the original map files internet servers check (OnlineMaps): the bot layers stay for games the phone hosts
+        Button onlineMaps = new Button(this);
+        onlineMaps.setText(onlineMapsLabel());
+        onlineMaps.setOnClickListener(v -> {
+            Intent pickFile = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pickFile.addCategory(Intent.CATEGORY_OPENABLE);
+            pickFile.setType("*/*");
+            startActivityForResult(pickFile, PICK_ONLINE_MAPS);
+        });
+        root.addView(onlineMaps);
+        onlineMapsButton = onlineMaps;
         playButton = play;
         againButton = again;
         mapsButton = maps;
@@ -497,7 +508,7 @@ public class SetupActivity extends Activity {
     }
 
     private void setLauncherEnabled(boolean enabled) {
-        for (Button b : new Button[] {playButton, againButton, mapsButton, modsButton})
+        for (Button b : new Button[] {playButton, againButton, mapsButton, modsButton, onlineMapsButton})
             if (b != null) b.setEnabled(enabled);
     }
 
@@ -603,6 +614,33 @@ public class SetupActivity extends Activity {
         }).start();
     }
 
+    private String onlineMapsLabel() {
+        int n = OnlineMaps.count(game);
+        return "Add online map files (OpenBF2-online-maps.zip, made on a PC by tools/retail_levels.py; internet servers "
+                + "check the original maps)" + (n > 0 ? ": " + n + " maps have them" : "");
+    }
+
+    private void addOnlineMaps(Uri picked) {
+        final Button button = onlineMapsButton;
+        setLauncherEnabled(false);
+        button.setText("Reading the map files...");
+        new Thread(() -> {
+            String result;
+            try {
+                result = OnlineMaps.importZip(getContentResolver(), picked, game,
+                        msg -> runOnUiThread(() -> button.setText(msg)));
+            } catch (Exception e) {
+                result = "Stopped: " + e.getMessage();
+            }
+            final String text = result;
+            runOnUiThread(() -> {
+                Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+                button.setText(onlineMapsLabel());
+                setLauncherEnabled(true);
+            });
+        }).start();
+    }
+
     private String displayName(Uri uri) {
         try (Cursor c = getContentResolver().query(uri, new String[] {android.provider.OpenableColumns.DISPLAY_NAME},
                 null, null, null)) {
@@ -651,6 +689,11 @@ public class SetupActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (req == PICK_MAPS) {
             if (res == RESULT_OK && data != null && data.getData() != null && mapsButton != null) addMaps(data.getData());
+            return;
+        }
+        if (req == PICK_ONLINE_MAPS) {
+            if (res == RESULT_OK && data != null && data.getData() != null && onlineMapsButton != null)
+                addOnlineMaps(data.getData());
             return;
         }
         if (req == PICK_MOD_FOLDER || req == PICK_MOD_FILE) {

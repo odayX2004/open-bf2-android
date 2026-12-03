@@ -984,10 +984,80 @@ index faaebc68..0f07c3d0 100644
          hudManager->showDisconnectMessage(
              hudManager->getLocalizedString(std::string("GAME_MESSAGE_DISCONNECTED")));
 diff --git a/Code/BF2/Game/GameLogic/GameLogic.cpp b/Code/BF2/Game/GameLogic/GameLogic.cpp
-index ecc8820c..4b22fa54 100644
+index ecc8820c..73c6cfb8 100644
 --- a/Code/BF2/Game/GameLogic/GameLogic.cpp
 +++ b/Code/BF2/Game/GameLogic/GameLogic.cpp
-@@ -569,6 +569,16 @@ bool GameLogic::load(const std::string& levelPath)
+@@ -444,6 +444,60 @@ bool runScriptArg1(const std::string& file, const std::string& arg1)
+     return io::mainConsole->run(file, arg1, none, none, none, none, none, none, none, out);
+ }
+ 
++// [CHOSEN, not recovered] port: the layer size load() below picks from the mounted level archive (the same
++// search: the largest when maxPlayers reaches it, else the first at least maxPlayers); 0 for none.
++int portLayerSize(const std::string& levelPath, const std::string& gameMode, int maxPlayers)
++{
++    static const int sizes[] = { 16, 32, 64, 128 };
++    std::vector<int> found;
++    for (int i = 0; i < 4; ++i)
++    {
++        std::ostringstream path;
++        path << levelPath << "GameModes/" << gameMode << "/" << sizes[i] << "/GamePlayObjects.con";
++        if (io::fileManager->fileExists(path.str()))
++            found.push_back(sizes[i]);
++    }
++    if (found.empty())
++        return 0;
++    if (maxPlayers >= found.back())
++        return found.back();
++    for (std::size_t i = 0; i < found.size(); ++i)
++        if (found[i] >= maxPlayers)
++            return found[i];
++    return found.back();
++}
++
++// [CHOSEN, not recovered] port: the level's server archive. Retail mounts <level>/server.zip. The port's bot
++// layers (MapSizes, map_sizes.py) and community map packs change that file, and a retail server that checks
++// content compares the client's level archives (client.zip and server.zip, ChecksumContext) with DICE's
++// fingerprints (the level's archive.md5): such a server refused the phone ("modified content"), and one that
++// does not check loaded objects that did not match the phone's ("Networkable already added"). A copy of the
++// retail archive may be kept beside it as server_retail.zip. A client joining another game's server (not
++// hosting) mounts it when it gives the same layer as server.zip for the server's mode and player count;
++// otherwise (a bot layer hosted by another phone) server.zip stays. A game this process hosts always uses
++// server.zip. The hosts of this port accept DICE's fingerprints too (GameServer::onContentCheckEvent).
++std::string chooseServerArchive(const std::string& levelPath, bool hosting)
++{
++    const std::string level = levelPath.substr(0, levelPath.size() - 1);
++    const std::string own = level + "/server.zip";
++    const std::string retail = level + "/server_retail.zip";
++    if (hosting || !io::fileManager->fileExists(retail))
++        return own;
++    const std::string mode(game->getCurrentMapGameMode());
++    const int maxPlayers = game->getCurrentMapMaxPlayers();
++    io::fileManager->mountArchive(retail, level, true);
++    const int retailSize = portLayerSize(levelPath, mode, maxPlayers);
++    io::fileManager->unmountArchive(retail);
++    io::fileManager->mountArchive(own, level, true);
++    const int ownSize = portLayerSize(levelPath, mode, maxPlayers);
++    io::fileManager->unmountArchive(own);
++    const bool useRetail = retailSize != 0 && retailSize == ownSize;
++    std::fprintf(stderr, "[level] joining: %s (%s %d players: retail layer %d, own layer %d)\n",
++                 useRetail ? "the retail server archive" : "this phone's server.zip", mode.c_str(), maxPlayers,
++                 retailSize, ownSize);
++    return useRetail ? retail : own;
++}
++
+ } // namespace
+ 
+ // Loads level content with explicit abort checkpoints. After loading, players sorted by score
+@@ -511,7 +565,7 @@ bool GameLogic::load(const std::string& levelPath)
+     // Client runtime also mounts client.zip. Store the level path without its trailing slash.
+     m_levelPath = levelPath.substr(0, levelPath.size() - 1);
+     io::fileManager->permitMountArchives(true);
+-    io::fileManager->mountArchive(m_levelPath + "/server.zip", m_levelPath, true);
++    io::fileManager->mountArchive(chooseServerArchive(levelPath, isServer()), m_levelPath, true);
+     {
+         const std::string none;
+         std::string out;
+@@ -569,6 +623,16 @@ bool GameLogic::load(const std::string& levelPath)
          }
      }
      game->setCurrentMapSize(chosenSize);                       // +0x104

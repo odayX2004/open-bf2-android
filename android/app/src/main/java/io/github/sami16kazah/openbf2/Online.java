@@ -15,8 +15,16 @@ import java.nio.charset.StandardCharsets;
  */
 final class Online {
     static final String[] NAMES = {"Off (LAN only)", "OpenSpy", "BF2Hub"};
-    /** The provider's own domain: every BF2 service name resolves under it (checked 2026-12-03). */
-    private static final String[] DOMAINS = {null, "openspy.net", "bf2hub.com"};
+    /**
+     * The provider file's "services" for each choice, checked from a PC on 2026-12-03. OpenSpy answers under its
+     * own domain (availability, login, search, server list and statistics). BF2Hub's own names (bf2hub.com) point
+     * at hosts that answer none of them; its game services answer under the bf2hub.p.bf2.org zone, which has no
+     * name for the server list (battlefield2.ms14), so that one goes to the zone's master host, where the server
+     * list port answers.
+     */
+    private static final String[] SERVICES = {null,
+            "\"*\": \"openspy.net\"",
+            "\"*\": \"bf2hub.p.bf2.org\", \"ms14\": \"battlefield2.master.bf2hub.p.bf2.org\""};
     static final int OFF = 0, OPENSPY = 1, BF2HUB = 2, DEFAULT = OPENSPY;
 
     private Online() {}
@@ -44,8 +52,8 @@ final class Online {
         int choice = current(game);
         if (choice == OFF) return null;
         File f = new File(dir, "online-" + NAMES[choice].toLowerCase(java.util.Locale.ROOT) + ".json");
-        String json = "{\n  \"schema\": 1,\n  \"provider\": \"" + NAMES[choice] + "\",\n  \"services\": { \"*\": \""
-                + DOMAINS[choice] + "\" }\n}\n";
+        String json = "{\n  \"schema\": 1,\n  \"provider\": \"" + NAMES[choice] + "\",\n  \"services\": { "
+                + SERVICES[choice] + " }\n}\n";
         try {
             dir.mkdirs();
             try (FileOutputStream out = new FileOutputStream(f)) { out.write(json.getBytes(StandardCharsets.UTF_8)); }

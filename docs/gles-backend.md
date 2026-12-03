@@ -322,6 +322,26 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       Android driver has no start/stop hooks, so this only lets text through). On the PC build (scripted keys
       and text) the Retrieve Account fields and all four Create Account fields take letters, digits, '.', '-',
       '_', '!' and '@'. Not tried on a phone yet.
+- [x] Original map files for internet servers (2026-12-03; GameLogic.cpp chooseServerArchive, OnlineMaps,
+      tools/retail_levels.py). The phone joined OpenSpy servers: 185.107.96.22 (Road to Jalalabad) disconnected
+      it with notification 27 (reason 11, menu message 6: content check), 5.135.200.138 (Strike at Karkand,
+      no check) crashed it with "Networkable already added to network manager, netId=0" (NetworkManager.cpp
+      233). The level hash (ChecksumContext pass 2) covers every mounted archive under /levels/ (client.zip and
+      server.zip, every tenth 16 KB block from the challenge ordinal plus the size); the hash code was checked
+      against bst_archive.md5 (the archive pass, ordinals 0 and 1). The user's install is a repack whose
+      server.zip files carry a 16/32/64 singleplayer pack (dates 2025-2026), so none matched archive.md5, and
+      MapSizes changes them further. The free BF2 1.50 server (startersclan/docker-bf2:v1.5.3153.0) has the
+      retail server.zip of 22 BF2 and 8 Special Forces maps; with the install's client.zip all 28 the install
+      has match all 10 ordinals. The four misc files (ClientArchives.con, ServerArchives.con, Init.con,
+      GameLogicInit.con) of bf2 and xpack equal the server's. A client that is not hosting mounts
+      <map>/server_retail.zip when it gives the same layer as server.zip (both probed for the server's mode and
+      maxPlayers) and logs "[level] joining: ...". PC tests with two clients (port 16697): a host with the
+      modified Karkand and a joiner with the retail file crashed exactly like the phone; identical files joined
+      ("same files as this host"); a host with the retail Karkand and the joiner choosing the retail file
+      joined with no [content] line (DICE's fingerprints accepted it). The BF2Hub provider is now
+      "*": bf2hub.p.bf2.org with ms14 at battlefield2.master.bf2hub.p.bf2.org: bf2hub.com's hosts answered none
+      of the services (the phone showed "the server has not answered"), 5.252.33.100 answers availability,
+      gpcm and the list port.
 - [ ] Online play through a community GameSpy service (2026-12-03; logging in and joining not tried yet). The engine
       already redirects every GameSpy name with a provider file (+onlineProviderConfig, MatchMaking/OnlineProvider.h).
       The launcher's "Online play" (Online.java: Off, OpenSpy, BF2Hub; default OpenSpy) writes
