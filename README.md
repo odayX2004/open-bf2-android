@@ -93,10 +93,13 @@ in `out/android/dotandroid`.
   read on the phone: install it on a PC and add the mod's folder. A .zip or .exe needs free space for
   the unpacked mod (about 1.2 GB for Desert Conflict Xtended). Mods can also be copied from a PC over USB
   into Android/data/io.github.sami16kazah.openbf2/files/game/mods.
-- Mods without bots: a mod's maps get bots only when they have a singleplayer or co-op layer and AI
-  navigation data. Desert Conflict Xtended has neither (it is a multiplayer mod), so its maps are played
-  by hosting a game (Multiplayer, Create local) for LAN players. The PC build loads it and runs a hosted
-  round; it is not tried on a phone yet.
+- Bots in mods: a map gets bot games (singleplayer, co-op) when it has its AI setup (AI/AI.ai) and bot
+  navigation data (AIPathFinding); the launcher adds the layers, as for Battlefield 2's maps. A mod made
+  without bots (no AI folder of its own, such as Desert Conflict Xtended) gets Battlefield 2's bot scripts
+  when you tap Play. In Desert Conflict Xtended 12 of the 38 maps have navigation data (Daqing Oilfields,
+  Dragon Valley, FuShe Pass, Mashtuur City, Road to Jalalabad...); the others are played by hosting a game
+  (Multiplayer, Create local) for LAN players. On the PC build Daqing Oilfields runs with 15 bots; some
+  bots stand still where its bot areas lie outside the navigation data. Not tried on a phone yet.
 - Launcher options: the game or mod to play (Battlefield 2, Special Forces and every other mod in the
   game folder's mods/ that has a Mod.desc, such as a 64-player singleplayer pack; mods other than these
   may use content the port does not run yet, and bots need their maps' AI navigation), number of bots, bot skill, all weapons unlocked,

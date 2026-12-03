@@ -264,6 +264,31 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       (dconxfull_0.22b.exe: 456 entries, 1193 MB; dconx plus its dcon): the PC build ran its menu, and
       hosted dcon_el_alamein conquest 16 to a running round. None of its 38 maps has a singleplayer or
       co-op layer, so it has no bots. Not tried on the phone yet.
+- [x] Bots in mods made without them (Desert Conflict Xtended, 2026-12-03). Its maps never ran with bots on PC;
+      with the port's bot layers, singleplayer crashed in four places, all reproduced and fixed on the PC build
+      (out/dcontest: dconx with map_sizes.py layers, +gameMode sp2 +ai 1, joined with BF2_INPUT_SCRIPT):
+      - AITemplatePlugInManager/AITemplateManager::create: a duplicate name ("TemplatePlugIn 'UH60Unit' already
+        exists": dconx's dcon_uh60l and BF2's usthe_uh60 both define it, as the mod mounts BF2's objects) was a
+        fatal Debug Error. It is now a content error (reportContentError, logged once); the code then already
+        skips the duplicate (none active, so its property lines do nothing) and the first definition stays.
+      - The mod has no AI folder, so the level load ran no AI/AIDefault.ai, AIBehaviours.ai, strategies or
+        radio messages. BotSettings now copies the files a mod lacks from mods/bf2/AI when Play is tapped (never
+        replacing a mod's own AIDefault.ai).
+      - Highway Tampa has GTSData/ but no AI/AI.ai, so ai.init never ran, IAITerrain stayed null and
+        AIStrategicArea::init crashed. GTSData holds only the meshes navigation is built from; MapSizes v12 and
+        map_sizes.py v12 require AI/AI.ai and AIPathFinding/ (every working BF2, Special Forces and dconx map
+        has both) and strip the bot listings (ai="1", co-op, sp2, sp3) from a level without them. Both now find
+        Info/ in any case (dconx has "info"; the phone's storage ignores case, Linux does not).
+      - AIPathfinding::MapContainer::isValidPosition(island) indexed the island list with 0xFFFFFFFF when an
+        area's order position lies off the navigation data (generated 32/64 areas on dconx's Daqing, whose
+        navigation covers less than the layout): now not valid, and getControlpointPos tries other points.
+      - AITemplate::createObject gave a plain part the unit and armament plug-ins of a control-object template
+        (the TOW Humvee's turret, a RotationalBundle, uses TOWAI), and AIObjectArmament::traverseObject and
+        AIObjectUnit::mustBorrowArmament use the control object unchecked. Such a part now gets the other
+        plug-ins only, with one "[AI] <template> is on a part that is not a vehicle" line. Gulf of Oman sp1/16
+        with 15 bots logs none (BF2's content never hits it).
+      Daqing Oilfields sp2/32 then ran over 3 minutes with 15 bots; some stand still ("[bots] not moving") where
+      the generated areas lie outside the navigation data.
 - [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
       joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
       up). The first try was turned away with "level differs": the PC copy's server.zip carried an older

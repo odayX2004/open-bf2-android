@@ -26,6 +26,12 @@ v11: the desc edited is Info/<level>.desc (FuShe Pass and Dalian Plant ship a se
 that only repeats conquest's without hand-made areas (a pack's co-op layers) gets the best bot layer in the first
 pass, and shipped objects keep their regenerated areas, so a second pass changes nothing.
 
+v12: bots need the level's AI setup (AI/AI.ai, whose ai.init gives the AI the terrain) as well as its navigation
+data (AIPathFinding/). Up to v11 a GTSData/ folder counted as navigation, but it holds only the meshes navigation
+is built from: Desert Conflict's Highway Tampa has it and no AI.ai, got bot layers, and its bot games crashed at
+load. A level without both gets no bot layers, and its desc's bot listings (ai="1", co-op, sp2, sp3) are removed.
+The Info folder is found in any case (Desert Conflict has "info").
+
     tools/map_sizes.py out/content
 """
 import re
@@ -34,7 +40,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-MARK = ".mapsizes-v11"
+MARK = ".mapsizes-v12"
 GENERATED = b"generated from the control points (OpenBF2 Android port)"
 SP = {"32": "sp2", "64": "sp3"}          # sp1 (16) ships with the game
 MAPTYPE = re.compile(r"<maptype([^>]*)>(.*?)</maptype>", re.S)
@@ -182,8 +188,10 @@ def level(path):
         names = {}
         for n in z.namelist():                     # the engine reads the first entry of a name
             names.setdefault(n.lower(), n)
-        # bots need the level's navigation data (AIPathFinding/ or GTSData/); without it they cannot move
-        if not any(n.startswith(("aipathfinding/", "gtsdata/")) for n in names):
+        # bots need the level's AI setup (AI/AI.ai) and navigation data (AIPathFinding/); GTSData/ alone is only
+        # what navigation is built from. Without them a bot game cannot load, so none is listed.
+        if not any(n.startswith("aipathfinding/") for n in names) or "ai/ai.ai" not in names:
+            unlist(path)
             return []
         for size in ("16", "32", "64"):
             objects = names.get(f"gamemodes/gpm_cq/{size}/gameplayobjects.con")
@@ -238,14 +246,32 @@ def level(path):
                 sizes.append(size)
     if add:
         rewrite(server, add, drop)
-    info = path / "Info"
-    descs = sorted(info.glob("*.desc")) if info.is_dir() else []
-    # the game reads Info/<level>.desc; some levels ship a second one beside it (FuShe Pass, Dalian Plant:
-    # <level>_AI.desc)
-    named = [d for d in descs if d.name.lower() == (path.name + ".desc").lower()]
-    if sizes and descs:
-        desc((named or descs)[0], info, sizes)
+    found = desc_file(path)
+    if sizes and found:
+        desc(found, found.parent, sizes)
     return sorted(add)
+
+
+def desc_file(path):
+    """The Info/*.desc the game reads: Info/<level>.desc, or the first one when none has that name."""
+    infos = [d for d in path.iterdir() if d.is_dir() and d.name.lower() == "info"]
+    descs = sorted(f for f in infos[0].iterdir() if f.name.lower().endswith(".desc")) if infos else []
+    # some levels ship a second one beside it (FuShe Pass, Dalian Plant: <level>_AI.desc)
+    named = [d for d in descs if d.name.lower() == (path.name + ".desc").lower()]
+    return (named or descs or [None])[0]
+
+
+def unlist(path):
+    """A level bots cannot play: its desc lists no bot game (no ai="1", no co-op, sp2 or sp3 entries)."""
+    found = desc_file(path)
+    if not found:
+        return
+    text = found.read_bytes().decode("latin-1")         # line endings kept as they are
+    out = re.sub(r'(<maptype[^>]*?)\s+ai="1"', r"\1", text)
+    for mode in ("gpm_coop", "sp2", "sp3"):
+        out = re.sub(r'(?is)[ \t]*<mode\s+type="' + mode + r'"\s*>.*?</mode>[ \t]*\r?\n?', "", out)
+    if out != text:
+        found.write_bytes(out.encode("latin-1"))
 
 
 def rewrite(server, add, drop):

@@ -46,11 +46,16 @@ import java.util.zip.ZipFile;
  * and v10 could edit that one, leaving 32/64 out of their menus). A layout that only repeats conquest's without
  * hand-made areas (a pack's co-op layers) gets the best bot layer in the first pass, and shipped objects keep
  * their regenerated areas, so a second pass changes nothing.
+ * v12: bots need the level's AI setup (AI/AI.ai, whose ai.init gives the AI the terrain) as well as its
+ * navigation data (AIPathFinding/). Up to v11 a GTSData/ folder counted as navigation, but it holds only the
+ * meshes navigation is built from: Desert Conflict's Highway Tampa has it and no AI.ai, got bot layers, and
+ * its bot games crashed at load (no terrain for the AI). A level without both now gets no bot layers, and the
+ * bot listings of its Info/&lt;level&gt;.desc (ai="1", co-op, sp2, sp3) are removed.
  */
 final class MapSizes {
     interface Progress { void report(String message); }
 
-    private static final String DONE = ".mapsizes-v11";
+    private static final String DONE = ".mapsizes-v12";
     /** Each level's server.zip (length and time) as the last apply left it: a map copied in later (over USB or
      *  with Add maps), or replaced, differs and gets its bot layers at the next apply. */
     private static final String STAMPS = ".mapsizes-levels";
@@ -153,10 +158,14 @@ final class MapSizes {
                 names.put(n.toLowerCase(Locale.ROOT), n);
             }
         }
-        // bots need the level's navigation data (AIPathFinding/ or GTSData/); without it they cannot move
+        // bots need the level's AI setup (AI/AI.ai) and navigation data (AIPathFinding/); GTSData/ alone is
+        // only what navigation is built from. Without them a bot game cannot load, so none is listed.
         boolean navigation = false;
-        for (String n : names.keySet()) navigation |= n.startsWith("aipathfinding/") || n.startsWith("gtsdata/");
-        if (!navigation) return;
+        for (String n : names.keySet()) navigation |= n.startsWith("aipathfinding/");
+        if (!navigation || !names.containsKey("ai/ai.ai")) {
+            unlist(level);
+            return;
+        }
         Map<String, byte[]> add = new LinkedHashMap<>();
         java.util.Set<String> drop = new java.util.HashSet<>();   // lower-case names of replaced entries
         List<String> sizes = new ArrayList<>();
@@ -417,16 +426,37 @@ final class MapSizes {
 
     private static final Pattern MAPTYPE = Pattern.compile("<maptype([^>]*)>(.*?)</maptype>", Pattern.DOTALL);
 
-    /** Info/<level>.desc: maptype entries (ai="1") of every bot mode for every size conquest has AI areas for. */
-    private static void desc(File level, List<String> sizes) throws Exception {
-        File info = new File(level, "Info");
-        File[] descs = info.listFiles((d, n) -> n.toLowerCase(Locale.ROOT).endsWith(".desc"));
-        if (descs == null || descs.length == 0) return;
-        // the game reads Info/<level>.desc; some levels ship a second one beside it (FuShe Pass, Dalian Plant:
-        // <level>_AI.desc), and the file system lists them in any order
+    /** The Info/*.desc the game reads: Info/&lt;level&gt;.desc, or the first one when none has that name. */
+    private static File descFile(File level) {
+        File info = null;
+        File[] kids = level.listFiles();
+        if (kids != null) for (File k : kids) if (k.isDirectory() && k.getName().equalsIgnoreCase("Info")) info = k;
+        File[] descs = info == null ? null : info.listFiles((d, n) -> n.toLowerCase(Locale.ROOT).endsWith(".desc"));
+        if (descs == null || descs.length == 0) return null;
+        // some levels ship a second one beside it (FuShe Pass, Dalian Plant: <level>_AI.desc), and the file
+        // system lists them in any order
         java.util.Arrays.sort(descs);
         File f = descs[0];
         for (File d : descs) if (d.getName().equalsIgnoreCase(level.getName() + ".desc")) f = d;
+        return f;
+    }
+
+    /** A level bots cannot play: its desc lists no bot game (no ai="1", no co-op, sp2 or sp3 entries). */
+    private static void unlist(File level) throws Exception {
+        File f = descFile(level);
+        if (f == null) return;
+        String text = new String(readAll(new FileInputStream(f)), StandardCharsets.ISO_8859_1);
+        String out = text.replaceAll("(<maptype[^>]*?)\\s+ai=\"1\"", "$1");
+        for (String mode : new String[] {"gpm_coop", "sp2", "sp3"})
+            out = out.replaceAll("(?is)[ \\t]*<mode\\s+type=\"" + mode + "\"\\s*>.*?</mode>[ \\t]*\\r?\\n?", "");
+        if (!out.equals(text)) try (OutputStream o = new FileOutputStream(f)) { o.write(out.getBytes(StandardCharsets.ISO_8859_1)); }
+    }
+
+    /** Info/<level>.desc: maptype entries (ai="1") of every bot mode for every size conquest has AI areas for. */
+    private static void desc(File level, List<String> sizes) throws Exception {
+        File f = descFile(level);
+        if (f == null) return;
+        File info = f.getParentFile();
         String text = new String(readAll(new FileInputStream(f)), StandardCharsets.ISO_8859_1);
         String cq = modeBlock(text, "gpm_cq");
         if (cq == null) return;

@@ -591,7 +591,7 @@ index 31dc5cbf..b9a018bf 100644
          if (AIRenderUtil::m_instance)
          {
 diff --git a/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp b/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
-index 1daf04d8..296218ee 100644
+index 1daf04d8..daff4bbb 100644
 --- a/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
 +++ b/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
 @@ -8,6 +8,7 @@
@@ -637,6 +637,136 @@ index 1daf04d8..296218ee 100644
  }
  
  // ELF 0x3A0F30. A position is valid when it lies on a polygon; unless `ignoreMaterial` is set, the
+@@ -816,6 +838,12 @@ bool AIPathfinding::MapContainer::isValidPosition(const Vec3& position, Material
+ bool AIPathfinding::MapContainer::isValidPosition(const Vec3& position, MaterialManager* materials,
+                                                   unsigned int island, bool ignoreMaterial) const
+ {
++    // [CHOSEN, not recovered] port crash fix: the shipped body indexes the island list with the given
++    // island unchecked. An area whose order position lies off the navigation data keeps island
++    // 0xFFFFFFFF ("none"); DICE's areas never do, but the port's bot layers for maps whose navigation
++    // covers less than their conquest layout (Desert Conflict's Daqing Oilfields) can. No island: not valid.
++    if (island >= m_quadTreeManager->getNumberOfIslands())
++        return false;
+     unsigned int polygon;
+     const bool found = m_quadTreeManager->getIsland(island)->findPolygon(
+         position, polygon, materials, m_properties->m_allowedHeightDiff);
+diff --git a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplate.cpp b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplate.cpp
+index e0cfdd9f..953efd09 100644
+--- a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplate.cpp
++++ b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplate.cpp
+@@ -17,6 +17,10 @@
+ #include "../../../Core/Ids.h"                        // IID_ISoldier
+ #include "../../../Game/Objects/IObject.h"            // queryInterface
+ 
++#include <cstdio>
++#include <set>
++#include <string>
++
+ namespace dice {
+ namespace hfe {
+ namespace ai {
+@@ -77,12 +81,28 @@ IAIObject* AITemplate::createObject(int side, world::IObject* object)
+         aiObject = checkPointer(new AIObjectPrimaryReal(this, side, object));
+     }
+ 
++    // [CHOSEN, not recovered] port crash fix: the unit and armament plug-ins treat their object as a
++    // control object (a vehicle, a seat, a soldier) and use its weapons, cameras and seats unchecked. A mod
++    // can give a plain part the template of one (Desert Conflict's TOW Humvee: its turret, a
++    // RotationalBundle, uses the TOW emplacement's TOWAI), which bots then crash on. Such a part gets the
++    // template's other plug-ins only; the vehicle it belongs to keeps its own unit. Never seen in BF2's or
++    // Special Forces' content; it never ran with bots on PC, and the port's added bot layers load it.
++    const bool controlObject = !object || object->queryInterface(world::IID_IPlayerControlObject);
+     if (m_plugIns)
+     {
+         for (int i = 0; i < 6; ++i)
+         {
+-            if (m_plugIns[i])
+-                aiObject->addPlugIn(m_plugIns[i]->createPlugIn(aiObject, this));
++            if (!m_plugIns[i])
++                continue;
++            if (!controlObject && (i == AIOFUnit || i == AIOFArmament))
++            {
++                static std::set<std::string> reported;
++                if (reported.insert(m_name).second)
++                    std::fprintf(stderr, "[AI] %s is on a part that is not a vehicle: no unit or weapons for bots\n",
++                                 m_name.c_str());
++                continue;
++            }
++            aiObject->addPlugIn(m_plugIns[i]->createPlugIn(aiObject, this));
+         }
+     }
+     return aiObject;
+diff --git a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplateManager.cpp b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplateManager.cpp
+index f0be5bbd..acc5f130 100644
+--- a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplateManager.cpp
++++ b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplateManager.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include "../../AIDLL/AI/AIUtils/checkPointer.h"
+ #include "../../../Core/Debug.h"
++#include "../../../Core/ContentError.h"
+ #include "../../../IO/Console/Console.h"     // io::mainConsole->getWorkingFile - create
+ 
+ namespace dice {
+@@ -49,14 +50,19 @@ int AITemplateManager::reset()
+ }
+ 
+ // Creates and selects a template with its defining console file. A case-insensitive
+-// duplicate emits a fatal diagnostic; if error diagnostics are disabled, it clears the
+-// active template and returns an error string.
++// duplicate is logged as a content error (retail: a fatal diagnostic), clears the active
++// template and returns an error string.
+ std::string AITemplateManager::create(std::string name)
+ {
+     if (m_byName.find(name) != m_byName.end())
+     {
+-        Debug(DebugTypeError, "AI/AIInterface/BFKnowledge/AITemplateManager.cpp", 38, "")
+-            << "Template '" << name << "' already exists";
++        // [CHOSEN, not recovered] port crash fix: logged, not fatal. A mod that ships its own copy of a
++        // base-game vehicle can define the same AI name twice (Desert Conflict's dcon_uh60l and BF2's
++        // usthe_uh60 both create UH60Unit). Nobody hit it on PC, where such mods ran without bots; the
++        // port's added bot layers load the AI files. The duplicate is skipped as below (none active, so
++        // its property lines do nothing) and the first definition stays.
++        reportContentError("AI/AIInterface/BFKnowledge/AITemplateManager.cpp", 38,
++                           "Template '" + name + "' already exists", name);
+         m_active = 0;
+         return "Error: Template '" + name + "' already exists";
+     }
+diff --git a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplatePlugInManager.cpp b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplatePlugInManager.cpp
+index bc2e7974..7e311856 100644
+--- a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplatePlugInManager.cpp
++++ b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplatePlugInManager.cpp
+@@ -12,6 +12,7 @@
+ 
+ #include "../../AIDLL/AI/AIUtils/checkPointer.h"
+ #include "../../../Core/Debug.h"
++#include "../../../Core/ContentError.h"
+ #include "../../../IO/Console/Console.h"     // io::mainConsole->getWorkingFile - create
+ 
+ namespace dice {
+@@ -54,13 +55,19 @@ int AITemplatePlugInManager::reset()
+     return 1;
+ }
+ 
+-// Creates and selects a named plug-in template. Duplicate names emit a fatal error diagnostic.
++// Creates and selects a named plug-in template. A duplicate name is logged as a content error
++// (retail: a fatal diagnostic), clears the active plug-in and returns an error string.
+ std::string AITemplatePlugInManager::create(std::string type, std::string name)
+ {
+     if (m_byName.find(name) != m_byName.end())
+     {
+-        Debug(DebugTypeError, "AI/AIInterface/BFKnowledge/AITemplatePlugInManager.cpp", 37, "")
+-            << "TemplatePlugIn '" << name << "' already exists";
++        // [CHOSEN, not recovered] port crash fix: logged, not fatal. A mod that ships its own copy of a
++        // base-game vehicle can define the same AI name twice (Desert Conflict's dcon_uh60l and BF2's
++        // usthe_uh60 both create UH60Unit). Nobody hit it on PC, where such mods ran without bots; the
++        // port's added bot layers load the AI files. The duplicate is skipped as below (none active, so
++        // its property lines do nothing) and the first definition stays.
++        reportContentError("AI/AIInterface/BFKnowledge/AITemplatePlugInManager.cpp", 37,
++                           "TemplatePlugIn '" + name + "' already exists", name);
+         m_active = 0;
+         return "Error: TemplatePlugIn '" + name + "' already exists";
+     }
 diff --git a/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c b/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c
 index 7a036638..1d1854a0 100644
 --- a/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c

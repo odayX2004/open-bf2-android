@@ -17,15 +17,59 @@ import java.nio.charset.StandardCharsets;
 final class BotSettings {
     private static final String BEGIN = "rem [OpenBF2 Android: bot settings]", END = "rem [/OpenBF2 Android: bot settings]";
 
-    /** Every installed mod (bf2, xpack = Special Forces) gets the same settings. */
+    /** Every installed mod (bf2, xpack = Special Forces, added mods) gets the same settings. */
     static void apply(File game, int bots, int skill) {
         File[] mods = new File(game, "mods").listFiles();
-        if (mods != null) for (File mod : mods) applyMod(mod, bots, skill);
+        if (mods != null) for (File mod : mods) {
+            baseAI(game, mod);
+            applyMod(mod, bots, skill);
+        }
+    }
+
+    /**
+     * The game runs the bot scripts (AIDefault.ai, AIBehaviours.ai, the radio messages and strategies) from
+     * the played mod's own AI folder. Battlefield 2 and Special Forces ship one; a mod made without bots
+     * (Desert Conflict) has none, and its bot games would run without them. Such a mod gets Battlefield 2's
+     * (files it lacks only, never one of its own replaced).
+     */
+    private static void baseAI(File game, File mod) {
+        if (!mod.isDirectory() || mod.getName().equalsIgnoreCase("bf2")) return;
+        File[] base = new File(game, "mods/bf2/AI").listFiles();
+        if (base == null) return;
+        File ai = null;
+        File[] kids = mod.listFiles();
+        if (kids != null) for (File k : kids) if (k.isDirectory() && k.getName().equalsIgnoreCase("AI")) ai = k;
+        if (ai != null && child(ai, "AIDefault.ai") != null) return;   // the mod's own bot scripts
+        if (ai == null) ai = new File(mod, "AI");
+        if (!ai.isDirectory() && !ai.mkdirs()) return;
+        for (File f : base) {
+            if (!f.isFile() || child(ai, f.getName()) != null) continue;
+            File tmp = new File(ai, f.getName() + ".tmp");
+            try (InputStream in = new FileInputStream(f); OutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[1 << 16];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            } catch (Exception e) {
+                tmp.delete();
+                continue;
+            }
+            if (!tmp.renameTo(new File(ai, f.getName()))) tmp.delete();
+        }
+    }
+
+    private static File child(File dir, String name) {
+        File[] kids = dir.listFiles();
+        if (kids != null) for (File k : kids) if (k.isFile() && k.getName().equalsIgnoreCase(name)) return k;
+        return null;
     }
 
     private static void applyMod(File mod, int bots, int skill) {
         try {
             File ai = new File(mod, "AI/AIDefault.ai");
+            if (!ai.isFile()) {
+                File[] kids = new File(mod, "AI").listFiles();
+                if (kids != null) for (File k : kids) if (k.getName().equalsIgnoreCase("AIDefault.ai")) ai = k;
+            }
             if (!ai.isFile()) return;
             String text = read(ai).replace("\r\n", "\n");
             int b = text.indexOf(BEGIN);
