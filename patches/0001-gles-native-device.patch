@@ -2755,7 +2755,7 @@ index 74e472ca..6e2a0959 100644
          result = D3DXSaveSurfaceToFileA(path.c_str(), D3DXIFF_PNG, opaque, nullptr, nullptr);
      if (opaque) opaque->Release();
 diff --git a/Code/BF2/Platform/Linux/SDLHost.cpp b/Code/BF2/Platform/Linux/SDLHost.cpp
-index 66fce7d8..764d548c 100644
+index 66fce7d8..453d123b 100644
 --- a/Code/BF2/Platform/Linux/SDLHost.cpp
 +++ b/Code/BF2/Platform/Linux/SDLHost.cpp
 @@ -475,8 +475,21 @@ bool ClientHost::initApplication()
@@ -2781,6 +2781,29 @@ index 66fce7d8..764d548c 100644
                                       (m_impl->scriptedFocus ? SDL_WINDOW_NOT_FOCUSABLE : 0));
      if (!m_impl->window) { report("create window"); return false; }
      if (desc.fullscreen) applyFullscreenMode(m_impl->window, desc.width, desc.height);
+@@ -485,7 +498,22 @@ bool ClientHost::createWindow(const HostWindowDesc& desc)
+     m_impl->hidden = desc.hideCursor;
+     m_impl->quit = false;
+     if (!desc.fullscreen) SDL_SetWindowPosition(m_impl->window, desc.x, desc.y);
++#if defined(__ANDROID__)
++    // [CHOSEN, not recovered] Android port: SDL shows its own screen keyboard when text input starts and
++    // again whenever it restores it, with these properties. Its default (plain text with auto-correct and
++    // auto-complete) lets Samsung's and other keyboards hold each word as composing text until a space, so
++    // an e-mail address, a password or an IP address never arrived (the game takes committed text only).
++    // A visible-password field without suggestions commits every key at once; the app's keyboard button
++    // asks for the same (GameActivity.showKeyboard).
++    const SDL_PropertiesID textInput = SDL_CreateProperties();
++    SDL_SetNumberProperty(textInput, SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER,
++                          0x00000001 | 0x00000090 | 0x00080000);    // CLASS_TEXT | VISIBLE_PASSWORD | NO_SUGGESTIONS
++    const bool textStarted = SDL_StartTextInputWithProperties(m_impl->window, textInput);
++    SDL_DestroyProperties(textInput);
++    if (!textStarted) { report("start text input"); destroyWindow(); return false; }
++#else
+     if (!SDL_StartTextInput(m_impl->window)) { report("start text input"); destroyWindow(); return false; }
++#endif
+     setCursorShape(HostCursorArrow);
+     m_impl->focus((SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_INPUT_FOCUS) != 0);
+     return true;
 diff --git a/Code/BF2/Platform/macOS/MacSystem.cpp b/Code/BF2/Platform/macOS/MacSystem.cpp
 index 0792bd68..e6155fc1 100644
 --- a/Code/BF2/Platform/macOS/MacSystem.cpp

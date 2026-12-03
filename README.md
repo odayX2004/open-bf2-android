@@ -147,7 +147,8 @@ in `out/android/dotandroid`.
   - MORE: menu, map, score, chat, keyboard, squads, weapon slots or seats, horn, drop kit, console;
   - the spawn screen, the commander screen and the other in-game screens: tap where you want to click;
     R-CLICK makes the next tap a right click (commander orders), ZOOM +/- zoom the map;
-  - menus: touch is the mouse; KEYS opens the keyboard.
+  - menus: touch is the mouse; KEYS opens the keyboard. Tap a text field first (IP address, account name, e-mail,
+    password), then type: the keyboard has no suggestions, so every key reaches the game at once.
   - quick FIRE taps each fire a shot (semi-automatic and bolt-action weapons).
   The launcher sets look speed (and while zoomed), the AIM button (toggle, hold, toggle + peek), turret
   and flight stick speed, vehicle aiming (stick or drag), the WPN tap, the exit hold, the shortest key
