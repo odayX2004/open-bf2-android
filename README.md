@@ -219,6 +219,8 @@ engine's provider file, +onlineProviderConfig). LAN games work with every choice
   with that install's client.zip, and makes out/retail-levels/OpenBF2-online-maps.zip (about 220 MB). Copy it
   to the phone and use the launcher's "Add online map files": each map gets it as server_retail.zip, used
   only when joining another game's server with the same layer; games the phone hosts keep the bot layers.
+  On the PC build, `tools/retail_levels.py --skip-extract --into out/content` puts the same files into the PC's
+  game folder (server_retail.zip per map).
 - Hosting on the internet: BF2's menu has only Create Local, which takes the profile's internet setting
   (GameServerSettings.setInternet); the launcher's "Create Local makes internet games" sets it. Such a game
   announces itself to the chosen service and is listed under Join Internet, if the service can reach the

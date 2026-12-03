@@ -13,10 +13,11 @@ startersclan/docker-bf2:v1.5.3153.0, pulled with podman or docker); the server i
 map is checked: the level hash of the install's client.zip and the retail server.zip (ChecksumContext's
 sampling) must match every challenge ordinal of the map's archive.md5.
 
-    tools/retail_levels.py [--install "<BF2 folder>"] [--out out/retail-levels]
+    tools/retail_levels.py [--install "<BF2 folder>"] [--out out/retail-levels] [--into out/content]
 
 writes <out>/<mod>/<map>/server.zip and archive.md5, and <out>/OpenBF2-online-maps.zip (entries
-<mod>/<map>/server.zip) for the launcher.
+<mod>/<map>/server.zip) for the launcher. --into puts each map's file into a game folder on this PC (the PC
+build's copy, out/content) as mods/<mod>/Levels/<map>/server_retail.zip, as the launcher does on a phone.
 """
 import argparse
 import hashlib
@@ -104,11 +105,33 @@ def package(out):
     return path
 
 
+def install_into(out, game):
+    """Each retail server.zip as server_retail.zip in the game folder's map of the same name (any case)."""
+    placed = 0
+    for mod in MODS:
+        levels = None
+        mod_dir = os.path.join(game, "mods", mod)
+        if os.path.isdir(mod_dir):
+            found = [d for d in os.listdir(mod_dir) if d.lower() == "levels"]
+            levels = os.path.join(mod_dir, found[0]) if found else None
+        have = {d.lower(): os.path.join(levels, d) for d in os.listdir(levels)} if levels else {}
+        for name in sorted(os.listdir(os.path.join(out, mod))):
+            source = os.path.join(out, mod, name, "server.zip")
+            if name not in have or not os.path.isfile(source):
+                continue
+            target = os.path.join(have[name], "server_retail.zip")
+            shutil.copyfile(source, target + ".tmp")
+            os.replace(target + ".tmp", target)
+            placed += 1
+    print(f"{placed} maps in {game} have server_retail.zip")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--install", help="a Battlefield 2 folder (with mods/) whose client.zip files are checked")
     parser.add_argument("--out", default="out/retail-levels")
     parser.add_argument("--skip-extract", action="store_true", help="use what --out already holds")
+    parser.add_argument("--into", help="a game folder on this PC (out/content) that gets server_retail.zip per map")
     args = parser.parse_args()
     os.makedirs(args.out, exist_ok=True)
     if not args.skip_extract:
@@ -116,6 +139,8 @@ def main():
     if args.install and verify(args.out, args.install):
         print("some maps differ: their client.zip is not the original one")
     print(package(args.out))
+    if args.into:
+        install_into(args.out, args.into)
 
 
 if __name__ == "__main__":
