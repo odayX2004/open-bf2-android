@@ -297,6 +297,16 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       the generated areas lie outside the navigation data. A sweep of all 16 dconx bot layers (11 maps, sp2/32
       and sp3/64; join, spawn screen, 45 s of play each) found the last two (FuShe Pass sp3/64, Mashtuur City
       sp2/32; the other 14 ran with 15-17 bots). A second sweep on the final build: all 16 run, 15-17 bots each.
+- [x] Alpha Project 0.2 (2026-12-03): an Inno Setup installer (setup data 5.4.2), which the app cannot read;
+      unpacked on the PC with innoextract 1.9 (in a debian:trixie container, the installer never run) to one mod,
+      ap, with its own AI folder and 13 maps, all with AI/AI.ai, AIPathFinding and singleplayer/co-op layers.
+      Its python/game/gamemodes has no __init__.py, so Python 2.3 imported no game mode and every map stopped
+      with "failed to initialize gamemode" (GameServer.cpp 3822; the import error itself is a type-8 Debug the
+      log does not show). ModPython (run on Play) gives a folder with .py files below a package an empty
+      __init__.py (folders directly in python/ are left alone); on bf2, xpack and dconx it changes nothing.
+      With it, all 28 bot layers (sp1/16, sp2/32, sp3/64; map_sizes.py added Jungle Crash's and The Dam's)
+      run with 15-20 bots, and none of the content-error guards above is hit. Its own PostProduction_nv3x.fx
+      compiles.
 - [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
       joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
       up). The first try was turned away with "level differs": the PC copy's server.zip carried an older
