@@ -296,7 +296,7 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       Daqing Oilfields sp2/32 then ran over 3 minutes with 15 bots; some stand still ("[bots] not moving") where
       the generated areas lie outside the navigation data. A sweep of all 16 dconx bot layers (11 maps, sp2/32
       and sp3/64; join, spawn screen, 45 s of play each) found the last two (FuShe Pass sp3/64, Mashtuur City
-      sp2/32; the other 14 ran with 15-17 bots); with the last two fixes both run (17 and 15 bots).
+      sp2/32; the other 14 ran with 15-17 bots). A second sweep on the final build: all 16 run, 15-17 bots each.
 - [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
       joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
       up). The first try was turned away with "level differs": the PC copy's server.zip carried an older
