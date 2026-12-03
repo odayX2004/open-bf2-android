@@ -182,13 +182,19 @@ public class SetupActivity extends Activity {
             });
             root.addView(bar);
         }
-        // the game: Battlefield 2 (mods/bf2) or the Special Forces expansion (mods/xpack)
+        // the game: Battlefield 2 (mods/bf2), the Special Forces expansion (mods/xpack) or any other mod in mods/
         final RadioGroup mods = new RadioGroup(this);
-        mods.setOrientation(RadioGroup.HORIZONTAL);
-        final String[][] choices = {{"bf2", "Battlefield 2"}, {"xpack", "Special Forces"}};
+        final String[][] choices = GameActivity.mods(game);
+        mods.setOrientation(choices.length > 2 ? RadioGroup.VERTICAL : RadioGroup.HORIZONTAL);
+        if (choices.length > 2) {
+            TextView modLabel = new TextView(this);
+            modLabel.setTextColor(Color.WHITE);
+            modLabel.setText("Game or mod (other mods may need content the port does not run yet; bots need their maps' "
+                    + "AI navigation)");
+            root.addView(modLabel);
+        }
         final String current = GameActivity.mod(game);
         for (int i = 0; i < choices.length; i++) {
-            if (!new File(game, "mods/" + choices[i][0]).isDirectory()) continue;
             RadioButton r = new RadioButton(this);
             r.setId(100 + i);
             r.setText(choices[i][1]);

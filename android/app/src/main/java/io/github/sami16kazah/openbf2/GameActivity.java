@@ -260,16 +260,57 @@ public class GameActivity extends SDLActivity {
                 || (sources & android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK;
     }
 
-    /** The mod the launcher picked (game folder's .mod): "bf2" or "xpack" (Special Forces). */
+    /** The mod the launcher picked (game folder's .mod): "bf2", "xpack" (Special Forces) or any other mod folder. */
     static String mod(File game) {
         try (java.io.FileInputStream in = new java.io.FileInputStream(new File(game, ".mod"))) {
-            byte[] b = new byte[32];
+            byte[] b = new byte[128];
             int n = in.read(b);
             String m = n > 0 ? new String(b, 0, n, "ISO-8859-1").trim() : "";
-            if (m.matches("[A-Za-z0-9_]+") && new File(game, "mods/" + m).isDirectory()) return m;
+            if (m.matches("[A-Za-z0-9_.-]+") && new File(game, "mods/" + m).isDirectory()) return m;
         } catch (Exception ignored) {
         }
         return "bf2";
+    }
+
+    /** Every mod of the game folder (mods/<folder> with a Mod.desc), Battlefield 2 and Special Forces first, then
+     *  the others by name: {folder, name shown}. A mod's own title is shown when its Mod.desc has a readable
+     *  one (DICE's are localisation keys), otherwise the folder name. */
+    static String[][] mods(File game) {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        File[] dirs = new File(game, "mods").listFiles();
+        if (dirs == null) dirs = new File[0];
+        java.util.Arrays.sort(dirs, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        for (File d : dirs) {
+            String folder = d.getName();
+            if (!d.isDirectory() || !folder.matches("[A-Za-z0-9_.-]+")) continue;
+            File desc = null;
+            File[] files = d.listFiles();
+            if (files != null) for (File f : files) if (f.getName().equalsIgnoreCase("mod.desc")) desc = f;
+            if (desc == null) continue;
+            String name;
+            if (folder.equalsIgnoreCase("bf2")) name = "Battlefield 2";
+            else if (folder.equalsIgnoreCase("xpack")) name = "Special Forces";
+            else name = modTitle(desc, folder);
+            String[] entry = {folder, name};
+            if (folder.equalsIgnoreCase("bf2")) out.add(0, entry);
+            else if (folder.equalsIgnoreCase("xpack")) out.add(out.isEmpty() || !out.get(0)[0].equalsIgnoreCase("bf2") ? 0 : 1, entry);
+            else out.add(entry);
+        }
+        return out.toArray(new String[0][]);
+    }
+
+    private static String modTitle(File desc, String folder) {
+        String fallback = folder.replace('_', ' ');
+        try {
+            String text = new String(java.nio.file.Files.readAllBytes(desc.toPath()), "ISO-8859-1");
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("<title[^>]*>([^<]*)</title>", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(text);
+            if (m.find()) {
+                String t = m.group(1).trim();
+                if (!t.isEmpty() && !t.matches("[A-Z0-9_]+") && t.length() <= 40) return t;
+            }
+        } catch (Exception ignored) {
+        }
+        return fallback;
     }
 
     static void setMod(File game, String mod) {

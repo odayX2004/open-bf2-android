@@ -80,7 +80,9 @@ in `out/android/dotandroid`.
   gets its bot layers. Maps can also be copied from a PC over USB straight into
   Android/data/io.github.sami16kazah.openbf2/files/game/mods/bf2/Levels (Android keeps the phone's own
   file apps out of Android/data): the launcher sets up the new or replaced ones at its next start.
-- Launcher options: Battlefield 2 or Special Forces, number of bots, bot skill, all weapons unlocked,
+- Launcher options: the game or mod to play (Battlefield 2, Special Forces and every other mod in the
+  game folder's mods/ that has a Mod.desc, such as a 64-player singleplayer pack; mods other than these
+  may use content the port does not run yet, and bots need their maps' AI navigation), number of bots, bot skill, all weapons unlocked,
   CD keys (see [LAN games](#lan-games)), intro videos (off by default; the ESC button skips videos and
   closes menus), graphics Low / Medium / High. The phone's GPU has no DXT (S3TC) support, so textures are
   unpacked when loaded: Medium (the default) loads them at half size, a quarter of the memory, which big
