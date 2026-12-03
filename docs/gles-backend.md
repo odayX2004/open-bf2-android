@@ -250,7 +250,13 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       name the other folders a mod needs; those in the pick are added too, the rest are reported missing.
       A self-extractor is read as a stream: the zip starts at the first "PK\3\4" followed by a plausible
       entry header (known version and method, a name length of 1-1024), since the program in front can hold
-      the signature too. Names without the UTF-8 flag are read as Latin-1. Entries are unpacked into
+      the signature too. Names without the UTF-8 flag are read as Latin-1. A zip read as a stream also
+      ends quietly where a cut-short file stops between two entries (ZipInputStream returns no next entry), and
+      the first phone import of dconxfull_0.22b.exe lost its last 7 files that way (python/game/stats,
+      scoringCommon.py, ServerArchives.con: "No module named stats.stats" when a map started). So the stream
+      keeps its last 64 KB, and the import is refused unless they hold the zip's own end record (PK\5\6) with
+      as many entries as were read; a mod's stored .zip files carry end records too, so a record counts only
+      where its list of entries (offset + size, from the file's or the zip's start) ends right at it. Entries are unpacked into
       game/.adding-mods (paths leaving it are never written; .exe and .dll are skipped) and each mod is
       renamed into mods/ only when complete, the older copy moved away only then; bf2 and xpack are never
       replaced. MapSizes then sets up the new maps, and it and tools/map_sizes.py now find a mod's levels

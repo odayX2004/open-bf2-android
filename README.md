@@ -88,7 +88,8 @@ in `out/android/dotandroid`.
   ServerArchives.con, e.g. Desert Conflict's dcon for dconx) are added with it when the picked folder or
   file has them; the launcher names any that are missing. A mod replaces an older copy only once its new
   copy is complete; Battlefield 2 and Special Forces are never replaced, and Windows programs (.exe, .dll)
-  are left out. An installer that has to run on Windows (most NSIS or Inno Setup installers) cannot be
+  are left out. A .zip or .exe that is cut short (an interrupted copy) is refused and nothing is added:
+  copy it to the phone again. An installer that has to run on Windows (most NSIS or Inno Setup installers) cannot be
   read on the phone: install it on a PC and add the mod's folder. A .zip or .exe needs free space for
   the unpacked mod (about 1.2 GB for Desert Conflict Xtended). Mods can also be copied from a PC over USB
   into Android/data/io.github.sami16kazah.openbf2/files/game/mods.

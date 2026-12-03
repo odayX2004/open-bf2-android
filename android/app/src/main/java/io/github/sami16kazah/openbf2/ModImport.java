@@ -11,6 +11,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.SequenceInputStream;
@@ -163,15 +165,34 @@ final class ModImport {
             try (InputStream raw = resolver.openInputStream(file)) {
                 if (raw == null) throw new Exception("cannot open the file");
                 BufferedInputStream in = new BufferedInputStream(raw, 1 << 16);
-                if (!skipToZip(in))
+                long start = skipToZip(in);
+                if (start < 0)
                     throw new Exception("this file holds no zip archive. An installer that has to run on Windows "
                             + "(not a zip inside): install or unpack it on a PC, then add the mod's folder");
                 // names not marked UTF-8 are read byte for byte (Latin-1), so an old archive never stops here
+                ZipEnd end = new ZipEnd(in, start);
                 ZipInputStream zip = new ZipInputStream(new SequenceInputStream(
-                        new ByteArrayInputStream(new byte[] {'P', 'K', 3, 4}), in), StandardCharsets.ISO_8859_1);
+                        new ByteArrayInputStream(new byte[] {'P', 'K', 3, 4}), end), StandardCharsets.ISO_8859_1);
                 String root = staging.getCanonicalPath() + File.separator;
                 ZipEntry e;
-                while ((e = zip.getNextEntry()) != null) {
+                int read = 0;
+                while (true) {
+                    e = zip.getNextEntry();
+                    if (e == null) {
+                        // the zip reader also stops quietly where a cut-short file ends between two entries:
+                        // only the zip's end record, after its list of entries, shows the file is whole
+                        byte[] rest = new byte[1 << 16];
+                        while (end.read(rest, 0, rest.length) > 0) { }
+                        int listed = end.entries();
+                        if (listed < 0)
+                            throw new Exception("the file is cut short (it ends after " + read + " of its files). "
+                                    + "Copy it to the phone again; nothing was added");
+                        if (listed != 0xFFFF && listed != read)
+                            throw new Exception("only " + read + " of the " + listed + " files in the zip could be "
+                                    + "read; nothing was added");
+                        break;
+                    }
+                    read++;
                     String name = e.getName().replace('\\', '/');
                     File out = new File(staging, name);
                     if (!out.getCanonicalPath().startsWith(root)) continue;              // outside: never written
@@ -224,17 +245,17 @@ final class ModImport {
     }
 
     /**
-     * Reads up to the first zip entry ("PK\3\4"), past an installer program at the front (at most 256 MB).
-     * The signature counts only when a plausible entry header follows it, since the program's own bytes can
-     * hold it too.
+     * Reads up to the first zip entry ("PK\3\4"), past an installer program at the front (at most 256 MB), and
+     * returns where that entry starts in the file, or -1 without one. The signature counts only when a
+     * plausible entry header follows it, since the program's own bytes can hold it too.
      */
-    private static boolean skipToZip(BufferedInputStream in) throws Exception {
+    private static long skipToZip(BufferedInputStream in) throws Exception {
         final byte[] sig = {'P', 'K', 3, 4};
         int matched = 0;
         long limit = 256L << 20;
         for (long read = 0; read < limit; read++) {
             int b = in.read();
-            if (b < 0) return false;
+            if (b < 0) return -1;
             if (b == (sig[matched] & 0xff)) {
                 if (++matched < 4) continue;
                 matched = 0;
@@ -243,12 +264,86 @@ final class ModImport {
                 int got = 0, n;
                 while (got < h.length && (n = in.read(h, got, h.length - got)) > 0) got += n;
                 in.reset();
-                if (got == h.length && entryHeader(h)) return true;
+                if (got == h.length && entryHeader(h)) return read - 3;
             } else {
                 matched = b == 'P' ? 1 : 0;
             }
         }
-        return false;
+        return -1;
+    }
+
+    /**
+     * Passes an archive through, keeping its last bytes: a whole zip ends with its end record ("PK\5\6", the
+     * number of entries, where its list of entries is and how long, a comment of at most 64 KB), which a file
+     * cut short does not have. Zips stored inside the archive (a mod's own .zip files) carry end records too,
+     * so a record counts only where its list of entries ends right at it.
+     */
+    private static final class ZipEnd extends FilterInputStream {
+        private final byte[] ring = new byte[65535 + 22];
+        private final long zipStart;
+        private long count;
+
+        /** zipStart: where the zip starts in the file; this stream starts after its first signature. */
+        ZipEnd(InputStream in, long zipStart) {
+            super(in);
+            this.zipStart = zipStart;
+        }
+
+        /** Left open: the reader closes its streams at their end, and the file is closed by its owner. */
+        @Override public void close() { }
+
+        @Override public int read() throws IOException {
+            int b = in.read();
+            if (b >= 0) keep(new byte[] {(byte) b}, 0, 1);
+            return b;
+        }
+
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            int n = in.read(b, off, len);
+            if (n > 0) keep(b, off, n);
+            return n;
+        }
+
+        @Override public long skip(long n) throws IOException {      // read, so that no byte goes unseen
+            byte[] buf = new byte[(int) Math.min(n, 8192)];
+            long done = 0;
+            int got;
+            while (done < n && (got = read(buf, 0, (int) Math.min(buf.length, n - done))) > 0) done += got;
+            return done;
+        }
+
+        @Override public boolean markSupported() { return false; }
+
+        private void keep(byte[] b, int off, int n) {
+            for (int i = 0; i < n; ) {
+                int at = (int) (count % ring.length), part = Math.min(n - i, ring.length - at);
+                System.arraycopy(b, off + i, ring, at, part);
+                i += part;
+                count += part;
+            }
+        }
+
+        /** The entry count of the zip's own end record, or -1 when what was read has none. */
+        int entries() {
+            int length = (int) Math.min(count, ring.length);
+            byte[] tail = new byte[length];
+            for (int i = 0; i < length; i++) tail[i] = ring[(int) ((count - length + i) % ring.length)];
+            for (int i = length - 22; i >= 0; i--) {
+                if (tail[i] != 'P' || tail[i + 1] != 'K' || tail[i + 2] != 5 || tail[i + 3] != 6) continue;
+                int comment = u16(tail, i + 20), here = u16(tail, i + 10);
+                if (i + 22 + comment > length || u16(tail, i + 4) != 0 || u16(tail, i + 6) != 0
+                        || u16(tail, i + 8) != here) continue;
+                long listEnd = (u16(tail, i + 12) | (long) u16(tail, i + 14) << 16)
+                        + (u16(tail, i + 16) | (long) u16(tail, i + 18) << 16);
+                long at = zipStart + 4 + count - length + i;              // where this record is in the file
+                boolean zip64 = u16(tail, i + 16) == 0xFFFF && u16(tail, i + 18) == 0xFFFF;
+                // list offsets count from the file's start, or from the zip's in an installer that left them
+                if (zip64 || listEnd == at || listEnd + zipStart == at) return here;
+            }
+            return -1;
+        }
+
+        private static int u16(byte[] b, int at) { return (b[at] & 0xff) | (b[at + 1] & 0xff) << 8; }
     }
 
     /** A local entry header's fields after the signature: a known version, method and name length. */
