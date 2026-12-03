@@ -11,6 +11,7 @@ import android.view.KeyEvent;
 import android.view.ViewGroup;
 
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLSurface;
 
 import java.io.File;
 
@@ -217,6 +218,28 @@ public class GameActivity extends SDLActivity {
         }
         if (pad != null && event.getDevice() != null && !event.getDevice().isVirtual()) pad.peripheralUsed();
         return super.dispatchKeyEvent(event);
+    }
+
+    /** SDL's surface, with the mouse buttons fixed for the game: while SDL holds the mouse (pointer capture, in
+     *  game) Android reports a click only as ACTION_BUTTON_PRESS / ACTION_BUTTON_RELEASE, which SDL 3.4.20 hands
+     *  to its native side, and that side knows only ACTION_DOWN / ACTION_UP: clicks were lost (no firing). They
+     *  are passed on as down and up here, with the button state, and no movement. */
+    @Override
+    protected SDLSurface createSDLSurface(Context context) {
+        return new SDLSurface(context) {
+            @Override
+            public boolean onCapturedPointerEvent(android.view.MotionEvent event) {
+                int action = event.getActionMasked();
+                if (action == android.view.MotionEvent.ACTION_BUTTON_PRESS
+                        || action == android.view.MotionEvent.ACTION_BUTTON_RELEASE) {
+                    onNativeMouse(event.getButtonState(), action == android.view.MotionEvent.ACTION_BUTTON_PRESS
+                            ? android.view.MotionEvent.ACTION_DOWN : android.view.MotionEvent.ACTION_UP, 0, 0, true);
+                    if (pad != null) pad.peripheralUsed();
+                    return true;
+                }
+                return super.onCapturedPointerEvent(event);
+            }
+        };
     }
 
     /** A gamepad's sticks and triggers go to the touch controls (the engine does not read them); a mouse's

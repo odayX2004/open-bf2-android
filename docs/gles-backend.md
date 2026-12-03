@@ -233,7 +233,10 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       sticks' rates (or the tilt mode's target in a helicopter), LMB/RMB from the triggers, and the pointer
       in menus and HUD screens. Touch controls: Shown, Auto (hidden while a gamepad, mouse or non-virtual
       keyboard is used, until a finger touches) or Hidden (touches go to SDL as clicks). Not tried with a
-      real gamepad yet.
+      real gamepad yet. Mouse clicks in game: while SDL holds the mouse (pointer capture), Android reports a
+      click only as ACTION_BUTTON_PRESS / ACTION_BUTTON_RELEASE; SDL 3.4.20's Java passes those actions to
+      Android_OnMouse, which knows only ACTION_DOWN / ACTION_UP, so the mouse moved but never fired.
+      GameActivity's SDL surface (createSDLSurface) passes them on as down and up.
 - [x] Bot count and skill: the launcher writes the documented override block into mods/bf2/AI/AIDefault.ai
       (aiSettings.overrideMenuSettings 1, setMaxNBots, maxBotsIncludeHumans 0, setBotSkill) and
       sv.coopBotCount/Difficulty (tools/bot_settings.py on a PC). Without the override, singleplayer at 16
