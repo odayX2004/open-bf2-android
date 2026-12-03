@@ -109,7 +109,7 @@ final class TouchSettings {
                 .putBoolean("autoReload", autoReload).putBoolean("forwardLock", forwardLock)
                 .putBoolean("leftFire", leftFire).putInt("wpnTap", wpnNext ? 1 : 0).putInt("exitHold", exitHold)
                 .putInt("minPress", minPress).putBoolean("hints", hints).putInt("spread", spread)
-                .putBoolean("heliTilt", heliTilt).putInt("touchMode", touchMode).putInt("heliLean", heliTiltMax).apply();
+                .putBoolean("heliTilt", heliTilt).putInt("touchMode", touchMode).putInt("heliLean", heliTiltMax).commit();   // on disk before the game process reads it
     }
 
     /** Remembers which one-time tips were shown (turning Control hints off and on does not repeat them). */

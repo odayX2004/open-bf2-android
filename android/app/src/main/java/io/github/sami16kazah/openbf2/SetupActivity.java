@@ -122,9 +122,17 @@ public class SetupActivity extends Activity {
         return new File(dir, "mods/bf2").isDirectory() && !new File(dir, ".copying").exists();
     }
 
+    /** The game runs in its own process (":game"); this launcher stays behind it. When the game quits, the
+     *  launcher is back, unless the engine asked for a restart (GameActivity.restartFile): then the game starts
+     *  again at once with the restart's command line. */
     private void startGame() {
         startActivity(new Intent(this, GameActivity.class));
-        finish();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (GameActivity.restartPending(this) && hasGame(gameDir(this))) startGame();
     }
 
     // ---- launcher: bots and weapons for the games the phone hosts (singleplayer, co-op, LAN) --------
@@ -209,6 +217,10 @@ public class SetupActivity extends Activity {
         unlocks.setTextColor(Color.WHITE);
         unlocks.setChecked(Unlocks.enabled(game));   // on by default
         root.addView(unlocks);
+        // internet play: the community service the game's GameSpy names are looked up under (Online.java)
+        choice(root, "Online play (Multiplayer > Join Internet; log in or create an account of the service in "
+                + "the game's login box; LAN games work with any choice)", Online.NAMES, Online.current(game),
+                v -> Online.set(game, v));
         // CD keys: BF2 answers each server with one; LAN games accept the random key the app makes
         final File keyDir = CdKeys.dataDir(getFilesDir());
         CdKeys.ensure(keyDir);

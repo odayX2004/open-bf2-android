@@ -307,6 +307,22 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       With it, all 28 bot layers (sp1/16, sp2/32, sp3/64; map_sizes.py added Jungle Crash's and The Dam's)
       run with 15-20 bots, and none of the content-error guards above is hit. Its own PostProduction_nv3x.fx
       compiles.
+- [ ] Online play through a community GameSpy service (2026-12-03; logging in and joining not tried yet). The engine
+      already redirects every GameSpy name with a provider file (+onlineProviderConfig, MatchMaking/OnlineProvider.h).
+      The launcher's "Online play" (Online.java: Off, OpenSpy, BF2Hub; default OpenSpy) writes
+      files/state/OpenBF2/online-<name>.json with "*" set to the service's own domain and passes it. Each domain
+      was checked to resolve every name the game looks up: openspy.net all but eapusher and stage-net,
+      bf2hub.com all but natneg1-3 and stage-net. The p.bf2.org zones the engine docs suggest lack
+      battlefield2.ms14 (the server list) for both. From the PC: OpenSpy's availability check answers available,
+      gpcm sends its login challenge, gpsp, ms14 and gamestats accept connections. OpenSpy's statistics
+      (servers.json) listed no BF2 servers. tools/linux/client.py takes --online-provider FILE.
+- [x] Engine restarts on Android (MacSystem.cpp relaunchExecutable): posix_spawn of /proc/self/exe started the app
+      loader, not the game, so every restart (activateMod, activateModAndJoinServer, a new video profile) just
+      quit. The command line now goes to BF2_RESTART_FILE (files/restart.args); GameActivity runs in its own
+      process (":game"), the launcher stays behind it, and when the game quits the launcher starts it again with
+      that command line (GameActivity.takeRestart: the engine's quoting, this screen's size) when it was written in
+      the last two minutes. A plain quit returns to the launcher. TouchSettings are saved with commit(), so the
+      game process reads them at once. Not tried on a phone yet.
 - [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
       joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
       up). The first try was turned away with "level differs": the PC copy's server.zip carried an older

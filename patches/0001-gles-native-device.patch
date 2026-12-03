@@ -2781,6 +2781,34 @@ index 66fce7d8..764d548c 100644
                                       (m_impl->scriptedFocus ? SDL_WINDOW_NOT_FOCUSABLE : 0));
      if (!m_impl->window) { report("create window"); return false; }
      if (desc.fullscreen) applyFullscreenMode(m_impl->window, desc.width, desc.height);
+diff --git a/Code/BF2/Platform/macOS/MacSystem.cpp b/Code/BF2/Platform/macOS/MacSystem.cpp
+index 0792bd68..e6155fc1 100644
+--- a/Code/BF2/Platform/macOS/MacSystem.cpp
++++ b/Code/BF2/Platform/macOS/MacSystem.cpp
+@@ -65,6 +65,23 @@ std::vector<std::string> splitCommandLine(const std::string& commandLine)
+ 
+ bool relaunchExecutable(const std::string& commandLine)
+ {
++#if defined(__ANDROID__)
++    // [CHOSEN, not recovered] Android port: /proc/self/exe is the app loader (app_process), not the
++    // game, and an app cannot start its own process this way. The command line goes to the file the
++    // app names in BF2_RESTART_FILE; the launcher starts the game again with it once this one quits
++    // (a mod switch, a join that needs another mod, a new video profile).
++    const char* const file = std::getenv("BF2_RESTART_FILE");
++    if (!file || !*file)
++        return false;
++    FILE* const out = std::fopen(file, "w");
++    if (!out)
++        return false;
++    const bool written = std::fwrite(commandLine.data(), 1, commandLine.size(), out) == commandLine.size();
++    if (std::fclose(out) != 0 || !written)
++        return false;
++    std::fprintf(stderr, "[restart] the launcher starts the game again with the new command line\n");
++    return true;
++#endif
+ #if defined(__APPLE__)
+     std::uint32_t size = 0;
+     _NSGetExecutablePath(0, &size);
 diff --git a/Code/BF2/RendDX9/RendererConsole.cpp b/Code/BF2/RendDX9/RendererConsole.cpp
 index c68095c8..f1144c2e 100644
 --- a/Code/BF2/RendDX9/RendererConsole.cpp
@@ -3015,19 +3043,21 @@ index 37f259df..c0e70d68 100644
      print(f"BF2_FX_NATIVE_DEPS={out}", flush=True)
  
 diff --git a/tools/linux/client.py b/tools/linux/client.py
-index 3ab68688..e16dfb12 100644
+index 3ab68688..9f3352e8 100644
 --- a/tools/linux/client.py
 +++ b/tools/linux/client.py
-@@ -104,6 +104,8 @@ def main():
+@@ -104,6 +104,10 @@ def main():
      parser.add_argument("--power-note", default="unknown")
      parser.add_argument("--width", type=int, default=1280)
      parser.add_argument("--height", type=int, default=800)
 +    parser.add_argument("--fullscreen", action="store_true",
 +                        help="Start full screen at --width x --height instead of in a window")
++    parser.add_argument("--online-provider", type=Path, metavar="FILE",
++                        help="Online service provider file (+onlineProviderConfig), e.g. OpenSpy or BF2Hub")
      parser.add_argument("--singleplayer-map", metavar="NAME",
                          help="Host an existing copied sp1/16 map using the saved default offline profile")
      args = parser.parse_args()
-@@ -165,7 +167,7 @@ def main():
+@@ -165,10 +169,12 @@ def main():
          runtime = args.runtime.resolve(strict=True)
          env["LD_LIBRARY_PATH"] = str(runtime) + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")
      env["DXVK_HUD"] = "" if args.detail == "light" else "devinfo,fps,frametimes,drawcalls,pipelines,compiler,memory,gpuload"
@@ -3036,7 +3066,12 @@ index 3ab68688..e16dfb12 100644
                 "+szx", str(args.width), "+szy", str(args.height), "+port", str(port)]
      if args.skip_intros:
          command += ["+restart", "1"]
-@@ -176,7 +178,7 @@ def main():
++    if args.online_provider:
++        command += ["+onlineProviderConfig", str(args.online_provider.resolve(strict=True))]
+     command += singleplayer
+     # BF2Engine lets nondefault GSPort override the stored server port at local startup.
+     # A later explicit server-browser selection can still set its own destination port.
+@@ -176,7 +182,7 @@ def main():
                      acceptance="pending human review", command=command, content=str(content),
                      state=str(state), server_port=port, binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                      platform=platform.platform(), architecture=platform.machine(), power=args.power_note,

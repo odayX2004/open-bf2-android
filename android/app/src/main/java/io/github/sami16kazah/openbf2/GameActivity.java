@@ -145,11 +145,68 @@ public class GameActivity extends SDLActivity {
         int w = Math.max(m.widthPixels, m.heightPixels), h = Math.min(m.widthPixels, m.heightPixels);
         int height = Math.min(h, 720);
         int width = Math.round(height * (float) w / h) & ~1;
-        java.util.List<String> args = new java.util.ArrayList<>(java.util.Arrays.asList("+modPath", "mods/" + mod(SetupActivity.gameDir(this)),
-                "+fullscreen", "1", "+szx", Integer.toString(width), "+szy", Integer.toString(height)));
+        String[] screen = {"+fullscreen", "1", "+szx", Integer.toString(width), "+szy", Integer.toString(height)};
+        java.util.List<String> restart = takeRestart(this);
+        if (restart != null) {
+            // the engine's own restart (a mod switch, joining a server of another mod): its command line, with
+            // this screen's size
+            for (int i = 0; i + 1 < restart.size(); )
+                if (restart.get(i).equals("+fullscreen") || restart.get(i).equals("+szx") || restart.get(i).equals("+szy")) {
+                    restart.remove(i);
+                    restart.remove(i);
+                } else i++;
+            restart.addAll(java.util.Arrays.asList(screen));
+            return restart.toArray(new String[0]);
+        }
+        File game = SetupActivity.gameDir(this);
+        java.util.List<String> args = new java.util.ArrayList<>(java.util.Arrays.asList("+modPath", "mods/" + mod(game)));
+        args.addAll(java.util.Arrays.asList(screen));
         // +restart 1: the engine's skipMovies (the EA/DICE logos cannot be skipped with ESC otherwise)
-        if (!new File(SetupActivity.gameDir(this), ".play-intros").exists()) { args.add("+restart"); args.add("1"); }
+        if (!new File(game, ".play-intros").exists()) { args.add("+restart"); args.add("1"); }
+        File provider = Online.providerFile(game, new File(getFilesDir(), "state/OpenBF2"));
+        if (provider != null) { args.add("+onlineProviderConfig"); args.add(provider.getAbsolutePath()); }
         return args.toArray(new String[0]);
+    }
+
+    /** Where the engine writes the command line of a restart it asks for (BF2_RESTART_FILE). */
+    static File restartFile(android.content.Context c) {
+        return new File(c.getFilesDir(), "restart.args");
+    }
+
+    /** Whether a restart is waiting: written by the game that just quit, within the last two minutes. */
+    static boolean restartPending(android.content.Context c) {
+        File f = restartFile(c);
+        return f.isFile() && Math.abs(System.currentTimeMillis() - f.lastModified()) < 120_000;
+    }
+
+    /** The waiting restart's arguments (the engine's quoting: double quotes group), or null; the file goes. */
+    private static java.util.List<String> takeRestart(android.content.Context c) {
+        File f = restartFile(c);
+        if (!restartPending(c)) {
+            f.delete();
+            return null;
+        }
+        String line;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            byte[] b = new byte[16384];
+            int n = in.read(b);
+            line = n > 0 ? new String(b, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1) : "";
+        } catch (Exception e) {
+            return null;
+        } finally {
+            f.delete();
+        }
+        java.util.List<String> out = new java.util.ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        boolean quoted = false, any = false;
+        for (char ch : line.toCharArray()) {
+            if (ch == '"') { quoted = !quoted; any = true; }
+            else if ((ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') && !quoted) {
+                if (any) { out.add(cur.toString()); cur.setLength(0); any = false; }
+            } else { cur.append(ch); any = true; }
+        }
+        if (any) out.add(cur.toString());
+        return out.isEmpty() ? null : out;
     }
 
     @Override
@@ -160,6 +217,8 @@ public class GameActivity extends SDLActivity {
             Os.setenv("HOME", files.getAbsolutePath(), true);
             Os.setenv("XDG_DATA_HOME", new File(files, "state").getAbsolutePath(), true);
             Os.setenv("XDG_CACHE_HOME", new File(files, "cache").getAbsolutePath(), true);
+            // the engine's restart (BF2Engine::restartBF2) writes its command line here (see restartFile)
+            Os.setenv("BF2_RESTART_FILE", restartFile(this).getAbsolutePath(), true);
             // the CD keys a server's challenge is answered with (joining a LAN game needs them)
             CdKeys.ensure(CdKeys.dataDir(files));
             // SDLHost starts text input for the whole session: the keyboard opens from the pad instead

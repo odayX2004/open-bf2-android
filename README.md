@@ -196,6 +196,30 @@ in `out/android/dotandroid`.
   files (the same map packs) and the same app version. Different files are turned away with "modified
   content"; the host's log has a `[content]` line saying which part differed.
 
+## Online play (OpenSpy, BF2Hub)
+
+GameSpy, which ran BF2's internet play, is gone; community services run the same protocol for free. The
+launcher's "Online play" chooses one: OpenSpy (the default), BF2Hub, or Off (LAN only). The engine then looks
+every GameSpy name up under the service's own domain (gpcm.gamespy.com as gpcm.openspy.net, and so on; the
+engine's provider file, +onlineProviderConfig). LAN games work with every choice.
+
+- Account: Multiplayer asks for an account of the chosen service. Create one in the game's login box (or on
+  the service's website) and use a password you use nowhere else.
+- Servers: Multiplayer > Join Internet lists the service's servers. On 2026-12-03 OpenSpy listed no
+  Battlefield 2 servers (its statistics showed servers only for BF2142, BF Vietnam and BF1942), so its list
+  is empty until someone hosts one; BF2Hub is where the BF2 community plays.
+- Public servers that check content kick a player whose files differ from DICE's (disconnect "modified
+  content"); the bot layers the launcher adds change the levels' server.zip, so such servers may refuse the
+  phone. Not tried yet.
+- Hosting on the internet needs the phone to be reachable: on Wi-Fi with the router forwarding the game port
+  (UDP 16567) and the query port (UDP 29900) to the phone. Mobile data (carrier NAT) cannot host.
+- Checked from a PC on 2026-12-03: every OpenSpy service answers (availability "available", the login
+  server's challenge, the server list, search and statistics ports). Logging in and joining are not tried
+  yet.
+- When the game restarts itself (a mod switch, joining a server that runs another mod, a new video profile),
+  the launcher starts it again with the engine's new command line (the game runs in its own process; the
+  launcher stays behind it and is back when the game quits).
+
 ## Game data
 
 This repository contains no game files. You need your own Battlefield 2 installation (version 1.50).

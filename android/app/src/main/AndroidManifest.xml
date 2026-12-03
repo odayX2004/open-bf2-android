@@ -34,6 +34,7 @@
         <activity
             android:name=".GameActivity"
             android:exported="false"
+            android:process=":game"
             android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
             android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
