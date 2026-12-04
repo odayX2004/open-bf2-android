@@ -8,19 +8,28 @@ aimed at phones whose GPUs have only Vulkan 1.1 and no BC texture compression, s
 
 The APK builds with `tools/build_apk.sh` and runs on a Galaxy A25 (Android 16, Mali-G68): menus,
 singleplayer and co-op with bots at 16, 32 and 64 players on the Battlefield 2 and Special Forces maps,
-and touch controls. Big maps play without crashing, including the whole-map 64-player layers of
-community packs. LAN works both ways: a PC client joined a game hosted on the phone, and the phone
-joined a game hosted on the PC (see [LAN games](#lan-games)). Progress and the reasons behind each fix are in
-[docs/gles-backend.md](docs/gles-backend.md).
+and touch, gamepad, mouse and keyboard controls. Big maps play without crashing, including the whole-map
+64-player layers of community packs. Tested on phones:
+
+- LAN between two phones, and between a phone and a PC both ways (see [LAN games](#lan-games)).
+- Internet play through OpenSpy: logging in, the server list, and joining public servers once the
+  original map files are added (see [Online play](#online-play-openspy-bf2hub)).
+- Other mods added with the launcher's Add mods (Desert Conflict Xtended, Alpha Project).
+
+Progress and the reasons behind each fix are in [docs/gles-backend.md](docs/gles-backend.md).
 
 Known problems:
 
-- LAN between two phones is not tested yet. Players need the same game files and app version (see
-  [LAN games](#lan-games)); a phone that went through older app versions can differ from a fresh install
-  in its map archives, and is then turned away as "modified content".
-- Joining a PC server that checks content against DICE's files fails ("modified content"): the app adds
-  bot layers to every map. Internet servers need your own CD key, and GameSpy's servers are gone.
-- Helicopter tilt mode and altitude hold are new: how strongly they steer may still need tuning.
+- Servers that require PunkBuster cannot be joined: PunkBuster's client is a Windows program with no
+  Android version. The server list's Punkbuster column and filter show which servers need it.
+- BF2Hub: its services answer, but logging in and joining are not tried yet, and it may not accept new
+  accounts.
+- Hosting an internet game from the phone ("Create Local makes internet games") is not tried yet; it needs
+  the router to forward the game's ports to the phone.
+- Players need the same game files and app version for LAN games (see [LAN games](#lan-games)); a phone
+  that went through older app versions can differ from a fresh install in its map archives, and is then
+  turned away as "modified content".
+- Helicopter tilt mode and altitude hold may still need tuning.
 - Bots in boats, on maps whose navigation data has no boat route type (Gulf of Oman, Sharqi Peninsula,
   Zatar Wetlands, and Devils Perch, Ghost Town and Mass Destruction in Special Forces), plan with the
   tank routes, so they may not find a way across water.
@@ -33,9 +42,11 @@ Known problems:
   device (from the macOS client) on Linux and Android with an OpenGL ES 3 backend, and add the port's
   fixes (bots that move and do not crash on 32/64-player maps, all weapons unlocked) and its log lines.
 - `gles/`: the OpenGL ES 3 bridge (`GlesBridge.cpp`) and the GLSL shader fix-ups (`GlslPatch.inc`).
-- `android/`: the app. The launcher (`SetupActivity.java`) imports the game data and adds maps, and
-  holds the bot, graphics and touch settings. `MapSizes.java` makes the bot layers for every map size,
-  and `FpsPad.java` is the touch controls. `jni/` holds the native glue and `compat/` small build shims.
+- `android/`: the app. The launcher (`SetupActivity.java`) imports the game data, adds maps and mods, and
+  holds the bot, graphics, touch and online settings. `MapSizes.java` makes the bot layers for every map
+  size, `ModImport.java` adds mods, `Online.java` and `OnlineMaps.java` set up internet play, and
+  `FpsPad.java` is the touch and gamepad controls. `jni/` holds the native glue and `compat/` small build
+  shims.
 - `tools/`:
   - `build_apk.sh`: the APK.
   - `build_android_deps.sh`: the third-party libraries for Android.
@@ -45,6 +56,8 @@ Known problems:
     DXVK reference).
   - `map_sizes.py` and `bot_settings.py`: the app's bot layers and bot settings for a PC copy of the
     game.
+  - `retail_levels.py`: the original map files for internet servers (see
+    [Online play](#online-play-openspy-bf2hub)).
 - `docs/gles-backend.md`: design, status, and the reasons behind each fix.
 
 The iPhone port of the same engine and app is a separate repository:
@@ -104,8 +117,10 @@ in `out/android/dotandroid`.
   without bots (no AI folder of its own, such as Desert Conflict Xtended) gets Battlefield 2's bot scripts
   when you tap Play. In Desert Conflict Xtended 12 of the 38 maps have navigation data (Daqing Oilfields,
   Dragon Valley, FuShe Pass, Mashtuur City, Road to Jalalabad...); the others are played by hosting a game
-  (Multiplayer, Create local) for LAN players. On the PC build Daqing Oilfields runs with 15 bots; some
-  bots stand still where its bot areas lie outside the navigation data. Not tried on a phone yet.
+  (Multiplayer, Create Local) for LAN players. On the PC build all 16 of its bot layers run with 15-17
+  bots; some bots stand still where its bot areas lie outside the navigation data. Alpha Project 0.2
+  (unpacked from its Inno Setup installer on a PC) ships its own bot scripts and bot layers for all 13 maps;
+  on the PC build all 28 run with bots.
 - Launcher options: the game or mod to play (Battlefield 2, Special Forces and every other mod in the
   game folder's mods/ that has a Mod.desc, such as a 64-player singleplayer pack; mods other than these
   may use content the port does not run yet, and bots need their maps' AI navigation), number of bots, bot skill, all weapons unlocked,
@@ -184,9 +199,9 @@ in `out/android/dotandroid`.
 
 ## LAN games
 
-- Host: Multiplayer > Create Game (choose LAN; Co-op for bots), or a singleplayer game. Both show in the
-  LAN lists of players on the same Wi-Fi (the game answers on UDP query port 29900, the game port is
-  16567).
+- Host: Multiplayer > Create Local (Co-op for bots), or a singleplayer game. Both show in the LAN lists
+  of players on the same Wi-Fi (the game answers on UDP query port 29900, the game port is 16567).
+- Tested: phone to phone (2026-12-04), PC to phone and phone to PC (2026-12-02).
 - Join: Multiplayer > Join Local > Update Server List, pick the game and Join Server, or Connect to IP.
 - CD key: joining sends one (BF2 answers the host's challenge with it; without one the client left every
   server right after connecting). The app makes a random key for each install, which LAN games accept,
@@ -228,10 +243,14 @@ engine's provider file, +onlineProviderConfig). LAN games work with every choice
   phone; mobile data (carrier NAT) cannot host. It plays the original map files when they give the same layer
   (players with a normal BF2 join it), so bots only where the original maps have them. If the service cannot
   be reached the game stops with "Your server cannot communicate with the required internet backends".
-- Tried on 2026-12-03: the phone logged in to OpenSpy, listed its servers and joined two; one refused the
-  modified map, the other crashed on it, which the original map files above are for (checked on the PC: a
-  client with them joined a host running the original Strike at Karkand and was accepted by DICE's
-  fingerprints; with the modified map the same join crashed).
+- Tested on the phone: it logged in to OpenSpy (an account made in the game's Create Account), listed its
+  servers and joined them. Without the original map files one server refused the modified map and another
+  crashed on it (2026-12-03); with them, joining works (2026-12-04). On the PC a client with the original
+  file joined a host running the original Strike at Karkand and was accepted by DICE's fingerprints.
+- CD key: OpenSpy's servers accepted the random key the app makes; the launcher's CD keys fields take your
+  own if a server wants it.
+- PunkBuster: servers that require it refuse the phone ("This server requires players to enable
+  PunkBuster"); its client exists only for Windows. Use the server list's Punkbuster filter.
 - When the game restarts itself (a mod switch, joining a server that runs another mod, a new video profile),
   the launcher starts it again with the engine's new command line (the game runs in its own process; the
   launcher stays behind it and is back when the game quits).

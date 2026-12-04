@@ -353,7 +353,8 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       hosting on the internet: the retail server archive (gpm_cq 16 ...)". Without a reachable service the
       retail check ends the game: "FATAL ERROR: Your server cannot communicate with the required internet
       backends." Listing by OpenSpy and joins from outside are not tried.
-- [ ] Online play through a community GameSpy service (2026-12-03; logging in and joining not tried yet). The engine
+- [x] Online play through a community GameSpy service (2026-12-03/04: on the phone, OpenSpy login with an account
+      made in Create Account, its server list, and joins once the original map files were added; BF2Hub not tried). The engine
       already redirects every GameSpy name with a provider file (+onlineProviderConfig, MatchMaking/OnlineProvider.h).
       The launcher's "Online play" (Online.java: Off, OpenSpy, BF2Hub; default OpenSpy) writes
       files/state/OpenBF2/online-<name>.json with "*" set to the service's own domain and passes it. Each domain
@@ -373,4 +374,4 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
       up). The first try was turned away with "level differs": the PC copy's server.zip carried an older
       tool's bot layers (map_sizes.py v8), the phone's was the pack's untouched file (MapSizes keeps a pack's
-      own layers). Phone-to-phone is not tested yet.
+      own layers). Phone-to-phone worked too (tested on two phones, 2026-12-04).
