@@ -385,6 +385,17 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       controlsCategory VCLand, so they get the gunner layout (FIRE when the seat's fire channel has a weapon,
       the right side aims, WPN, CAM); an aircraft gunner seat now always shows FIRE, and each seat change logs a
       [touch] line with the seat, control map, weapon channels and HUD mode.
+- [x] Map orders, zoom and panning (2026-12-04, PC checks with scripted input). As squad leader on Gulf of Oman
+      (Insert makes the squad), a right click on the spawn screen's map opens the squad leader menu (HUD mode 17
+      -> 20; Bf2MenuMapNode::onEvent1 takes GIAltOk, event 21, the right mouse button): ZOOM, ARTILLERY, UAV,
+      SUPPLIES, VEHICLE DROP, MOVE, DEFEND, ATTACK, REPAIR, DESTROY, MINE. The in-game big map (mode 2) gives
+      no orders. The map zooms on the clicked point (the menu's ZOOM, or N: c_GIMapZoom) and retail has no
+      panning; the port adds it: GILeft/GIUp/GIRight/GIDown (events 5-8) move a zoomed squad or commander map
+      by a quarter of its view (setViewCenter, clamped). Two right and two up arrows on a zoomed map moved it
+      east and north as expected. The touch layer's HUD screens get ZOOM (N) in place of the mouse wheel
+      (which the map ignores) and an arrow pad in the right margin; HUD right clicks are logged ([touch]).
+      Aircraft gunner seats get CAMERA (the right button): the weapons officer turns the laser camera on with
+      it, and it is neither an alt-fire weapon nor a zoom, so no button had it.
 - [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
       joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
       up). The first try was turned away with "level differs": the PC copy's server.zip carried an older

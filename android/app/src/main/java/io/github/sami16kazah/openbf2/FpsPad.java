@@ -228,9 +228,12 @@ public class FpsPad extends View {
     private final Btn mEsc = new Btn(0.065f, 0.09f, false), mKeys = new Btn(0.935f, 0.09f, false);
     private final Btn hEsc = new Btn(0.065f, 0.10f, false), hYes = new Btn(0.065f, 0.30f, false),
             hNo = new Btn(0.065f, 0.44f, false), hKeys = new Btn(0.065f, 0.58f, false),
-            hEnter = new Btn(0.935f, 0.10f, false), hRclick = new Btn(0.935f, 0.30f, false),
-            hZoomIn = new Btn(0.935f, 0.44f, false), hZoomOut = new Btn(0.935f, 0.58f, false),
-            hCmdr = new Btn(0.935f, 0.72f, false), hTalk = new Btn(0.065f, 0.72f, false);
+            hEnter = new Btn(0.935f, 0.10f, false), hRclick = new Btn(0.935f, 0.24f, false),
+            hZoomIn = new Btn(0.935f, 0.38f, false), hZoomOut = new Btn(0.935f, 0.58f, false),
+            hCmdr = new Btn(0.935f, 0.52f, false), hTalk = new Btn(0.065f, 0.72f, false),
+            // the map pad: arrows move a zoomed squad or commander map (an engine addition, Bf2MenuMapNode)
+            hUp = new Btn(0.885f, 0.66f, false), hLeftArrow = new Btn(0.835f, 0.76f, false),
+            hRightArrow = new Btn(0.935f, 0.76f, false), hDown = new Btn(0.885f, 0.86f, false);
     private final Btn bMore = new Btn(0.065f, 0.085f, false), bOrders = new Btn(0.15f, 0.085f, false),
             bCmdr = new Btn(0.235f, 0.085f, false), bTalk = new Btn(0.32f, 0.085f, false),
             bLeaders = new Btn(0.405f, 0.085f, false);
@@ -243,10 +246,12 @@ public class FpsPad extends View {
             bTag = new Btn(0.09f, 0.86f, false);
     private final Btn bYes = new Btn(0.44f, 0.27f, false), bNo = new Btn(0.56f, 0.27f, false);
     private final Btn[] all = {mEsc, mKeys, hEsc, hYes, hNo, hKeys, hEnter, hRclick, hZoomIn, hZoomOut, hCmdr, hTalk,
+            hUp, hLeftArrow, hRightArrow, hDown,
             bMore, bOrders, bCmdr, bTalk, bLeaders, bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat, bCam, bSpot, bEnter,
             bUpper, bLeft, bTag, bYes, bNo};
     private final Btn[] menuButtons = {mEsc, mKeys};
-    private final Btn[] hudButtons = {hEsc, hYes, hNo, hKeys, hEnter, hRclick, hZoomIn, hZoomOut, hCmdr, hTalk};
+    private final Btn[] hudButtons = {hEsc, hYes, hNo, hKeys, hEnter, hRclick, hZoomIn, hZoomOut, hCmdr, hTalk,
+            hUp, hLeftArrow, hRightArrow, hDown};
     private final Btn[] playButtons = {bMore, bOrders, bCmdr, bTalk, bLeaders, bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat,
             bCam, bSpot, bEnter, bUpper, bLeft, bTag, bYes, bNo};
     private final Btn[] cluster = {bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat, bCam, bSpot, bEnter,
@@ -1149,8 +1154,13 @@ public class FpsPad extends View {
             show(hKeys, A_KEYS, 0, "KEYS", 0.055f);
             show(hEnter, A_TAP, ENTER, "ENTER", 0.055f);
             show(hRclick, A_RCLICK, 0, "R-CLICK", 0.055f);
-            show(hZoomIn, A_WHEEL, 1, "ZOOM +", 0.055f);
-            show(hZoomOut, A_WHEEL, -1, "ZOOM -", 0.055f);
+            // N cycles the squad and commander maps' zoom (in, further in, out); the mouse wheel does not reach them
+            show(hZoomIn, A_TAP, KN, "ZOOM", 0.055f);
+            gone(hZoomOut);
+            show(hUp, A_TAP, KeyEvent.KEYCODE_DPAD_UP, "\u25B2", 0.045f);
+            show(hLeftArrow, A_TAP, KeyEvent.KEYCODE_DPAD_LEFT, "\u25C0", 0.045f);
+            show(hRightArrow, A_TAP, KeyEvent.KEYCODE_DPAD_RIGHT, "\u25B6", 0.045f);
+            show(hDown, A_TAP, KeyEvent.KEYCODE_DPAD_DOWN, "\u25BC", 0.045f);
             if (hudMode == 15 || bit(cw, 11)) show(hCmdr, A_TAP, CAPS, "CMDR", 0.055f);
             if (settings.voice && (bit(cw, 11) || bit(cw, 12))) show(hTalk, A_HOLD, KV, "TALK", 0.055f);
             else if (settings.voice && bit(cw, 13)) show(hTalk, A_HOLD, KB, "TALK", 0.055f);
@@ -1234,6 +1244,9 @@ public class FpsPad extends View {
                 if (bit(pw, 9) || air) show(bFire, A_FIRE, LMB, "FIRE", 0.12f);
                 if (bit(pw, 10)) show(bRmb, A_RMB, RMB, air ? "GUIDED" : "ALT", 0.075f);
                 else if (bit(ww, 1)) show(bRmb, A_AIM, RMB, "AIM", 0.075f);
+                // a jet's weapons officer turns the laser camera on with the right button, which is neither an
+                // alt-fire weapon nor a zoom: aircraft gunner seats always have it
+                else if (air) show(bRmb, A_RMB, RMB, "CAMERA", 0.075f);
                 if (bit(pw, 11) && controlMap != 4) show(bReload, A_TAP, KX, air ? "FLARES" : "SMOKE", 0.07f);
                 if (bit(pw, 12)) show(bJump, A_TAP, KF, "WPN", 0.068f);
                 if (!air && controlMap == 1) show(bLow, A_DUCK, CTRL, "DUCK", 0.062f);
@@ -2132,6 +2145,9 @@ public class FpsPad extends View {
 
     private void hudClick(int button, long delay) {
         if (hudBtn != 0) return;
+        // the order menus open on a right click over the squad screen's map (HUD mode 17, the squad leader's)
+        // or the commander screen's (15); the log says where right clicks went
+        if (button == RMB) GameActivity.log("[touch] right click on HUD mode " + hudMode);
         hudBtn = button;
         hudPressed = false;
         hudLifted = true;

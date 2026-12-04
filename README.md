@@ -34,8 +34,9 @@ Known problems:
   Zatar Wetlands, and Devils Perch, Ghost Town and Mass Destruction in Special Forces), plan with the
   tank routes, so they may not find a way across water.
 - Voice chat's recording (TALK, LEADERS) is new and not tried in a game yet.
-- Jets' second seat (the weapons officer of the F-15E, Su-34 and Su-30MKK): reported hard to use; it now
-  always has FIRE, and the log names the controls each seat got (`[touch]`), to find what is left.
+- Jets' second seat (the weapons officer of the F-15E, Su-34 and Su-30MKK): it now always has FIRE and
+  CAMERA (the right button, which turns the laser camera on); the log names the controls each seat got
+  (`[touch]`). A lighting or texture fault inside the jet cockpit is reported and not looked at yet.
 
 ## What is here
 
@@ -167,9 +168,12 @@ in `out/android/dotandroid`.
   - MORE: menu, map, score, chat, keyboard, squads, weapon slots or seats, horn, drop kit, console;
   - the spawn screen, the commander screen and the other in-game screens: a tap clicks where you lift the
     finger; slide to aim, and the pointer sits above the finger so you see it and the item under it, then
-    lift to click; hold still for half a second to right-click (the order menu on the commander's and the
-    squad leader's map opens there), then slide to an order and lift to pick it. R-CLICK makes the next tap
-    a right click, ZOOM +/- zoom the map;
+    lift to click; hold still for half a second to right-click, then slide to an item and lift to pick it.
+    R-CLICK makes the next tap a right click. Orders: the squad leader gives them on the squad screen (MORE >
+    SQUADS, or the spawn screen; not the big map, as in BF2), the commander on the commander screen: a right
+    click on the map opens the menu (zoom, artillery, UAV, supplies, vehicle drop, move, defend, attack,
+    repair, destroy, mine). ZOOM (the N key) zooms these maps in two steps and back out, and the arrow pad
+    beside them moves a zoomed map (an addition: BF2 itself only zooms on the clicked point);
   - menus: touch is the mouse; KEYS opens the keyboard. Tap a text field first (IP address, account name, e-mail,
     password), then KEYS, then type: the keyboard has no suggestions, so every key reaches the game at once.
     For a field under the keyboard, close it (Back), tap the field and press KEYS again.
