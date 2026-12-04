@@ -394,6 +394,10 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       by a quarter of its view (setViewCenter, clamped). Two right and two up arrows on a zoomed map moved it
       east and north as expected. The touch layer's HUD screens get ZOOM (N) in place of the mouse wheel
       (which the map ignores) and an arrow pad in the right margin; HUD right clicks are logged ([touch]).
+      The spawn screen opens on its KIT tab (HUD mode 1), whose map ignores right clicks and N (retail: only
+      the SQUAD tab, mode 17, takes orders), which is where the phone's right clicks went. A squad leader's
+      right click there now switches to the SQUAD tab and opens the order menu at the point (PC: KIT tab ->
+      menu, ZOOM, N, arrows, then MOVE placed the move marker on the zoomed map).
       Aircraft gunner seats get CAMERA (the right button): the weapons officer turns the laser camera on with
       it, and it is neither an alt-fire weapon nor a zoom, so no button had it.
 - [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
