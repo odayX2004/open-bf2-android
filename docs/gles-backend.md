@@ -370,6 +370,21 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       that command line (GameActivity.takeRestart: the engine's quoting, this screen's size) when it was written in
       the last two minutes. A plain quit returns to the launcher. TouchSettings are saved with commit(), so the
       game process reads them at once. Not tried on a phone yet.
+- [x] Orders on the commander and squad leader maps, voice chat, jets' second seat (2026-12-04; not tried on a phone
+      yet). The order menus that a right click opens on the map are HUD buttons of about 150x15 units in BF2's
+      800x600 HUD (HudElementsCommanderMenu.con: CommanderOrder1 370 20 150 15; HudElementsSquadLeaderMenu.con:
+      SquadLeader.sendOrder buttons), some 18 pixels tall on the phone. The touch layer pressed the button 90 ms
+      after the finger landed, where it landed, so an order needed a first-touch hit under the finger. Now a HUD
+      screen's finger clicks at its lift; once it slides the pointer sits 8 % of the height above it, so the item
+      it is on stays visible; a still hold of 500 ms right-clicks (the order menu opens there), and a slide and
+      lift from there picks an order. Voice chat: the engine records through SDL (gvSDLAudio.c), and SDL asks for
+      RECORD_AUDIO when it opens the recording device, but Android refuses a permission the manifest does not
+      declare. The manifest declares it; the launcher's voice setting asks for it, and the touch layer gets
+      TALK (B, c_GIVoipPushToTalk) and LEADERS (V, c_GIVoipUseLeaderChannel) hold buttons (A_HOLD). Jets: the
+      weapons officer seats (ruair_su34_CoPilot, air_su30mkk_Gunner, USAIR_F15_GuidedMissileController) have
+      controlsCategory VCLand, so they get the gunner layout (FIRE when the seat's fire channel has a weapon,
+      the right side aims, WPN, CAM); an aircraft gunner seat now always shows FIRE, and each seat change logs a
+      [touch] line with the seat, control map, weapon channels and HUD mode.
 - [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
       joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
       up). The first try was turned away with "level differs": the PC copy's server.zip carried an older

@@ -44,10 +44,11 @@ public class FpsPad extends View {
             GUNNER = 10, PASSENGER = 11, JET = 12, HELI = 13, BOAT = 14;
 
     /** What a control does. A_TAP and A_ON_LIFT send their key; A_ROSE holds Q or T; A_WHEEL scrolls. */
+    // A_HOLD holds its key while the finger stays on it (voice chat: TALK B, LEADERS V)
     private static final int A_NONE = 0, A_TAP = 1, A_KEYS = 2, A_FIRE = 3, A_LFIRE = 4, A_CHUTE = 5, A_AIM = 6,
             A_RMB = 7, A_LALT = 8, A_JUMP = 9, A_LETGO = 10, A_RELOAD = 11, A_CROUCH = 12, A_DUCK = 13,
             A_LOOK = 14, A_EXIT = 15, A_SEAT = 16, A_ENTER = 17, A_ON_LIFT = 18, A_ROSE = 19, A_WPN = 20,
-            A_TAG = 21, A_MORE = 22, A_RCLICK = 23, A_WHEEL = 24;
+            A_TAG = 21, A_MORE = 22, A_RCLICK = 23, A_WHEEL = 24, A_HOLD = 25;
     /** What a finger is: nothing, a control, the left stick, a zone touch, the HUD pointer, a MORE cell. */
     private static final int T_IGNORE = 0, T_BUTTON = 1, T_STICK = 2, T_ZONE = 3, T_POINT = 4, T_CELL = 5;
     /** What a finger's movement does. */
@@ -68,6 +69,7 @@ public class FpsPad extends View {
             KQ = KeyEvent.KEYCODE_Q, KR = KeyEvent.KEYCODE_R, KT = KeyEvent.KEYCODE_T, KX = KeyEvent.KEYCODE_X,
             KZ = KeyEvent.KEYCODE_Z, KC = KeyEvent.KEYCODE_C, KM = KeyEvent.KEYCODE_M, KN = KeyEvent.KEYCODE_N,
             KJ = KeyEvent.KEYCODE_J, KK = KeyEvent.KEYCODE_K, KL = KeyEvent.KEYCODE_L,
+            KB = KeyEvent.KEYCODE_B, KV = KeyEvent.KEYCODE_V,
             SHIFT = KeyEvent.KEYCODE_SHIFT_LEFT, CTRL = KeyEvent.KEYCODE_CTRL_LEFT, ALT = KeyEvent.KEYCODE_ALT_LEFT,
             SPACE = KeyEvent.KEYCODE_SPACE, TAB = KeyEvent.KEYCODE_TAB, ESC = KeyEvent.KEYCODE_ESCAPE,
             ENTER = KeyEvent.KEYCODE_ENTER, CAPS = KeyEvent.KEYCODE_CAPS_LOCK, INSERT = KeyEvent.KEYCODE_INSERT,
@@ -200,6 +202,14 @@ public class FpsPad extends View {
     private int hudBtn;
     private boolean hudPressed, hudLifted;
     private long hudPressAt;
+    // the HUD screens' finger (orders on the commander and squad maps): a tap clicks at its lift; a slide aims
+    // with the pointer above the finger and clicks at the lift; a still hold right-clicks (the order menu),
+    // after which a slide and lift picks an order
+    private Track hudTrack;
+    private boolean hudRight, hudAiming, hudLong;
+    private long hudDownAt;
+    private static final long HUD_LONG_MS = 500;
+    private static final float HUD_AIM_OFFSET = 0.08f;
     private boolean serviceQueued;
     private String tipText;
     private long tipUntil;
@@ -220,9 +230,10 @@ public class FpsPad extends View {
             hNo = new Btn(0.065f, 0.44f, false), hKeys = new Btn(0.065f, 0.58f, false),
             hEnter = new Btn(0.935f, 0.10f, false), hRclick = new Btn(0.935f, 0.30f, false),
             hZoomIn = new Btn(0.935f, 0.44f, false), hZoomOut = new Btn(0.935f, 0.58f, false),
-            hCmdr = new Btn(0.935f, 0.72f, false);
+            hCmdr = new Btn(0.935f, 0.72f, false), hTalk = new Btn(0.065f, 0.72f, false);
     private final Btn bMore = new Btn(0.065f, 0.085f, false), bOrders = new Btn(0.15f, 0.085f, false),
-            bCmdr = new Btn(0.235f, 0.085f, false);
+            bCmdr = new Btn(0.235f, 0.085f, false), bTalk = new Btn(0.32f, 0.085f, false),
+            bLeaders = new Btn(0.405f, 0.085f, false);
     private final Btn bFire = new Btn(0.82f, 0.62f, false), bRmb = new Btn(0.928f, 0.465f, false),
             bJump = new Btn(0.93f, 0.725f, true), bReload = new Btn(0.715f, 0.80f, true),
             bLow = new Btn(0.81f, 0.885f, false), bCorner = new Btn(0.93f, 0.865f, false),
@@ -231,12 +242,12 @@ public class FpsPad extends View {
     private final Btn bUpper = new Btn(0.09f, 0.43f, true), bLeft = new Btn(0.15f, 0.68f, false),
             bTag = new Btn(0.09f, 0.86f, false);
     private final Btn bYes = new Btn(0.44f, 0.27f, false), bNo = new Btn(0.56f, 0.27f, false);
-    private final Btn[] all = {mEsc, mKeys, hEsc, hYes, hNo, hKeys, hEnter, hRclick, hZoomIn, hZoomOut, hCmdr,
-            bMore, bOrders, bCmdr, bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat, bCam, bSpot, bEnter,
+    private final Btn[] all = {mEsc, mKeys, hEsc, hYes, hNo, hKeys, hEnter, hRclick, hZoomIn, hZoomOut, hCmdr, hTalk,
+            bMore, bOrders, bCmdr, bTalk, bLeaders, bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat, bCam, bSpot, bEnter,
             bUpper, bLeft, bTag, bYes, bNo};
     private final Btn[] menuButtons = {mEsc, mKeys};
-    private final Btn[] hudButtons = {hEsc, hYes, hNo, hKeys, hEnter, hRclick, hZoomIn, hZoomOut, hCmdr};
-    private final Btn[] playButtons = {bMore, bOrders, bCmdr, bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat,
+    private final Btn[] hudButtons = {hEsc, hYes, hNo, hKeys, hEnter, hRclick, hZoomIn, hZoomOut, hCmdr, hTalk};
+    private final Btn[] playButtons = {bMore, bOrders, bCmdr, bTalk, bLeaders, bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat,
             bCam, bSpot, bEnter, bUpper, bLeft, bTag, bYes, bNo};
     private final Btn[] cluster = {bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat, bCam, bSpot, bEnter,
             bUpper, bLeft, bTag};
@@ -487,8 +498,17 @@ public class FpsPad extends View {
     }
 
     /** A new situation: whatever no finger holds goes up and every pending wish is dropped. */
+    private static final String[] SIT_NAMES = {"none", "1", "2", "foot", "skydive", "canopy", "ladder", "dead",
+            "tank", "car", "gunner", "passenger", "jet", "helicopter", "boat"};
+
     private void changeSituation(int s) {
         if (s == HELI && sit != HELI) tiltGaveUp = false;
+        // one line per seat change: which controls the seat got, and what the game said about it
+        if (s >= 8 && s < SIT_NAMES.length)
+            GameActivity.log("[touch] " + SIT_NAMES[s] + " controls: seat " + (seat() + 1) + " of " + ((pw >>> 20) & 15)
+                    + ", control map " + controlMap + ", vehicle category " + ((pw >>> 24) & 7)
+                    + ", weapons fire/alt/flares " + (bit(pw, 9) ? 1 : 0) + "/" + (bit(pw, 10) ? 1 : 0) + "/"
+                    + (bit(pw, 11) ? 1 : 0) + ", hud mode " + hudMode);
         sit = s;
         pendingSit = 0;
         unlock();
@@ -739,6 +759,7 @@ public class FpsPad extends View {
         for (Btn b : all) b.fingers = 0;
         hudBtn = 0;
         hudPressed = false;
+        hudTrack = null;
         rclickArmed = false;
         drawerOpen = false;
         scoreLatched = false;
@@ -1131,6 +1152,9 @@ public class FpsPad extends View {
             show(hZoomIn, A_WHEEL, 1, "ZOOM +", 0.055f);
             show(hZoomOut, A_WHEEL, -1, "ZOOM -", 0.055f);
             if (hudMode == 15 || bit(cw, 11)) show(hCmdr, A_TAP, CAPS, "CMDR", 0.055f);
+            if (settings.voice && (bit(cw, 11) || bit(cw, 12))) show(hTalk, A_HOLD, KV, "TALK", 0.055f);
+            else if (settings.voice && bit(cw, 13)) show(hTalk, A_HOLD, KB, "TALK", 0.055f);
+            else gone(hTalk);
         } else {
             playLayout();
         }
@@ -1148,6 +1172,11 @@ public class FpsPad extends View {
         else gone(bOrders);
         if (bit(cw, 11) && !bit(pw, 5)) show(bCmdr, A_TAP, CAPS, "CMDR", 0.058f);
         else gone(bCmdr);
+        // voice chat, push to talk: B to the squad, V (squad leaders, commander) to the commander and leaders
+        if (settings.voice && bit(cw, 13) && !bit(pw, 5)) show(bTalk, A_HOLD, KB, "TALK", 0.052f);
+        else gone(bTalk);
+        if (settings.voice && (bit(cw, 11) || bit(cw, 12)) && !bit(pw, 5)) show(bLeaders, A_HOLD, KV, "LEADERS", 0.052f);
+        else gone(bLeaders);
         for (Btn b : cluster) hide(b);
         boolean air = air();
         switch (sit) {
@@ -1201,7 +1230,8 @@ public class FpsPad extends View {
                 seatControls(false);
                 break;
             case GUNNER:
-                if (bit(pw, 9)) show(bFire, A_FIRE, LMB, "FIRE", 0.12f);
+                // an aircraft's second seat (a jet's weapons officer, a helicopter gunner) always gets FIRE
+                if (bit(pw, 9) || air) show(bFire, A_FIRE, LMB, "FIRE", 0.12f);
                 if (bit(pw, 10)) show(bRmb, A_RMB, RMB, air ? "GUIDED" : "ALT", 0.075f);
                 else if (bit(ww, 1)) show(bRmb, A_AIM, RMB, "AIM", 0.075f);
                 if (bit(pw, 11) && controlMap != 4) show(bReload, A_TAP, KX, air ? "FLARES" : "SMOKE", 0.07f);
@@ -1383,7 +1413,7 @@ public class FpsPad extends View {
         if (mode == MODE_HUD) {
             Btn b = hit(x, y);
             if (b != null) buttonDown(t, b);
-            else if (hudBtn == 0) hudPointDown(t);       // one pointer at a time; other fingers are ignored
+            else if (hudTrack == null && hudBtn == 0) hudPointDown(t);   // one pointer at a time
             return;
         }
         if (scoreLatched) {
@@ -1439,7 +1469,7 @@ public class FpsPad extends View {
                 stickMove(t);
                 break;
             case T_POINT:
-                placeHud(x, y);
+                hudPointMove(t);
                 break;
             case T_BUTTON:
                 if (!t.stale && !t.passed && (t.act == A_ENTER || t.act == A_ON_LIFT) && t.travel >= TAP_MOVE * h) {
@@ -1470,7 +1500,7 @@ public class FpsPad extends View {
                 buttonUp(t);
                 break;
             case T_POINT:
-                hudPointUp();
+                hudPointUp(t);
                 break;
             case T_ZONE:
                 // a still, quick touch on BF2's minimap also opens the big map
@@ -1502,7 +1532,7 @@ public class FpsPad extends View {
     private void forget(Track t) {
         tracks.remove(t.id);
         if (t.btn != null && t.btn.fingers > 0) t.btn.fingers--;
-        if (t.kind == T_POINT) hudPointUp();
+        if (t.kind == T_POINT && t == hudTrack) hudTrack = null;     // a cancelled touch clicks nothing
         if (t == stick) {
             stick = null;
             setStickKeys(0, false);
@@ -1592,6 +1622,9 @@ public class FpsPad extends View {
             case A_DUCK:
                 if (settings.crouchToggle) setCrouchLatch(!crouchLatch);
                 else hold(CTRL, t.owner, 0);
+                break;
+            case A_HOLD:
+                hold(t.key, t.owner, 0);                 // up when the finger lifts (releaseOwner)
                 break;
             case A_LOOK:
                 // free look: LeftCtrl while held; the finger turns the camera like the aim stick
@@ -2068,27 +2101,53 @@ public class FpsPad extends View {
         GameActivity.placeHudPointer(x / Math.max(1f, w), y / Math.max(1f, h));
     }
 
-    /** The pointer goes under the finger at once; the button goes down 90 ms later (the game reads clicks
-     *  before it moves the pointer in a frame) and up at the lift, but not before the minimum hold. */
+    /** The pointer goes under the finger at once; nothing is pressed yet (see hudTrack). */
     private void hudPointDown(Track t) {
         t.kind = T_POINT;
+        hudTrack = t;
         placeHud(t.x, t.y);
-        hudBtn = rclickArmed ? RMB : LMB;
+        hudRight = rclickArmed;
         rclickArmed = false;
+        hudAiming = false;
+        hudLong = false;
+        hudDownAt = now;
+    }
+
+    /** A finger that moves aims: the pointer sits above it, where the finger does not cover it or the item. */
+    private void hudPointMove(Track t) {
+        if (t != hudTrack) return;
+        if (!hudAiming && t.travel >= TAP_MOVE * h) hudAiming = true;
+        if (hudAiming) placeHud(t.x, Math.max(0f, t.y - HUD_AIM_OFFSET * h));
+        else placeHud(t.x, t.y);
+    }
+
+    /** The lift clicks where the pointer is: left, or right after R-CLICK. After a hold (the order menu is
+     *  open) only a lift after a slide clicks, picking the order under the pointer. */
+    private void hudPointUp(Track t) {
+        if (t != hudTrack) return;
+        hudTrack = null;
+        if (hudLong && !hudAiming) return;
+        hudClick(hudLong ? LMB : hudRight ? RMB : LMB, 90);   // the pointer's move reaches the game first
+    }
+
+    private void hudClick(int button, long delay) {
+        if (hudBtn != 0) return;
+        hudBtn = button;
         hudPressed = false;
-        hudLifted = false;
-        hudPressAt = now + 90;
-    }
-
-    private void hudPointUp() {
         hudLifted = true;
-        if (hudPressed && hudBtn != 0) {
-            release(hudBtn, OWN_HUD);
-            hudBtn = 0;
-        }
+        hudPressAt = now + delay;
     }
 
+    /** The click's press, then its release once the minimum hold has passed; a still hold right-clicks. */
     private void hudPointService() {
+        if (hudTrack != null && !hudLong && !hudAiming && hudBtn == 0 && now - hudDownAt >= HUD_LONG_MS) {
+            hudLong = true;
+            haptic();
+            hudClick(RMB, 0);
+            hudTrack.x0 = hudTrack.x;                     // a slide from here aims at the order menu
+            hudTrack.y0 = hudTrack.y;
+            hudTrack.travel = 0f;
+        }
         if (hudBtn == 0 || hudPressed || now < hudPressAt) return;
         hudPressed = true;
         hold(hudBtn, OWN_HUD, 0);

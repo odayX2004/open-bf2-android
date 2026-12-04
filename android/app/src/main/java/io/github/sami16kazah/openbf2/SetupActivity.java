@@ -50,6 +50,27 @@ public class SetupActivity extends Activity {
     private File game;
     /** The launcher's buttons, disabled while maps are updated or added. */
     private Button playButton, againButton, mapsButton, modsButton, onlineMapsButton;
+    private CheckBox voiceBox;
+    private TouchSettings voiceSettings;
+    private static final int MIC_REQUEST = 11;
+
+    private boolean micAllowed() {
+        return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Without the microphone the voice buttons would send silence: a refusal turns the setting off again. */
+    @Override
+    public void onRequestPermissionsResult(int req, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(req, permissions, results);
+        if (req != MIC_REQUEST || voiceBox == null) return;
+        boolean granted = results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        if (!granted) {
+            voiceBox.setChecked(false);
+            if (voiceSettings != null) voiceSettings.voice = false;
+            Toast.makeText(this, "Voice chat needs the microphone permission (Android settings > Apps > OpenBF2 > "
+                    + "Permissions).", Toast.LENGTH_LONG).show();
+        }
+    }
     /** Where and under which label a copy reports its progress (the setup text, or the Add maps button). */
     private volatile TextView copyView;
     private volatile String copyLabel = "Copying game files...";
@@ -285,6 +306,19 @@ public class SetupActivity extends Activity {
         root.addView(touchLabel);
         choice(root, "Touch controls (Auto hides them while a gamepad, mouse or keyboard is used; a touch shows them)",
                 new String[] {"Shown", "Auto", "Hidden"}, touch.touchMode, v -> touch.touchMode = v);
+        // voice chat: the game records through SDL, which Android allows only with the microphone permission
+        final CheckBox voice = new CheckBox(this);
+        voice.setText("Voice chat: TALK (your squad) and LEADERS (squad leaders and commander) buttons, hold to "
+                + "speak; asks for the microphone");
+        voice.setTextColor(Color.WHITE);
+        voice.setChecked(touch.voice && micAllowed());
+        voice.setOnCheckedChangeListener((b, on) -> {
+            touch.voice = on;
+            if (on && !micAllowed()) requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, MIC_REQUEST);
+        });
+        root.addView(voice);
+        voiceBox = voice;
+        voiceSettings = touch;
         TextView padHelp = new TextView(this);
         padHelp.setTextColor(Color.LTGRAY);
         padHelp.setText("Gamepad: left stick move (click: sprint), right stick look or aim, RT fire, LT aim, A jump, "

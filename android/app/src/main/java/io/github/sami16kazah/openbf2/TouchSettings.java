@@ -65,6 +65,9 @@ final class TouchSettings {
     boolean heliTilt = true;
     /** The lean at full stick in tilt mode, degrees. */
     int heliTiltMax = 15;
+    /** Voice chat: TALK (B, the squad) and LEADERS (V) push-to-talk buttons; needs the microphone permission,
+     *  which the launcher asks for when this is turned on. */
+    boolean voice;
     /** The one-time tips already shown (FpsPad's TIP_* bits). */
     int tips;
 
@@ -95,6 +98,7 @@ final class TouchSettings {
         s.heliTilt = p.getBoolean("heliTilt", s.heliTilt);
         s.touchMode = clamp(p.getInt("touchMode", s.touchMode), TOUCH_SHOWN, TOUCH_HIDDEN);
         s.heliTiltMax = clamp(p.getInt("heliLean", s.heliTiltMax), 5, 35);
+        s.voice = p.getBoolean("voice", false);
         s.tips = p.getInt("tips", 0);
         return s;
     }
@@ -109,7 +113,8 @@ final class TouchSettings {
                 .putBoolean("autoReload", autoReload).putBoolean("forwardLock", forwardLock)
                 .putBoolean("leftFire", leftFire).putInt("wpnTap", wpnNext ? 1 : 0).putInt("exitHold", exitHold)
                 .putInt("minPress", minPress).putBoolean("hints", hints).putInt("spread", spread)
-                .putBoolean("heliTilt", heliTilt).putInt("touchMode", touchMode).putInt("heliLean", heliTiltMax).commit();   // on disk before the game process reads it
+                .putBoolean("heliTilt", heliTilt).putInt("touchMode", touchMode).putInt("heliLean", heliTiltMax)
+                .putBoolean("voice", voice).commit();   // on disk before the game process reads it
     }
 
     /** Remembers which one-time tips were shown (turning Control hints off and on does not repeat them). */

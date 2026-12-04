@@ -33,7 +33,9 @@ Known problems:
 - Bots in boats, on maps whose navigation data has no boat route type (Gulf of Oman, Sharqi Peninsula,
   Zatar Wetlands, and Devils Perch, Ghost Town and Mass Destruction in Special Forces), plan with the
   tank routes, so they may not find a way across water.
-- Voice chat plays other players but does not record: the app has no microphone permission.
+- Voice chat's recording (TALK, LEADERS) is new and not tried in a game yet.
+- Jets' second seat (the weapons officer of the F-15E, Su-34 and Su-30MKK): reported hard to use; it now
+  always has FIRE, and the log names the controls each seat got (`[touch]`), to find what is left.
 
 ## What is here
 
@@ -159,9 +161,15 @@ in `out/android/dotandroid`.
   - AIM and RELOAD check the weapon's answer and press again when a press was lost; an empty magazine
     reloads by itself; a bolt-action rifle zooms back in after its shot;
   - leaders get ORDERS (squad rose) and CMDR; questions (squad invites, commander requests) show YES/NO;
+  - voice chat (launcher setting, asks for the microphone): hold TALK to speak to your squad (B), squad
+    leaders and the commander hold LEADERS (V) to speak to the commander and the other leaders; the
+    commander screen has TALK on the left;
   - MORE: menu, map, score, chat, keyboard, squads, weapon slots or seats, horn, drop kit, console;
-  - the spawn screen, the commander screen and the other in-game screens: tap where you want to click;
-    R-CLICK makes the next tap a right click (commander orders), ZOOM +/- zoom the map;
+  - the spawn screen, the commander screen and the other in-game screens: a tap clicks where you lift the
+    finger; slide to aim, and the pointer sits above the finger so you see it and the item under it, then
+    lift to click; hold still for half a second to right-click (the order menu on the commander's and the
+    squad leader's map opens there), then slide to an order and lift to pick it. R-CLICK makes the next tap
+    a right click, ZOOM +/- zoom the map;
   - menus: touch is the mouse; KEYS opens the keyboard. Tap a text field first (IP address, account name, e-mail,
     password), then KEYS, then type: the keyboard has no suggestions, so every key reaches the game at once.
     For a field under the keyboard, close it (Back), tap the field and press KEYS again.
@@ -195,6 +203,7 @@ in `out/android/dotandroid`.
   - `[content]`: on the host, whether a joining player's files matched (misc files, archives, level);
   - `[heli]`: once a second while flying a helicopter in tilt mode, its lean, the wanted lean, the turn
     rate, the input sent and the climb rate;
+  - `[touch]`: for each vehicle seat, the controls it got (seat, control map, weapons, HUD mode);
   - `[crash]`: the signal and the backtrace of a crash.
 
 ## LAN games
