@@ -2082,10 +2082,10 @@ index 960be141..b209f3f6 100644
      // [CHOSEN, not recovered] Issue #33: map/crosshair updates see the current projection.
      if (ref2System) ref2System->refreshHudLayout();
 diff --git a/Code/BF2/Menu/Bf2MenuMapNode.cpp b/Code/BF2/Menu/Bf2MenuMapNode.cpp
-index 19fdbab9..9964b616 100644
+index 19fdbab9..89d48c86 100644
 --- a/Code/BF2/Menu/Bf2MenuMapNode.cpp
 +++ b/Code/BF2/Menu/Bf2MenuMapNode.cpp
-@@ -5112,6 +5112,25 @@ bool Bf2MenuMapNode::pickSpawnGroup(float scale, hfe::Vec2 position, float maxDi
+@@ -5112,6 +5112,36 @@ bool Bf2MenuMapNode::pickSpawnGroup(float scale, hfe::Vec2 position, float maxDi
  bool Bf2MenuMapNode::onEvent1(System* system, const Rect*, const NodeState*,
                                int first, int, int)
  {
@@ -2096,8 +2096,11 @@ index 19fdbab9..9964b616 100644
 +    // east and a larger y more of the south (see the paint rectangle, m_fieldb5c); setViewCenter clamps.
 +    if (m_field06c && m_zoomLevel > 0 && first >= 5 && first <= 8) {
 +        const hfe::Vec2 zoom = getZoomScale(true);
-+        const float stepX = 0.25f / (zoom.x > 0.0f ? zoom.x : 1.0f);
-+        const float stepY = 0.25f / (zoom.y > 0.0f ? zoom.y : 1.0f);
++        // The commander's closest zoom shows the overhead camera's picture, which covers about a third of
++        // what that zoom's map would: three times the step moves it by a quarter as well.
++        const float step = m_overheadZoomActive ? 0.75f : 0.25f;
++        const float stepX = step / (zoom.x > 0.0f ? zoom.x : 1.0f);
++        const float stepY = step / (zoom.y > 0.0f ? zoom.y : 1.0f);
 +        hfe::Vec2 centre;
 +        centre.x = m_viewCenter.x - 0.5f;                // setViewCenter adds the bias back
 +        centre.y = m_viewCenter.y + 0.5f;
@@ -2106,12 +2109,20 @@ index 19fdbab9..9964b616 100644
 +        else if (first == 6) centre.y -= stepY;
 +        else centre.y += stepY;
 +        setViewCenter(centre);
++        // The zoomed commander map follows the team's overhead camera: updateMapPosition re-centres it every
++        // frame, so a moved centre alone lasts one frame. A left click on that map moves the camera to the
++        // point (the press arm below); the arrows move it to the new centre, as clamped, the same way.
++        if (hfe::hudManager->isCommanderShown() && m_commanderMode) {
++            m_commanderPosition.x = m_viewCenter.x - 0.5f;
++            m_commanderPosition.y = m_viewCenter.y + 0.5f;
++            hfe::hudManager->setCommanderCameraPosition(hfe::hudManager->getCommanderPosition(true));
++        }
 +        return true;
 +    }
      // 3.1 the not-expanded early block, 77B56D ----------------------------------------------
      // getMode() is asked five separate times here. Every one is a shipped virtual call.
      if (!m_field06c && first != 21) {
-@@ -5222,6 +5241,22 @@ bool Bf2MenuMapNode::onEvent1(System* system, const Rect*, const NodeState*,
+@@ -5222,6 +5252,22 @@ bool Bf2MenuMapNode::onEvent1(System* system, const Rect*, const NodeState*,
                  hfe::hudManager->setMode(19, true);
                  return false;
              }

@@ -400,6 +400,19 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       menu, ZOOM, N, arrows, then MOVE placed the move marker on the zoomed map).
       Aircraft gunner seats get CAMERA (the right button): the weapons officer turns the laser camera on with
       it, and it is neither an alt-fire weapon nor a zoom, so no button had it.
+- [x] Commander screen: panning and right clicks (2026-12-04, PC checks at 800x600 and 1560x720 as commander on
+      Gulf of Oman: SQUAD tab APPLY, YES (PgUp) to the question, spawn, Caps). The zoomed commander map follows
+      the team's overhead camera: BF2HudManager::updateMapPosition re-centres it every frame
+      (mapRecenterForCommander), so the arrows' new centre lasted one frame and the map did not move. A left
+      click on that map moves the camera to the point (setCommanderCameraPosition, a CommanderCamEvent); the
+      arrows now do the same with the new, clamped centre. Zoom 1 moved east by a quarter per press; at zoom 2
+      (m_overheadZoomActive, the live overhead camera picture) a quarter of the map's step moved the picture by
+      about 8 %, so the step there is three times larger (one press: about 18 m, a quarter of the picture), and
+      the picture follows about a second later. A right click on the commander map opens the commander menu
+      (mode 15 -> 21: ZOOM, SPOTTED, ARTILLERY, UAV, SUPPLIES, VEHICLE DROP, MOVE, ATTACK, DEFEND, REPAIR,
+      DESTROY, MINE) at zoom 0, 1 and 2 and after arrows, at both screen shapes. The touch layer's R-CLICK only
+      arms the next tap, which looked like a dead button: it now reads TAP MAP while armed, and arming is logged
+      ([touch] R-CLICK waits for a tap on HUD mode N).
 - [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
       joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
       up). The first try was turned away with "level differs": the PC copy's server.zip carried an older

@@ -169,12 +169,14 @@ in `out/android/dotandroid`.
   - the spawn screen, the commander screen and the other in-game screens: a tap clicks where you lift the
     finger; slide to aim, and the pointer sits above the finger so you see it and the item under it, then
     lift to click; hold still for half a second to right-click, then slide to an item and lift to pick it.
-    R-CLICK makes the next tap a right click. Orders: the squad leader gives them on the spawn screen's map
+    R-CLICK makes the next tap a right click (it reads TAP MAP until then). Orders: the squad leader gives them on the spawn screen's map
     (MORE > SQUADS, or the screen after a death; not the big map, as in BF2), the commander on the commander
     screen: a right click on the map opens the menu (zoom, artillery, UAV, supplies, vehicle drop, move,
     defend, attack, repair, destroy, mine). In BF2 only the spawn screen's SQUAD tab takes them; the port's
     right click on the KIT tab's map goes to the SQUAD tab with the menu open. ZOOM (the N key) zooms these maps in two steps and back out, and the arrow pad
-    beside them moves a zoomed map (an addition: BF2 itself only zooms on the clicked point);
+    beside them moves a zoomed map (an addition: BF2 itself only zooms on the clicked point). On the commander
+    screen the arrows move the commander camera, as a tap on the map does; at the closest zoom (the live
+    camera picture) the picture follows about a second later;
   - menus: touch is the mouse; KEYS opens the keyboard. Tap a text field first (IP address, account name, e-mail,
     password), then KEYS, then type: the keyboard has no suggestions, so every key reaches the game at once.
     For a field under the keyboard, close it (Back), tap the field and press KEYS again.

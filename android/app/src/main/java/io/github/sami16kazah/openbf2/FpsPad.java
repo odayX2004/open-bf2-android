@@ -1656,7 +1656,10 @@ public class FpsPad extends View {
                 break;
             case A_TAG: unlock(); break;
             case A_MORE: setDrawer(!drawerOpen); break;
-            case A_RCLICK: rclickArmed = !rclickArmed; break;
+            case A_RCLICK:
+                rclickArmed = !rclickArmed;
+                GameActivity.log("[touch] R-CLICK " + (rclickArmed ? "waits for a tap" : "off") + " on HUD mode " + hudMode);
+                break;
             case A_WHEEL: GameActivity.mouse(0, MotionEvent.ACTION_SCROLL, 0, b.key, false); break;
             default: break;                              // A_ENTER and A_ON_LIFT act at the lift
         }
@@ -2947,7 +2950,8 @@ public class FpsPad extends View {
             c.drawArc(rect, -90f, 360f * progress, false, ring);
             animating = true;
         }
-        drawLabel(c, b.label, b.x, b.y, b.r, k);
+        // an armed R-CLICK waits for the tap on the map that it turns into a right click there
+        drawLabel(c, b.act == A_RCLICK && rclickArmed ? "TAP MAP" : b.label, b.x, b.y, b.r, k);
         if (b.act == A_MORE && scoreLatched) {
             fill.setColor(Color.argb(alpha(230), 255, 210, 100));
             c.drawCircle(b.x + b.r * 0.7f, b.y - b.r * 0.7f, b.r * 0.18f, fill);
