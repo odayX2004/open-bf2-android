@@ -413,6 +413,20 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       DESTROY, MINE) at zoom 0, 1 and 2 and after arrows, at both screen shapes. The touch layer's R-CLICK only
       arms the next tap, which looked like a dead button: it now reads TAP MAP while armed, and arming is logged
       ([touch] R-CLICK waits for a tap on HUD mode N).
+- [x] Touch right clicks go straight to the HUD (2026-12-04). The phone log (build 20261204-1540) had a dozen
+      "[touch] right click on HUD mode 15" and the commander screen never left mode 15: no right click had opened
+      an order menu on a phone, on any screen, though the same click opens it on the PC. The touch layer sent it
+      as the right mouse button (SDL onNativeMouse, NativeMouseDevice, the profile's c_GIAltOk binding, then
+      Ref2System::setInput's event 21); where that chain breaks on the phone is not known yet. The touch layer
+      now calls bf2AndroidHudRightClick (Menu/BF2HudManagerInput.cpp), which gives the HUD event 21 where the
+      pointer is, as Ref2System::setInput does for the button (pointerEvent1, pointerEvent2 two frames later),
+      after the pointer placement; the button is still pressed when that call is missing. The test script's
+      touch X Y [1] command takes the same path (pointer at X Y of the screen, then the direct right click). PC,
+      1560x720 (the phone's game resolution), commander screen: the menu opened at zoom 1 and over the live
+      camera at zoom 2. Log lines for the next phone run: [controls] (whether the profile binds c_GIAltOk),
+      [hud] touch right click, [map] right click (on or off the map, zoom) and [input] right mouse button.
+      Two earlier "commander screen closes after a right click" captures were the test's own Escape: a capture
+      is saved a little after it is asked for, and the script pressed Escape right after asking.
 - [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
       joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
       up). The first try was turned away with "level differs": the PC copy's server.zip carried an older

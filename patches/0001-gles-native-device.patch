@@ -1589,6 +1589,28 @@ index 1c703d3a..05c1470f 100644
      // This virtual lookup is retained even on success, when its result is discarded.
      world::IPlayer* const player = world::playerManager->getPlayerFromId(connectionId);
      if (valid)
+diff --git a/Code/BF2/Game/LocalProfileManagerSelection.cpp b/Code/BF2/Game/LocalProfileManagerSelection.cpp
+index 3173ad9f..3bf2ba12 100644
+--- a/Code/BF2/Game/LocalProfileManagerSelection.cpp
++++ b/Code/BF2/Game/LocalProfileManagerSelection.cpp
+@@ -1,5 +1,6 @@
+ // [INFERRED] path/names. Full client PE4AB110/4AB1D0/4A8A30/4A82F0/4A84D0/68AD50 read.
+ #include "LocalProfileManager.h"
++#include <cstdio>
+ #if !DEDICATED
+ #include "AudioSettings.h"
+ #include "ControlSettings.h"
+@@ -167,6 +168,10 @@ bool LocalProfileManager::loadCurrentProfile()
+         path = m_currentProfile->name + "/";
+         path += control->getFileName();
+         loadProfileFile(path);
++        // [CHOSEN, not recovered] port diagnostic: the HUD screens' right click (order menus) is c_GIAltOk.
++        std::fprintf(stderr, "[controls] profile %s: HUD right click (c_GIAltOk) %s\n", path.c_str(),
++                     control->getSettingsScript().find("c_GIAltOk") != std::string::npos ? "bound" : "NOT bound");
++        std::fflush(stderr);
+         control->backupControlMaps();                                                // +1C
+         if (activeName != "")
+             maps->setActive(maps->getControlMap(activeName));                        // PE +1C, then +2C
 diff --git a/Code/BF2/Game/Main/BF2.cpp b/Code/BF2/Game/Main/BF2.cpp
 index e0a89056..ab4fb70c 100644
 --- a/Code/BF2/Game/Main/BF2.cpp
@@ -1785,15 +1807,43 @@ index ecbda348..e8e8cc00 100644
      IControlMap* map = mapManager()->getControlMap(name);   // +0x18
      m_playerControlMap = map;
      mapManager()->setActive(map);                           // 0x84A05B6, slot +0x30 - see above
+diff --git a/Code/BF2/IO/Input/NativeMouseDevice.cpp b/Code/BF2/IO/Input/NativeMouseDevice.cpp
+index 9f33f387..9742fa35 100644
+--- a/Code/BF2/IO/Input/NativeMouseDevice.cpp
++++ b/Code/BF2/IO/Input/NativeMouseDevice.cpp
+@@ -7,6 +7,7 @@
+ #if !DEDICATED && (defined(__APPLE__) || defined(BF2_LINUX_CLIENT))
+ #include "../../Core/Ids.h"
+ #include <cmath>
++#include <cstdio>
+ 
+ namespace dice { namespace hfe { namespace io {
+ extern IBase* inputDeviceManager;
+@@ -346,6 +347,14 @@ void NativeMouseDevice::onRawMouseMove(const host::HostRawMouseEvent& event)
+ 
+ void NativeMouseDevice::onMouseButton(const host::HostMouseButtonEvent& event)
+ {
++    // [CHOSEN, not recovered] port diagnostic: whether the right button arrives (the phone's CAMERA, AIM).
++    static int rightLogs = 0;
++    if (event.button == 1 && rightLogs < 40) {
++        ++rightLogs;
++        std::fprintf(stderr, "[input] right mouse button %s%s\n", event.down ? "down" : "up",
++                     m_active ? "" : " (mouse not active: dropped)");
++        std::fflush(stderr);
++    }
+     if (!m_active || event.button < 0 || event.button >= static_cast<int>(kMouseButtons))
+         return;
+     push(kOffsetButton0 + static_cast<unsigned int>(event.button), event.down ? 0x80u : 0u,
 diff --git a/Code/BF2/Menu/BF2HudManagerInput.cpp b/Code/BF2/Menu/BF2HudManagerInput.cpp
-index bdfe0de1..268aeda7 100644
+index bdfe0de1..bf9493a7 100644
 --- a/Code/BF2/Menu/BF2HudManagerInput.cpp
 +++ b/Code/BF2/Menu/BF2HudManagerInput.cpp
-@@ -10,7 +10,25 @@
+@@ -10,7 +10,37 @@
  #include "../External/BFMeme/Pointer.h"
  #include "../External/BFMeme/Style.h"
  #include "../IO/Input/Input.h"
 +#include <atomic>
++#include <cstdio>
  namespace dice { namespace hfe { namespace io { extern IBase* inputDeviceManager; } } }
 +
 +// [CHOSEN, not recovered] Android port: touch on the in-game HUD screens (spawn screen, maps, commander
@@ -1804,6 +1854,9 @@ index bdfe0de1..268aeda7 100644
 +std::atomic<int> g_androidHud{-1};             // -1 pointer off, else the HUD mode
 +std::atomic<bool> g_androidTarget{false};
 +std::atomic<float> g_androidTargetX{0.5f}, g_androidTargetY{0.5f};
++std::atomic<int> g_androidRightClicks{0};     // touch right clicks not yet given to the HUD
++int g_androidRightUpFrames = 0;               // frames until the given right click's release
++int g_androidRightClickLogs = 0;
 +}
 +extern "C" int bf2AndroidHudPointer() { return g_androidHud.load(std::memory_order_relaxed); }
 +extern "C" void bf2AndroidPlaceHudPointer(float x, float y)
@@ -1812,19 +1865,32 @@ index bdfe0de1..268aeda7 100644
 +    g_androidTargetY.store(y, std::memory_order_relaxed);
 +    g_androidTarget.store(true, std::memory_order_release);
 +}
++// A right click on the HUD screen, where the pointer is (placed by bf2AndroidPlaceHudPointer first). It is
++// given to the HUD as the event a right mouse button makes there (Ref2System::setInput: GIAltOk, event 21),
++// without the mouse button, the profile's control map and SDL's button state, none of which the phone's
++// right clicks got through: the order menus never opened on a phone.
++extern "C" void bf2AndroidHudRightClick()
++{
++    g_androidRightClicks.fetch_add(1, std::memory_order_release);
++}
  namespace dice { namespace hfe { namespace hud {
  namespace {
  float centeredInputOrigin(float origin, float dimension)
-@@ -152,6 +170,8 @@ void BF2HudManager::handleGameInput(float /*delta*/, io::GameInput& input)
+@@ -152,7 +182,12 @@ void BF2HudManager::handleGameInput(float /*delta*/, io::GameInput& input)
      if (!ref2System) return;
      ref2System->refreshHudLayout();
      ref2System->setInput(input, 0);
+-    if (!m_field258) return;
 +    // [CHOSEN, not recovered] Android port: see bf2AndroidHudPointer above.
 +    g_androidHud.store(isPointerEnabled() ? getMode() : -1, std::memory_order_relaxed);
-     if (!m_field258) return;
++    if (!m_field258) {
++        g_androidRightClicks.store(0, std::memory_order_relaxed);   // no pointer: no screen to click
++        return;
++    }
      int sensitivity = m_field180;
      const float y = (input.mappingFlags & 0x200000u) ? input.inputs[21] : 0.0f;
-@@ -176,6 +196,12 @@ void BF2HudManager::handleGameInput(float /*delta*/, io::GameInput& input)
+     const float x = (input.mappingFlags & 0x100000u) ? input.inputs[20] : 0.0f;
+@@ -176,6 +211,12 @@ void BF2HudManager::handleGameInput(float /*delta*/, io::GameInput& input)
          sensitivity = m_field17c;
      }
      float* position = ref2System->getPointerPosition();
@@ -1837,6 +1903,27 @@ index bdfe0de1..268aeda7 100644
      const bool absolute = static_cast<io::IInputDeviceManager*>(io::inputDeviceManager)
              ->getInputDevice(io::IDFFalcon)
          && static_cast<io::IInputDeviceManager*>(io::inputDeviceManager)
+@@ -186,6 +227,20 @@ void BF2HudManager::handleGameInput(float /*delta*/, io::GameInput& input)
+     const float pointerX = position[0], pointerY = position[1];
+     auto* pointer = static_cast<meme::Pointer*>(ref2System->getPointerObject());
+     meme::positionPointer(ref2System, pointer, pointerX, pointerY);
++    // [CHOSEN, not recovered] Android port: a touch right click (bf2AndroidHudRightClick) presses on one
++    // frame and lets go two frames later, as Ref2System::setInput reports the right mouse button.
++    if (g_androidRightUpFrames > 0) {
++        if (--g_androidRightUpFrames == 0) meme::pointerEvent2(ref2System, pointer, 21, 1);
++    } else if (g_androidRightClicks.load(std::memory_order_acquire) > 0) {
++        g_androidRightClicks.fetch_sub(1, std::memory_order_acq_rel);
++        if (g_androidRightClickLogs < 100) {
++            ++g_androidRightClickLogs;
++            std::fprintf(stderr, "[hud] touch right click on HUD mode %d at %.0f %.0f\n", getMode(), pointerX, pointerY);
++            std::fflush(stderr);
++        }
++        meme::pointerEvent1(ref2System, pointer, 21, 1, 1);
++        g_androidRightUpFrames = 2;
++    }
+ }
+ } } }
+ #endif
 diff --git a/Code/BF2/Menu/BF2HudManagerUpdate.cpp b/Code/BF2/Menu/BF2HudManagerUpdate.cpp
 index 960be141..b209f3f6 100644
 --- a/Code/BF2/Menu/BF2HudManagerUpdate.cpp
@@ -2082,7 +2169,7 @@ index 960be141..b209f3f6 100644
      // [CHOSEN, not recovered] Issue #33: map/crosshair updates see the current projection.
      if (ref2System) ref2System->refreshHudLayout();
 diff --git a/Code/BF2/Menu/Bf2MenuMapNode.cpp b/Code/BF2/Menu/Bf2MenuMapNode.cpp
-index 19fdbab9..89d48c86 100644
+index 19fdbab9..c85f34bc 100644
 --- a/Code/BF2/Menu/Bf2MenuMapNode.cpp
 +++ b/Code/BF2/Menu/Bf2MenuMapNode.cpp
 @@ -5112,6 +5112,36 @@ bool Bf2MenuMapNode::pickSpawnGroup(float scale, hfe::Vec2 position, float maxDi
@@ -2122,7 +2209,27 @@ index 19fdbab9..89d48c86 100644
      // 3.1 the not-expanded early block, 77B56D ----------------------------------------------
      // getMode() is asked five separate times here. Every one is a shipped virtual call.
      if (!m_field06c && first != 21) {
-@@ -5222,6 +5252,22 @@ bool Bf2MenuMapNode::onEvent1(System* system, const Rect*, const NodeState*,
+@@ -5157,6 +5187,19 @@ bool Bf2MenuMapNode::onEvent1(System* system, const Rect*, const NodeState*,
+                         static_cast<int>(std::floor(static_cast<double>(anchorY + m_fieldc7c))));
+     }
+ 
++    // [CHOSEN, not recovered] port diagnostic: where each right click on a map lands (phone order menus).
++    if (first == 21) {
++        static int logged = 0;
++        if (logged < 100) {
++            ++logged;
++            std::fprintf(stderr, "[map] right click on HUD mode %d: %s the map (%.0f %.0f of %.0f %.0f), zoom %d%s\n",
++                         hfe::hudManager->getMode(),
++                         std::fabs(m_fieldc78) < halfWidth && std::fabs(m_fieldc7c) < halfHeight ? "on" : "off",
++                         m_fieldc78, m_fieldc7c, halfWidth, halfHeight, m_zoomLevel,
++                         m_overheadZoomActive ? ", overhead camera" : "");
++            std::fflush(stderr);
++        }
++    }
+     // 3.4 the hit rectangle, 77B792 ---------------------------------------------------------
+     const float scaleX = 1.0f / m_fieldb5c.width;
+     const float scaleY = 1.0f / m_fieldb5c.height;
+@@ -5222,6 +5265,22 @@ bool Bf2MenuMapNode::onEvent1(System* system, const Rect*, const NodeState*,
                  hfe::hudManager->setMode(19, true);
                  return false;
              }
@@ -2868,6 +2975,67 @@ index 216c2150..d19b0ef5 100644
  static bool patchMsl(const bf2fx::Shader& s,bool vertex,std::string& out,std::string& error) {
      return patchMsl(s.msl,vertex,out,error,nullptr,vertex && s.major<3);
  }
+diff --git a/Code/BF2/Platform/InputScript.cpp b/Code/BF2/Platform/InputScript.cpp
+index f323b5ce..4e31ebf8 100644
+--- a/Code/BF2/Platform/InputScript.cpp
++++ b/Code/BF2/Platform/InputScript.cpp
+@@ -22,6 +22,9 @@
+ #include <cstring>
+ #include <fstream>
+ #include <sstream>
++// The Android touch layer's HUD calls (Menu/BF2HudManagerInput.cpp), for the touch command.
++extern "C" void bf2AndroidPlaceHudPointer(float x, float y);
++extern "C" void bf2AndroidHudRightClick();
+ 
+ namespace dice {
+ namespace hfe {
+@@ -279,6 +282,24 @@ bool InputScript::parseLine(const std::string& raw, int number)
+         Step u{}; u.op = OpButtonUp; u.a = button; u.line = number; m_steps.push_back(u);
+         addWaitFrames(5, number);
+     }
++    else if (cmd == "touch")
++    {
++        // [TEMP] touch X Y [1]: the Android touch layer's HUD click - the pointer placed at X Y (0..1 of the
++        // screen, bf2AndroidPlaceHudPointer), then a left click with the mouse button or, with 1, the direct
++        // right click (bf2AndroidHudRightClick) the phone sends.
++        float x = 0, y = 0; int button = 0;
++        args >> x >> y >> button;
++        Step m{}; m.op = OpTouchPlace; m.x = x; m.y = y; m.line = number; m_steps.push_back(m);
++        addWaitFrames(6, number);
++        if (button == 1) {
++            Step r{}; r.op = OpTouchRightClick; r.line = number; m_steps.push_back(r);
++        } else {
++            Step d{}; d.op = OpButtonDown; d.a = 0; d.line = number; m_steps.push_back(d);
++            addWaitFrames(kHoldFrames, number); addWaitMs(kHoldMs, number);
++            Step u{}; u.op = OpButtonUp; u.a = 0; u.line = number; m_steps.push_back(u);
++        }
++        addWaitFrames(5, number);
++    }
+     else if (cmd == "pointer-scale") { args >> m_pointerScale; if (m_pointerScale <= 0) m_pointerScale = 1.2f; }
+     else if (cmd == "pointer" || cmd == "hud-click")
+     {
+@@ -543,6 +564,8 @@ void InputScript::tick(IInputScriptSink& sink)
+         case OpMoveBy:     sink.scriptMouseBy(s.x, s.y); break;
+         case OpButtonDown: sink.scriptButton(s.a, true); break;
+         case OpButtonUp:   sink.scriptButton(s.a, false); break;
++        case OpTouchPlace:      bf2AndroidPlaceHudPointer(s.x, s.y); break;
++        case OpTouchRightClick: bf2AndroidHudRightClick(); break;
+         case OpWheel:      sink.scriptWheel(s.a * 120); break;
+         case OpCapture:
+             requestCapture(s.text);
+diff --git a/Code/BF2/Platform/InputScript.h b/Code/BF2/Platform/InputScript.h
+index d3c0e500..38febd67 100644
+--- a/Code/BF2/Platform/InputScript.h
++++ b/Code/BF2/Platform/InputScript.h
+@@ -70,7 +70,7 @@ private:
+     {
+         OpWaitFrames, OpWaitMs, OpWaitLog, OpKeyDown, OpKeyUp, OpText, OpMoveTo, OpMoveBy,
+         OpButtonDown, OpButtonUp, OpWheel, OpCapture, OpLog, OpQuit, OpTimeout, OpEnd,
+-        OpAim, OpFace, OpWalkTo, OpWaitLogElse, OpLabel
++        OpAim, OpFace, OpWalkTo, OpWaitLogElse, OpLabel, OpTouchPlace, OpTouchRightClick
+     };
+     struct Step
+     {
 diff --git a/Code/BF2/Platform/Linux/FrameCapture.cpp b/Code/BF2/Platform/Linux/FrameCapture.cpp
 index 74e472ca..6e2a0959 100644
 --- a/Code/BF2/Platform/Linux/FrameCapture.cpp

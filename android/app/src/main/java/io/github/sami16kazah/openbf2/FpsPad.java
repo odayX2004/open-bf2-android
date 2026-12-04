@@ -2169,6 +2169,12 @@ public class FpsPad extends View {
         }
         if (hudBtn == 0 || hudPressed || now < hudPressAt) return;
         hudPressed = true;
+        // a right click goes straight to the HUD screen: as a right mouse button it never opened the order
+        // menus on a phone (the engine's bf2AndroidHudRightClick)
+        if (hudBtn == RMB && GameActivity.hudRightClick()) {
+            hudBtn = 0;
+            return;
+        }
         hold(hudBtn, OWN_HUD, 0);
         if (hudLifted) {
             release(hudBtn, OWN_HUD);

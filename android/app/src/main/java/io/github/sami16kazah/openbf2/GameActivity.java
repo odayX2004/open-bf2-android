@@ -32,6 +32,7 @@ public class GameActivity extends SDLActivity {
     private static native int nativeHudPointer();
     /** Places the HUD pointer at a point of the screen, 0..1 across and down. */
     private static native void nativePlaceHudPointer(float x, float y);
+    private static native void nativeHudRightClick();
     /** The local player's situation (engine Menu/BF2HudManagerUpdate.cpp documents the bits): the player,
      *  weapon, seat and context words, in that order. */
     private static native void nativePlayerStates(int[] out);
@@ -417,6 +418,16 @@ public class GameActivity extends SDLActivity {
         try {
             nativePlaceHudPointer(x, y);
         } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
+    /** A right click where the HUD pointer is, straight to the HUD screen; false when the engine has no such
+     *  call (then the caller presses the right mouse button). */
+    static boolean hudRightClick() {
+        try {
+            nativeHudRightClick();
+            return true;
+        } catch (UnsatisfiedLinkError e) {
+            return false;
         }
     }
     static void keyDown(int code) { onNativeKeyDown(code); }

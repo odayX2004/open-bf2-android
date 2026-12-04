@@ -117,6 +117,13 @@ JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativePla
     bf2AndroidPlaceHudPointer(x, y);
 }
 
+// A right click where the HUD pointer is, given straight to the HUD screen (the order menus).
+void bf2AndroidHudRightClick();
+JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativeHudRightClick(JNIEnv*, jclass)
+{
+    bf2AndroidHudRightClick();
+}
+
 // The local player's situation, published each HUD update (Menu/BF2HudManagerUpdate.cpp, Android port,
 // where the bit layouts are documented): what the player is in or on, the weapon in hand, the vehicle's
 // seats, and the context (items carried, a yes/no question, commander / squad leader, the vehicle type).
