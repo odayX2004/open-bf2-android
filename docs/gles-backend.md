@@ -427,6 +427,38 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       [hud] touch right click, [map] right click (on or off the map, zoom) and [input] right mouse button.
       Two earlier "commander screen closes after a right click" captures were the test's own Escape: a capture
       is saved a little after it is asked for, and the script pressed Escape right after asking.
+- [x] Touch layout editor (EDIT HUD) and pedal driving (2026-12-05; not tried on a phone yet). Levels: every
+      context has a chain ALL > class > role > seat (classes from the vehicle HUD type, then the category, then
+      the seat count: tank, APC, anti-air, jeep, boat, jet, helicopter, emplacement, other; on foot, skydive,
+      parachute, ladder and dead take soldier / squad leader / commander as the role; vehicle roles are driver,
+      gunner, passenger, with seat numbers for the last two), plus screen > spawn / commander / other and menu.
+      Each level stores only what it changes (place, size, hidden, pedals); the most specific one wins. The
+      engine publishes no vehicle model (BF2HudManagerUpdate.cpp, the player and context words), so vehicles
+      of one class share their levels. The model is TouchLayout.java, pure Java (no android.*), so
+      tools/test_touch_layout.sh runs its tests on the host JDK (android/app/src/test/.../TouchLayoutTest.java).
+      Copies get every show/hide/gone call of their control (each behind its own finger guard), so they follow
+      its action, label and visibility everywhere; added buttons are MORE cells as controls (A_CELL), shown
+      where MORE's own grid offers the cell. The file is files/touch-layout.txt: versioned text, written only by
+      the game's editor at DONE (tmp + fsync + rename) and deleted by the launcher's reset; it is not in the
+      "touch" SharedPreferences, whose stale copy in the launcher process would be written back by commit().
+      The editor is drawn and fed by FpsPad: a Dialog would take window focus, SDL would drop relative mouse
+      mode, nativeInGame would read 0 and the controls would fall back to MODE_MENU under it. While it is open
+      nothing is pressed: releaseAll(true) on entry, which now also clears Key.fresh (a re-press inside a key's
+      minimum hold left a fresh bit that pump() later turned into a press owned by a finger with no track, a
+      key stuck down until that pointer id lifted again), the poll frozen, the gamepad swallowed, Back taken by
+      the editor. Pedals: OWN_PEDAL holds W / S (and Shift for the jet's AB), counted again every frame from the
+      fingers on GAS / BRAKE / THR+ / THR- / AB and dropped as soon as the player no longer drives; BRAKE wins
+      (BF2 lets W win when both are down); no CRUISE or THR lock; the stick keeps only A / D; a helicopter's
+      UP / DOWN set the climb through altitude hold in tilt mode and press W / S without it; the jet's W keeps a
+      220 ms gap (a quicker double tap is AltSprint). Verification without a phone: the compile check, the JVM
+      tests, and a differential replay that runs the old and the new FpsPad on stub Android classes through
+      19 scripted default scenarios (menus, on foot, every vehicle seat, HUD screens, gamepad, focus loss) and
+      requires identical traces (controls, keys, drawing, logs) with no layout file and pedals off, at six
+      screen sizes and API 28; the only difference is the drawer's EDIT HUD pill. Asserting scenarios cover the
+      levels, copies, added buttons, pedals and the editor (1159 checks, including every context and level drawn
+      and seeded random touches that never press a key); the JVM tests run 3364 checks; planted mutations in the
+      three classes were caught 110 times out of 120 (the rest are equivalent). An exception inside the editor
+      is logged ("[touch] layout editor error") and closes it without saving, so it cannot end the game.
 - [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
       joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
       up). The first try was turned away with "level differs": the PC copy's server.zip carried an older

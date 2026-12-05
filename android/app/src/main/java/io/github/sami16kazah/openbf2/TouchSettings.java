@@ -68,6 +68,10 @@ final class TouchSettings {
     /** Voice chat: TALK (B, the squad) and LEADERS (V) push-to-talk buttons; needs the microphone permission,
      *  which the launcher asks for when this is turned on. */
     boolean voice;
+    /** Pedals by vehicle kind (bits: 1 land vehicles and boats, 2 jets, 4 helicopters): GAS / BRAKE (THR+, THR-, AB;
+     *  UP, DOWN) held like pedals instead of the stick's forward and back and its CRUISE / THR lock. EDIT HUD can
+     *  set it per vehicle and seat. */
+    int pedals;
     /** The one-time tips already shown (FpsPad's TIP_* bits). */
     int tips;
 
@@ -99,6 +103,7 @@ final class TouchSettings {
         s.touchMode = clamp(p.getInt("touchMode", s.touchMode), TOUCH_SHOWN, TOUCH_HIDDEN);
         s.heliTiltMax = clamp(p.getInt("heliLean", s.heliTiltMax), 5, 35);
         s.voice = p.getBoolean("voice", false);
+        s.pedals = clamp(p.getInt("pedals", 0), 0, 7);
         s.tips = p.getInt("tips", 0);
         return s;
     }
@@ -114,7 +119,7 @@ final class TouchSettings {
                 .putBoolean("leftFire", leftFire).putInt("wpnTap", wpnNext ? 1 : 0).putInt("exitHold", exitHold)
                 .putInt("minPress", minPress).putBoolean("hints", hints).putInt("spread", spread)
                 .putBoolean("heliTilt", heliTilt).putInt("touchMode", touchMode).putInt("heliLean", heliTiltMax)
-                .putBoolean("voice", voice).commit();   // on disk before the game process reads it
+                .putBoolean("voice", voice).putInt("pedals", pedals).commit();   // on disk before the game process reads it
     }
 
     /** Remembers which one-time tips were shown (turning Control hints off and on does not repeat them). */

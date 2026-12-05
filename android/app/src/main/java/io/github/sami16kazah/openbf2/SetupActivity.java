@@ -348,10 +348,31 @@ public class SetupActivity extends Activity {
         final CheckBox rezoom = check(root, "Zoom back in after a bolt-action shot", touch.rezoom);
         final CheckBox autoReload = check(root, "Reload a gun whose magazine stays empty", touch.autoReload);
         final CheckBox forwardLock = check(root, "Forward lock: lift the left thumb in the stick's top ring for RUN, CRUISE or THR", touch.forwardLock);
+        final CheckBox pedalLand = check(root, "Pedals in tanks, cars and boats: hold GAS to drive and BRAKE to brake or reverse; the stick only steers (no CRUISE lock)", (touch.pedals & 1) != 0);
+        final CheckBox pedalJet = check(root, "Pedals in jets: hold THR+ for throttle, AB for afterburner, THR- to slow down; the stick is the rudder (no THR lock)", (touch.pedals & 2) != 0);
+        final CheckBox pedalHeli = check(root, "Pedals in helicopters: hold UP or DOWN to climb or descend; the stick only turns", (touch.pedals & 4) != 0);
         final CheckBox leftFire = check(root, "Left FIRE in seats that cannot move (gunners, passengers)", touch.leftFire);
         final CheckBox hints = check(root, "Control hints (stick legends, one-time tips)", touch.hints);
         final CheckBox invertFlight = check(root, "Flight stick: push up for nose up (off: push up for nose down)", touch.invertFlight);
         final CheckBox haptics = check(root, "Vibrate on button press", touch.haptics);
+        // the game's MORE > EDIT HUD writes files/touch-layout.txt; the launcher only deletes it (the game is not running)
+        Button resetLayout = new Button(this);
+        resetLayout.setText("Reset EDIT HUD (every moved, resized, hidden, copied or added touch control goes back)");
+        resetLayout.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
+                .setTitle("Reset the touch layout?")
+                .setMessage("Every change made with MORE > EDIT HUD goes back to the default controls.")
+                .setPositiveButton("Reset", (d, which) -> {
+                    File layout = new File(getFilesDir(), TouchLayout.FILE);
+                    File tmp = new File(layout.getPath() + ".tmp");
+                    boolean had = layout.exists();
+                    tmp.delete();
+                    String text = !had ? "The touch layout had no changes."
+                            : layout.delete() ? "Touch layout reset." : "The touch layout could not be deleted.";
+                    Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show());
+        root.addView(resetLayout);
         Button play = new Button(this);
         play.setText("Play");
         play.setOnClickListener(v -> {
@@ -359,6 +380,7 @@ public class SetupActivity extends Activity {
             touch.rezoom = rezoom.isChecked();
             touch.autoReload = autoReload.isChecked();
             touch.forwardLock = forwardLock.isChecked();
+            touch.pedals = (pedalLand.isChecked() ? 1 : 0) | (pedalJet.isChecked() ? 2 : 0) | (pedalHeli.isChecked() ? 4 : 0);
             touch.leftFire = leftFire.isChecked();
             touch.hints = hints.isChecked();
             touch.invertFlight = invertFlight.isChecked();

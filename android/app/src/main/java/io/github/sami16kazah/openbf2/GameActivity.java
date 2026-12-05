@@ -301,6 +301,10 @@ public class GameActivity extends SDLActivity {
      *  touch controls in the automatic setting). */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        // EDIT HUD takes the Back presses that start while it is open (sheets, then it asks before discarding); a
+        // Back that went down before it opened still sends its ESC up below
+        if (nativeReady && pad != null && event.getKeyCode() == KeyEvent.KEYCODE_BACK
+                && pad.editorBackKey(event.getAction())) return true;
         if (nativeReady && pad != null && isGamepad(event.getDevice(), event.getSource())
                 && event.getKeyCode() != KeyEvent.KEYCODE_BACK) {
             return pad.gamepadKey(event);

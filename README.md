@@ -158,14 +158,34 @@ in `out/android/dotandroid`.
     push. Past 60 degrees of lean the right stick turns it directly until it is nearly level. With tilt
     mode off the right stick turns the helicopter like a mouse and the left stick presses the collective;
   - locks: lift the left thumb in the ring above the stick to keep running (RUN), driving (CRUISE) or
-    full throttle (THR); tap the tag to unlock;
+    full throttle (THR); tap the tag to unlock (not with pedals);
+  - pedals (launcher checkboxes for tanks, cars and boats, for jets and for helicopters; EDIT HUD can turn them
+    on or off per vehicle kind and seat): hold GAS to drive and BRAKE to brake, then reverse (both together
+    brake), and the stick only steers, with no CRUISE lock; sliding the finger on GAS aims the turret, as on
+    FIRE. Jets get THR+ (throttle), AB (afterburner) and THR- (slow down); the stick is the rudder, with no
+    THR lock, and sliding on THR+ flies. Helicopters get UP and DOWN: in tilt mode they set the climb and the
+    height holds when you let go; without tilt mode they press the collective;
   - AIM and RELOAD check the weapon's answer and press again when a press was lost; an empty magazine
     reloads by itself; a bolt-action rifle zooms back in after its shot;
   - leaders get ORDERS (squad rose) and CMDR; questions (squad invites, commander requests) show YES/NO;
   - voice chat (launcher setting, asks for the microphone): hold TALK to speak to your squad (B), squad
     leaders and the commander hold LEADERS (V) to speak to the commander and the other leaders; the
     commander screen has TALK on the left;
-  - MORE: menu, map, score, chat, keyboard, squads, weapon slots or seats, horn, drop kit, console;
+  - MORE: menu, map, score, chat, keyboard, squads, weapon slots or seats, horn, drop kit, console, EDIT HUD;
+  - EDIT HUD (MORE > EDIT HUD): move a control by dragging it, resize it (- / +), hide it, COPY it (a copy
+    does exactly what its control does and shows whenever it shows, for example FIRE on both sides), or
+    + ADD any MORE key as an on-screen button (MAP, HORN, chat ...; it shows where MORE offers it). Changes
+    go to a level: ALL > the situation or vehicle (on foot, skydiving, parachute, ladder, dead, tank, APC,
+    anti-air, jeep / car, boat, jet, helicopter, emplacement) > the role or seat (soldier, squad leader or
+    commander on foot; driver or pilot, gunner, passenger in vehicles) > the seat number, and the in-game
+    screens (spawn / squad, commander screen) and the menus have levels of their own. Each level keeps only
+    what it changes and the most specific level wins, so a commander, a tank gunner or a jet pilot can each
+    have a different HUD. The editor previews any situation (a typical seat of that kind: the game tells the
+    controls a vehicle's kind and seat number, not its model, so all vehicles of one kind share their levels).
+    The game keeps running and nothing stays pressed while it is open; UNDO steps back; DONE saves (to
+    files/touch-layout.txt); CANCEL or Back discards, asking first if something changed. Edits not saved
+    with DONE are lost if the game quits (and if the editor ever hits an error it closes without saving). The
+    launcher's Reset EDIT HUD puts every control back;
   - the spawn screen, the commander screen and the other in-game screens: a tap clicks where you lift the
     finger; slide to aim, and the pointer sits above the finger so you see it and the item under it, then
     lift to click; hold still for half a second to right-click, then slide to an item and lift to pick it.
@@ -185,7 +205,8 @@ in `out/android/dotandroid`.
   The launcher sets look speed (and while zoomed), the AIM button (toggle, hold, toggle + peek), turret
   and flight stick speed, vehicle aiming (stick or drag), the WPN tap, the exit hold, the shortest key
   press, button size and visibility, the crouch toggle, re-zoom, auto-reload, the forward lock, the left
-  FIRE, hints, the flight stick direction, vibration, helicopter tilt mode and the lean at full stick.
+  FIRE, hints, the flight stick direction, vibration, helicopter tilt mode and the lean at full stick,
+  pedals for land vehicles and boats, jets and helicopters, and a reset of the EDIT HUD changes.
 - Gamepad, mouse and keyboard: a mouse and a keyboard work as on a PC (mouse look in game, clicks in menus).
   A gamepad is turned into BF2's keys and mouse by situation: left stick move (click: sprint toggle), right
   stick look or aim (vehicles turn the turret, jets and helicopters fly; tilt mode works with it), RT fire,

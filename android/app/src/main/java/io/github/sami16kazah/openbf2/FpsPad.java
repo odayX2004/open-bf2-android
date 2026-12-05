@@ -15,7 +15,11 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 
 /**
@@ -38,17 +42,23 @@ import java.util.List;
  * published state and retried.
  */
 public class FpsPad extends View {
-    private static final int MODE_MENU = 0, MODE_HUD = 1, MODE_PLAY = 2;
+    private static final int MODE_MENU = TouchLayout.MODE_MENU, MODE_HUD = TouchLayout.MODE_HUD,
+            MODE_PLAY = TouchLayout.MODE_PLAY;
     /** Play situations, numbered as in the touch design (1 and 2 are the menu and HUD-screen modes). */
-    private static final int FOOT = 3, SKYDIVE = 4, CANOPY = 5, LADDER = 6, DEAD = 7, TANK = 8, CAR = 9,
-            GUNNER = 10, PASSENGER = 11, JET = 12, HELI = 13, BOAT = 14;
+    private static final int FOOT = TouchLayout.FOOT, SKYDIVE = TouchLayout.SKYDIVE, CANOPY = TouchLayout.CANOPY,
+            LADDER = TouchLayout.LADDER, DEAD = TouchLayout.DEAD, TANK = TouchLayout.TANK, CAR = TouchLayout.CAR,
+            GUNNER = TouchLayout.GUNNER, PASSENGER = TouchLayout.PASSENGER, JET = TouchLayout.JET,
+            HELI = TouchLayout.HELI, BOAT = TouchLayout.BOAT;
 
     /** What a control does. A_TAP and A_ON_LIFT send their key; A_ROSE holds Q or T; A_WHEEL scrolls. */
-    // A_HOLD holds its key while the finger stays on it (voice chat: TALK B, LEADERS V)
+    // A_HOLD holds its key while the finger stays on it (voice chat: TALK B, LEADERS V); A_PEDAL holds W / S /
+    // Shift through pedals(); A_CELL is a MORE action as a button
     private static final int A_NONE = 0, A_TAP = 1, A_KEYS = 2, A_FIRE = 3, A_LFIRE = 4, A_CHUTE = 5, A_AIM = 6,
             A_RMB = 7, A_LALT = 8, A_JUMP = 9, A_LETGO = 10, A_RELOAD = 11, A_CROUCH = 12, A_DUCK = 13,
             A_LOOK = 14, A_EXIT = 15, A_SEAT = 16, A_ENTER = 17, A_ON_LIFT = 18, A_ROSE = 19, A_WPN = 20,
-            A_TAG = 21, A_MORE = 22, A_RCLICK = 23, A_WHEEL = 24, A_HOLD = 25;
+            A_TAG = 21, A_MORE = 22, A_RCLICK = 23, A_WHEEL = 24, A_HOLD = 25, A_PEDAL = 26, A_CELL = 27;
+    /** The mode a control belongs to. */
+    private static final int G_MENU = 0, G_HUD = 1, G_PLAY = 2;
     /** What a finger is: nothing, a control, the left stick, a zone touch, the HUD pointer, a MORE cell. */
     private static final int T_IGNORE = 0, T_BUTTON = 1, T_STICK = 2, T_ZONE = 3, T_POINT = 4, T_CELL = 5;
     /** What a finger's movement does. */
@@ -75,9 +85,11 @@ public class FpsPad extends View {
             ENTER = KeyEvent.KEYCODE_ENTER, CAPS = KeyEvent.KEYCODE_CAPS_LOCK, INSERT = KeyEvent.KEYCODE_INSERT,
             PG_UP = KeyEvent.KEYCODE_PAGE_UP, PG_DN = KeyEvent.KEYCODE_PAGE_DOWN, GRAVE = KeyEvent.KEYCODE_GRAVE,
             UP = KeyEvent.KEYCODE_DPAD_UP, DOWN = KeyEvent.KEYCODE_DPAD_DOWN;
-    /** Owners of a held key besides the fingers (bits 0-31 are the fingers' pointer ids). */
+    /** Owners of a held key besides the fingers (bits 0-31 are the fingers' pointer ids). OWN_PEDAL is not a
+     *  finger, so a pedal pressed again during its key's minimum hold goes on with the same press. */
     private static final long OWN_STICK = 1L << 32, OWN_LOCK = 1L << 33, OWN_CROUCH = 1L << 34,
-            OWN_SCORE = 1L << 35, OWN_ROSE = 1L << 36, OWN_HUD = 1L << 37, OWN_ALT = 1L << 38, OWN_PAD = 1L << 39;
+            OWN_SCORE = 1L << 35, OWN_ROSE = 1L << 36, OWN_HUD = 1L << 37, OWN_ALT = 1L << 38, OWN_PAD = 1L << 39,
+            OWN_PEDAL = 1L << 40;
 
     // Geometry: x is a fraction of the width, y and radii fractions of the height.
     private static final float ZONE_X = 0.45f, BAR_Y = 0.20f, TAP_MOVE = 0.025f;
@@ -97,13 +109,14 @@ public class FpsPad extends View {
     // The MORE drawer: 5 columns and 6 rows of pills.
     private static final float[] CELL_X = {0.09f, 0.165f, 0.24f, 0.315f, 0.39f};
     private static final float[] CELL_Y = {0.24f, 0.365f, 0.49f, 0.615f, 0.74f, 0.865f};
+    // TouchLayout.CELL_NAMES follows these numbers
     private static final int CL_MENU = 1, CL_MAP = 2, CL_MAP_ZOOM = 3, CL_3D = 4, CL_SCORE = 5, CL_ALL = 6, CL_TEAM = 7,
             CL_SQUAD = 8, CL_KEYS = 9, CL_ENTER = 10, CL_CMDR = 11, CL_NEW_SQUAD = 12, CL_SQ_ROSE = 13, CL_YES = 14,
             CL_NO = 15, CL_NEXT = 16, CL_HORN = 17, CL_DROP = 18, CL_RELOAD = 19, CL_CONSOLE = 20, CL_RAMP_UP = 21,
-            CL_RAMP_DOWN = 22, CL_SLOT = 30, CL_SEAT = 40;
+            CL_RAMP_DOWN = 22, CL_EDIT = 23, CL_SLOT = 30, CL_SEAT = 40;
     private static final String[] CELL_LABELS = {"", "MENU", "MAP", "MAP ZM", "3D MAP", "SCORE", "ALL", "TEAM", "SQUAD",
             "KEYS", "ENTER", "CMDR", "NEW SQD", "SQ ROSE", "YES", "NO", "NEXT", "HORN", "DROP", "RELOAD", "CONSOLE",
-            "RAMP UP", "RAMP DN"};
+            "RAMP UP", "RAMP DN", "EDIT HUD"};
 
     // One-time tips (Control hints), remembered in TouchSettings.tips.
     private static final int TIP_SPOT = 1, TIP_CROUCH = 2, TIP_MAP = 4, TIP_LOCK = 8;
@@ -124,18 +137,38 @@ public class FpsPad extends View {
         boolean busy() { return sent || queued || owners != 0 || tapUntil != 0 || fresh != 0; }
     }
 
-    /** A control at a fixed place; what it does, its label and its size follow the situation. */
+    /** A control at a fixed place; what it does, its label and its size follow the situation. The player's
+     *  levels (EDIT HUD) can move, resize or hide it, copy it, or add a MORE action as one. */
     private static final class Btn {
-        final float fx, fy;       // centre, fractions of the width and the height
+        final String id;          // its name in touch-layout.txt; null: not customizable
+        final int group;          // G_MENU, G_HUD or G_PLAY: the mode it belongs to
+        final float fx, fy;       // default centre, fractions of the width and the height (a copy's or added
+                                  // button's: its base place)
         final boolean linger;     // a context control: it hides only 400 ms after its condition clears
+        float px, py, size = 1f;  // the levels' centre and radius factor: fx, fy and 1 when nothing is set
+        boolean tierHide;         // the levels hide it here (applied to off when no finger holds it)
+        boolean off;              // hidden by the player: not drawn, not hit; act still follows the situation
+        boolean on = true;        // a copy or added button the current levels have
+        Btn src;                  // a copy: the control it follows
+        Btn[] copies = NO_BTNS;
+        int cell;                 // an added button: its MORE cell (CL_*)
         float x, y, r;            // centre and radius in pixels
         int act, key;
         String label = "";
         float fr;                 // radius, fraction of the height, before the size setting
         int fingers;              // while a finger is on it, it is neither removed nor relabelled
         long seen;                // the last time its condition held
-        Btn(float fx, float fy, boolean linger) { this.fx = fx; this.fy = fy; this.linger = linger; }
+        Btn(String id, int group, float fx, float fy, boolean linger) {
+            this.id = id;
+            this.group = group;
+            this.fx = fx;
+            this.fy = fy;
+            this.linger = linger;
+            px = fx;
+            py = fy;
+        }
     }
+    private static final Btn[] NO_BTNS = new Btn[0];
 
     /** One finger on the screen. */
     private static final class Track {
@@ -154,6 +187,7 @@ public class FpsPad extends View {
         boolean fireCut;          // FIRE let go of LMB for a reload and presses again after it
         float bufX, bufY;         // rose steering that waits for the rose to open
         boolean heldBack;         // it went down while the rose hid the controls: it acts when the rose goes
+        boolean slideAims;        // its slide aims: set at the touch-down, kept by rezone
     }
 
     private final TouchSettings settings;
@@ -224,44 +258,90 @@ public class FpsPad extends View {
     private int eCheck, eTries, eSeat, seatCheck = -1, seatTries, slotCheck, slotTries;
     private long eAt, seatAt, slotAt;
 
-    // the controls: menus, HUD screens, the play layout (top bar, right cluster, pocket, left thumb)
-    private final Btn mEsc = new Btn(0.065f, 0.09f, false), mKeys = new Btn(0.935f, 0.09f, false);
-    private final Btn hEsc = new Btn(0.065f, 0.10f, false), hYes = new Btn(0.065f, 0.30f, false),
-            hNo = new Btn(0.065f, 0.44f, false), hKeys = new Btn(0.065f, 0.58f, false),
-            hEnter = new Btn(0.935f, 0.10f, false), hRclick = new Btn(0.935f, 0.24f, false),
-            hZoomIn = new Btn(0.935f, 0.38f, false), hZoomOut = new Btn(0.935f, 0.58f, false),
-            hCmdr = new Btn(0.935f, 0.52f, false), hTalk = new Btn(0.065f, 0.72f, false),
+    // the controls: menus, HUD screens, the play layout (top bar, right cluster, pocket, left thumb), each with its
+    // name in touch-layout.txt (TouchLayout.CONTROLS)
+    private final Btn mEsc = new Btn("m.esc", G_MENU, 0.065f, 0.09f, false),
+            mKeys = new Btn("m.keys", G_MENU, 0.935f, 0.09f, false);
+    private final Btn hEsc = new Btn("h.esc", G_HUD, 0.065f, 0.10f, false),
+            hYes = new Btn("h.yes", G_HUD, 0.065f, 0.30f, false), hNo = new Btn("h.no", G_HUD, 0.065f, 0.44f, false),
+            hKeys = new Btn("h.keys", G_HUD, 0.065f, 0.58f, false),
+            hEnter = new Btn("h.enter", G_HUD, 0.935f, 0.10f, false),
+            hRclick = new Btn("h.rclick", G_HUD, 0.935f, 0.24f, false),
+            hZoomIn = new Btn("h.zoom", G_HUD, 0.935f, 0.38f, false),
+            hZoomOut = new Btn(null, G_HUD, 0.935f, 0.58f, false),       // never shown, so not customizable
+            hCmdr = new Btn("h.cmdr", G_HUD, 0.935f, 0.52f, false),
+            hTalk = new Btn("h.talk", G_HUD, 0.065f, 0.72f, false),
             // the map pad: arrows move a zoomed squad or commander map (an engine addition, Bf2MenuMapNode)
-            hUp = new Btn(0.885f, 0.66f, false), hLeftArrow = new Btn(0.835f, 0.76f, false),
-            hRightArrow = new Btn(0.935f, 0.76f, false), hDown = new Btn(0.885f, 0.86f, false);
-    private final Btn bMore = new Btn(0.065f, 0.085f, false), bOrders = new Btn(0.15f, 0.085f, false),
-            bCmdr = new Btn(0.235f, 0.085f, false), bTalk = new Btn(0.32f, 0.085f, false),
-            bLeaders = new Btn(0.405f, 0.085f, false);
-    private final Btn bFire = new Btn(0.82f, 0.62f, false), bRmb = new Btn(0.928f, 0.465f, false),
-            bJump = new Btn(0.93f, 0.725f, true), bReload = new Btn(0.715f, 0.80f, true),
-            bLow = new Btn(0.81f, 0.885f, false), bCorner = new Btn(0.93f, 0.865f, false),
-            bSeat = new Btn(0.745f, 0.065f, true), bCam = new Btn(0.745f, 0.195f, true),
-            bSpot = new Btn(0.745f, 0.345f, false), bEnter = new Btn(0.69f, 0.47f, true);
-    private final Btn bUpper = new Btn(0.09f, 0.43f, true), bLeft = new Btn(0.15f, 0.68f, false),
-            bTag = new Btn(0.09f, 0.86f, false);
-    private final Btn bYes = new Btn(0.44f, 0.27f, false), bNo = new Btn(0.56f, 0.27f, false);
-    private final Btn[] all = {mEsc, mKeys, hEsc, hYes, hNo, hKeys, hEnter, hRclick, hZoomIn, hZoomOut, hCmdr, hTalk,
+            hUp = new Btn("h.up", G_HUD, 0.885f, 0.66f, false),
+            hLeftArrow = new Btn("h.left", G_HUD, 0.835f, 0.76f, false),
+            hRightArrow = new Btn("h.right", G_HUD, 0.935f, 0.76f, false),
+            hDown = new Btn("h.down", G_HUD, 0.885f, 0.86f, false);
+    private final Btn bMore = new Btn("more", G_PLAY, 0.065f, 0.085f, false),
+            bOrders = new Btn("orders", G_PLAY, 0.15f, 0.085f, false),
+            bCmdr = new Btn("cmdr", G_PLAY, 0.235f, 0.085f, false),
+            bTalk = new Btn("talk", G_PLAY, 0.32f, 0.085f, false),
+            bLeaders = new Btn("leaders", G_PLAY, 0.405f, 0.085f, false);
+    private final Btn bFire = new Btn("fire", G_PLAY, 0.82f, 0.62f, false),
+            bRmb = new Btn("rmb", G_PLAY, 0.928f, 0.465f, false), bJump = new Btn("jump", G_PLAY, 0.93f, 0.725f, true),
+            bReload = new Btn("reload", G_PLAY, 0.715f, 0.80f, true),
+            bLow = new Btn("low", G_PLAY, 0.81f, 0.885f, false),
+            bCorner = new Btn("exit", G_PLAY, 0.93f, 0.865f, false),
+            bSeat = new Btn("seat", G_PLAY, 0.745f, 0.065f, true),
+            bCam = new Btn("cam", G_PLAY, 0.745f, 0.195f, true), bSpot = new Btn("spot", G_PLAY, 0.745f, 0.345f, false),
+            bEnter = new Btn("enter", G_PLAY, 0.69f, 0.47f, true);
+    private final Btn bUpper = new Btn("upper", G_PLAY, 0.09f, 0.43f, true),
+            bLeft = new Btn("left", G_PLAY, 0.15f, 0.68f, false), bTag = new Btn("tag", G_PLAY, 0.09f, 0.86f, false);
+    private final Btn bYes = new Btn("yes", G_PLAY, 0.44f, 0.27f, false),
+            bNo = new Btn("no", G_PLAY, 0.56f, 0.27f, false);
+    // pedal mode: GAS and BRAKE in land vehicles and boats; THR+ / UP, THR- / DOWN and AB for pilots
+    private final Btn bGas = new Btn("gas", G_PLAY, 0.81f, 0.885f, false),
+            bBrake = new Btn("brake", G_PLAY, 0.62f, 0.88f, false),
+            bThrUp = new Btn("thrup", G_PLAY, 0.715f, 0.80f, false),
+            bThrDown = new Btn("thrdown", G_PLAY, 0.62f, 0.88f, false),
+            bBoost = new Btn("boost", G_PLAY, 0.62f, 0.70f, false);
+    // new controls are appended, so the draw order and hit ties of the others never change; all is base, then the
+    // copies and the added buttons (buildCustom); a copy is in no group array: its control forwards every call
+    private final Btn[] base = {mEsc, mKeys, hEsc, hYes, hNo, hKeys, hEnter, hRclick, hZoomIn, hZoomOut, hCmdr, hTalk,
             hUp, hLeftArrow, hRightArrow, hDown,
             bMore, bOrders, bCmdr, bTalk, bLeaders, bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat, bCam, bSpot, bEnter,
-            bUpper, bLeft, bTag, bYes, bNo};
+            bUpper, bLeft, bTag, bYes, bNo, bGas, bBrake, bThrUp, bThrDown, bBoost};
+    private Btn[] all = base;
     private final Btn[] menuButtons = {mEsc, mKeys};
     private final Btn[] hudButtons = {hEsc, hYes, hNo, hKeys, hEnter, hRclick, hZoomIn, hZoomOut, hCmdr, hTalk,
             hUp, hLeftArrow, hRightArrow, hDown};
-    private final Btn[] playButtons = {bMore, bOrders, bCmdr, bTalk, bLeaders, bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat,
-            bCam, bSpot, bEnter, bUpper, bLeft, bTag, bYes, bNo};
+    private final Btn[] playBase = {bMore, bOrders, bCmdr, bTalk, bLeaders, bFire, bRmb, bJump, bReload, bLow, bCorner,
+            bSeat, bCam, bSpot, bEnter, bUpper, bLeft, bTag, bYes, bNo, bGas, bBrake, bThrUp, bThrDown, bBoost};
+    private Btn[] playButtons = playBase;          // playBase, then the added buttons
+    private Btn[] extras = NO_BTNS;                // the added buttons
     private final Btn[] cluster = {bFire, bRmb, bJump, bReload, bLow, bCorner, bSeat, bCam, bSpot, bEnter,
-            bUpper, bLeft, bTag};
+            bUpper, bLeft, bTag, bGas, bBrake, bThrUp, bThrDown, bBoost};
+
+    // the levels the player set with EDIT HUD (files/touch-layout.txt; TouchLayout)
+    private final File layoutFile;
+    private TouchLayout model;                     // the saved layout
+    private final HashMap<String, Btn> byId = new HashMap<>();   // base controls by id
+    private String[] chain;                        // the current context's levels, general first
+    private int chainSig = -1;                     // the context code chain was built for
+    private int tierPedals = -1;                   // the levels' pedal option: -1 none, 0 off, 1 on
+    private boolean pedalMode;                     // the pedals replace the stick's W / S (and the jet's Shift)
+    private float pedalClimb;                      // a helicopter's climb push from UP / DOWN with altitude hold
+    private int pedalWaits;                        // K_* bits: a quick pedal press that still waits for its gap
+    private final List<Rect> exclusion = new ArrayList<>();   // the gesture-exclusion rects last set
+    private LayoutEditor editor;                   // EDIT HUD while it is open
+    private boolean backToEditor;                  // the Back press that is down went to the editor
 
     public FpsPad(Context c) {
         super(c);
         settings = TouchSettings.load(c);
         density = c.getResources().getDisplayMetrics().density;
         scale = settings.size / 100f;
+        // read fresh: each game is a new process, and only the game's EDIT HUD writes the file
+        layoutFile = new File(c.getFilesDir(), TouchLayout.FILE);
+        model = TouchLayout.load(layoutFile);
+        for (Btn b : base) if (b.id != null) byId.put(b.id, b);
+        buildCustom();
+        if (!"none".equals(model.note()))
+            GameActivity.log("[touch] layout file: " + model.note() + ", " + model.summary());
         fill.setStyle(Paint.Style.FILL);
         ring.setStyle(Paint.Style.STROKE);
         text.setTextAlign(Paint.Align.CENTER);
@@ -273,25 +353,38 @@ public class FpsPad extends View {
     protected void onSizeChanged(int nw, int nh, int ow, int oh) {
         w = nw;
         h = nh;
-        for (Btn b : all) {
-            b.x = b.fx * w;
-            b.y = b.fy * h;
-            b.r = b.fr * h * scale;
-        }
+        for (Btn b : all) placeOne(b);
         ring.setStrokeWidth(Math.max(2f, 0.004f * h));
-        // both thumb areas, so a thumb landing near the edge is not held back for the back-gesture check
-        // (the system honours at most 200 dp per edge)
-        if (Build.VERSION.SDK_INT >= 29) {
-            float most = 200f * density;
-            List<Rect> rects = new ArrayList<>();
-            rects.add(new Rect(0, (int) (0.50f * h), (int) (0.06f * w), (int) Math.min(0.987f * h, 0.50f * h + most)));
-            rects.add(new Rect((int) (0.94f * w), (int) (0.41f * h), nw, (int) Math.min(0.897f * h, 0.41f * h + most)));
-            setSystemGestureExclusionRects(rects);
-        }
+        updateExclusion(true);
         now = SystemClock.uptimeMillis();
         releaseAll(false);
         layout();
+        if (editor != null) editor.sizeChanged();
         invalidate();
+    }
+
+    /** Both thumb areas are excluded from the back gesture, so a thumb landing near the edge is not held back for
+     *  the gesture check (the system honours at most 200 dp per edge), and so is the edge strip under a control
+     *  the player moved there. force: set them even when they did not change (a new size). */
+    private void updateExclusion(boolean force) {
+        if (Build.VERSION.SDK_INT < 29 || w <= 0) return;
+        float most = 200f * density;
+        int nw = (int) w;
+        List<Rect> rects = new ArrayList<>();
+        rects.add(new Rect(0, (int) (0.50f * h), (int) (0.06f * w), (int) Math.min(0.987f * h, 0.50f * h + most)));
+        rects.add(new Rect((int) (0.94f * w), (int) (0.41f * h), nw, (int) Math.min(0.897f * h, 0.41f * h + most)));
+        for (Btn b : all) {
+            if (b.id == null || !b.on || b.tierHide || !customised(b)) continue;
+            // the touch circle of the largest label it can get (CHUTE), at its level's size
+            float x = b.px * w, y = b.py * h, reach = 1.3f * 0.13f * h * scale * b.size;
+            int top = (int) Math.max(0, y - reach), bottom = (int) Math.min(h, y + reach);
+            if (x - reach < 0.06f * w) rects.add(new Rect(0, top, (int) (0.06f * w), bottom));
+            if (x + reach > 0.94f * w) rects.add(new Rect((int) (0.94f * w), top, nw, bottom));
+        }
+        if (!force && rects.equals(exclusion)) return;
+        exclusion.clear();
+        exclusion.addAll(rects);
+        setSystemGestureExclusionRects(rects);
     }
 
     // the state the engine publishes
@@ -401,25 +494,7 @@ public class FpsPad extends View {
     /** Situations with the soldier's gun in hand: smart RELOAD, the reload backstop, FIRE letting go for reloads. */
     private boolean handGun() { return sit == FOOT || sit == CANOPY || sit == LADDER || sit == PASSENGER; }
 
-    private int situation() {
-        int kind = kind();
-        if (kind == 2 && bit(pw, 3) && bit(pw, 5)) return SKYDIVE;
-        if (kind <= 1 || kind > 5 || !bit(pw, 3) || bit(pw, 4)) return DEAD;
-        if (kind == 2) return FOOT;
-        if (kind == 4) return CANOPY;
-        if (kind == 5) return LADDER;
-        if (bit(pw, 8) || controlMap == 0) return PASSENGER;
-        if (controlMap == 2) return JET;
-        if (controlMap == 3) return HELI;
-        boolean driver = bit(pw, 7);
-        if (controlMap == 4) return driver ? BOAT : GUNNER;
-        int seatCount = (pw >>> 20) & 15, vtype = (cw >>> 16) & 15;
-        // aircraft gunners use the land map; stationary TOW/AA/MG have a single seat
-        if (!driver || air() || (seatCount <= 1 && vtype == 15)) return GUNNER;
-        // the jeep driver's fire weapon is only the horn
-        boolean gun = bit(pw, 9) && vtype != 3 && (bit(pw, 10) || bit(pw, 11) || vtype == 0 || vtype == 1 || vtype == 5);
-        return gun ? TANK : CAR;
-    }
+    private int situation() { return TouchLayout.situation(pw, cw, controlMap); }
 
     /** Engine frames per second from the seat word's frame counter (bits 16-31), over about half a second;
      *  30 while the counter stands still. */
@@ -443,8 +518,8 @@ public class FpsPad extends View {
 
     private long gapOf(Key k) {
         long gap = Math.max(70, (long) Math.ceil(1000f / fps));
-        // BF2 reads a double tap of W within 0.2 s as AltSprint
-        if (k.code == KW && sit == FOOT) gap = Math.max(gap, 220);
+        // BF2 reads a double tap of W within 0.2 s as AltSprint (a jet's afterburner): a quick THR+ re-press too
+        if (k.code == KW && (sit == FOOT || (sit == JET && pedalMode))) gap = Math.max(gap, 220);
         return gap;
     }
 
@@ -454,6 +529,14 @@ public class FpsPad extends View {
     private void poll() {
         now = SystemClock.uptimeMillis();
         measureFps();
+        // EDIT HUD: nothing of play runs (situations, smart checks, the reload backstop, tips, layout); the service
+        // presses nothing, only tilt mode keeps levelling a helicopter with mouse moves
+        if (editor != null) {
+            lastPoll = now;
+            editor.livePoll();
+            service();
+            return;
+        }
         // HUD mode 0 with the pointer on is the game HUD itself (an attack helicopter's co-gunner keeps it
         // on); it is a clickable screen only while the scoreboard is held open
         boolean screen = (hudMode > 0 || (hudMode == 0 && scoreLatched)) && !isRose(hudMode);
@@ -485,12 +568,16 @@ public class FpsPad extends View {
                 pendingSit = s;                  // a seat swap reads 'on foot' for one poll
                 pendingCount = 1;
             }
+            // the levels follow only words that agree with the situation (not that one 'on foot' poll); a role
+            // or seat can change without a new situation
+            if (s == sit) updateChain();
             aimPoll();
             backstopPoll();
             overlays();
             tips();
         } else {
             roseOpen = roseOverlay = questionShown = false;
+            updateChain();
         }
         layout();
         if (wakeHeldBack) {
@@ -531,8 +618,110 @@ public class FpsPad extends View {
             }
         }
         for (int i = 0; i < tracks.size(); i++) rezone(tracks.valueAt(i));
+        updateChain();                           // the new situation's levels; pedal mode follows before the stick maps
+        updatePedalMode();                       // also when the levels stay (one class, another kind of seat)
+        pedals(false);                           // stale pedal fingers: W / S / Shift drop, no press waits for the new seat
         stickMap();
         ghostUntil = settings.hints ? now + 3000 : 0;
+    }
+
+    /** The levels of the current context; resolved again only when the context changes. */
+    private void updateChain() {
+        int sig = TouchLayout.contextCode(mode, hudMode, sit, pw, cw);
+        if (sig == chainSig) return;
+        chainSig = sig;
+        chain = TouchLayout.chain(TouchLayout.contextKey(sig));
+        applyLayout();
+    }
+
+    /** Resolves the current levels into every control. It writes only the levels' fields; place() applies them
+     *  to the controls no finger holds, so a held control keeps its place, size and visibility until the lift. */
+    private void applyLayout() {
+        int placed = 0, sized = 0, hidden = 0, copies = 0, added = 0;
+        for (Btn b : all) {
+            if (b.id == null) continue;
+            TouchLayout.Look l = model.resolve(chain, chain.length, b.id);
+            b.px = l.hasPlace ? l.x : b.fx;
+            b.py = l.hasPlace ? l.y : b.fy;
+            b.size = l.size / 100f;                            // exactly 1f at 100
+            b.tierHide = l.hide;
+            if (b.src != null || b.cell != 0) {
+                b.on = l.exists;
+                if (b.on && b.src != null) copies++;
+                else if (b.on) added++;
+            } else if (b.px != b.fx || b.py != b.fy) {
+                placed++;
+            }
+            if (b.size != 1f) sized++;
+            if (b.tierHide) hidden++;
+        }
+        tierPedals = model.pedals(chain, chain.length);
+        updatePedalMode();
+        updateExclusion(false);
+        if (!model.isEmpty() || pedalMode)
+            GameActivity.log("[touch] layout " + chain[chain.length - 1] + ": " + placed + " placed, " + sized
+                    + " sized, " + hidden + " hidden, " + copies + " copies, " + added + " added, pedals "
+                    + (pedalMode ? "on" : "off"));
+    }
+
+    /** Pedal mode follows the levels' option, else the launcher's choice for the vehicle kind. */
+    private void updatePedalMode() {
+        boolean on = TouchLayout.drivable(sit) && (tierPedals >= 0 ? tierPedals == 1 : pedalDefault(sit));
+        if (on == pedalMode) return;
+        pedalMode = on;
+        if (lock == LOCK_CRUISE || lock == LOCK_THR) unlock();
+        // the stick's forward offset only steered: re-anchored, it does not walk or drive by itself
+        if (!on && stick != null) {
+            stick.ax = stick.x;
+            stick.ay = stick.y;
+            sector = -1;
+        }
+        stickMap();
+        pedals(false);
+        GameActivity.log("[touch] pedals " + (on ? "on" : "off") + " (" + TouchLayout.contextKey(chainSig) + ")");
+    }
+
+    /** The launcher's pedal choice for the situation's kind of vehicle (TouchSettings.pedals). */
+    boolean pedalDefault(int s) { return (settings.pedals & TouchLayout.pedalFamily(s)) != 0; }
+
+    /** The saved layout's copies and added buttons as controls: all is base, then the copies, then the added
+     *  buttons. Only the constructor and the editor's exit call it, with no finger on any control, so no control
+     *  ever leaves all while it is held. */
+    private void buildCustom() {
+        for (Btn b : base) b.copies = NO_BTNS;
+        List<Btn> copies = new ArrayList<>(), added = new ArrayList<>();
+        for (TouchLayout.Def d : model.allDefs()) {
+            if (d.copy()) {
+                Btn s = byId.get(d.source());
+                if (s == null) continue;
+                Btn c = new Btn(d.id, s.group, d.x, d.y, s.linger);
+                c.src = s;
+                c.on = false;                              // until the levels say it exists here
+                s.copies = Arrays.copyOf(s.copies, s.copies.length + 1);
+                s.copies[s.copies.length - 1] = c;
+                copies.add(c);
+            } else {
+                int cl = TouchLayout.cellId(d.action());
+                if (cl == 0) continue;
+                Btn e = new Btn(d.id, G_PLAY, d.x, d.y, true);
+                e.cell = cl;
+                e.on = false;
+                added.add(e);
+            }
+        }
+        extras = added.toArray(NO_BTNS);
+        if (copies.isEmpty() && extras.length == 0) {
+            all = base;
+            playButtons = playBase;
+            return;
+        }
+        List<Btn> a = new ArrayList<>(Arrays.asList(base));
+        a.addAll(copies);
+        a.addAll(added);
+        all = a.toArray(NO_BTNS);
+        List<Btn> p = new ArrayList<>(Arrays.asList(playBase));
+        p.addAll(added);
+        playButtons = p.toArray(NO_BTNS);
     }
 
     /** Smart wishes, retries and checks end. */
@@ -553,13 +742,17 @@ public class FpsPad extends View {
         if (t.kind == T_BUTTON) {
             t.stale = true;
             t.fireCut = false;                   // a trigger let go for a reload is not pulled in a new seat
-            if (t.act == A_FIRE || t.act == A_AIM || t.act == A_RMB || t.act == A_LALT) {
+            if (t.slideAims) {                   // it aimed when slid: it aims in the new situation from where it is
                 t.drag = rightDrag();
                 t.ax = t.x;
                 t.ay = t.y;
             } else if (t.drag != D_ROSE) {
                 t.drag = D_NONE;
             }
+            // an added HORN or RAMP button belongs to the seat: its key must not stay down on foot (the drawer's
+            // own cells keep theirs until the lift, as they always did)
+            if (t.act == A_CELL && (t.key == CL_HORN || t.key == CL_RAMP_UP || t.key == CL_RAMP_DOWN))
+                dropOwner(t.owner);
         } else if (t.kind == T_CELL) {
             t.stale = true;
         } else if (t.kind == T_ZONE) {
@@ -612,8 +805,8 @@ public class FpsPad extends View {
     private int lockKind() {
         switch (sit) {
             case FOOT: return LOCK_RUN;
-            case TANK: case CAR: case BOAT: return LOCK_CRUISE;
-            case JET: return LOCK_THR;
+            case TANK: case CAR: case BOAT: return pedalMode ? LOCK_NONE : LOCK_CRUISE;   // the pedals hold W
+            case JET: return pedalMode ? LOCK_NONE : LOCK_THR;
             default: return LOCK_NONE;
         }
     }
@@ -780,10 +973,13 @@ public class FpsPad extends View {
         sector = -1;
         sprintBlocked = false;
         restX = restY = 0;
+        pedalClimb = 0;
+        pedalWaits = 0;                                  // the presses it remembered are cleared below
         cancelSmart();
         for (int i = 0; i < keyList.size(); i++) {
             Key k = keyList.get(i);
             k.owners = 0;
+            k.fresh = 0;                                 // a re-press would come back down with no finger to lift it
             k.queued = false;
             k.tapUntil = 0;
             if (hard && k.sent) send(k, false);
@@ -1100,8 +1296,11 @@ public class FpsPad extends View {
         tipText = null;
         if (roseOverlay || drawerOpen) return;
         if (sit == FOOT && tip(TIP_MAP, "Tap the minimap for the big map")) return;
-        if (bSpot.act == A_ROSE && tip(TIP_SPOT, "SPOT: tap to spot, hold and slide to pick from the commo rose")) return;
-        if (sit == FOOT && tip(TIP_CROUCH, "CROUCH: hold it or swipe it down to go prone")) return;
+        if (visible(bSpot, A_ROSE)
+                && tip(TIP_SPOT, "SPOT: tap to spot, hold and slide to pick from the commo rose")) return;
+        // the levels' hiding, not act or off: tips() runs before layout(), which sets those, so they would be a
+        // poll late (and off would still be the last context's on the first poll of a new one)
+        if (sit == FOOT && !bLow.tierHide && tip(TIP_CROUCH, "CROUCH: hold it or swipe it down to go prone")) return;
         if (lockKind() != LOCK_NONE && settings.forwardLock
                 && tip(TIP_LOCK, "Lift the stick in its top ring to lock RUN / CRUISE / THR; tap the tag to unlock")) return;
     }
@@ -1115,20 +1314,37 @@ public class FpsPad extends View {
         return true;
     }
 
+    /** b or one of its copies does act, and the player did not hide it. */
+    private static boolean visible(Btn b, int act) {
+        if (b.act == act && !b.off) return true;
+        for (Btn c : b.copies) if (c.act == act && !c.off) return true;
+        return false;
+    }
+
     // what is shown
     private void show(Btn b, int act, int key, String label, float fr) {
+        put(b, act, key, label, fr);
+        for (Btn c : b.copies) if (c.on) put(c, act, key, label, fr);   // a copy does what its control does
+    }
+
+    private void put(Btn b, int act, int key, String label, float fr) {
         if (b.fingers > 0) return;
         b.act = act;
         b.key = key;
         b.label = label;
         b.fr = fr;
-        b.r = fr * h * scale;
+        b.r = radius(b);
         b.seen = now;
     }
 
     /** Hidden, except a context control lingers 400 ms (the engine's entry and kit searches run 4 times
      *  a second) and a control under a finger stays until the lift. */
     private void hide(Btn b) {
+        hideOne(b);
+        for (Btn c : b.copies) hideOne(c);
+    }
+
+    private void hideOne(Btn b) {
         if (b.fingers > 0) return;
         if (b.linger && b.act != A_NONE && now - b.seen < 400) return;
         b.act = A_NONE;
@@ -1137,9 +1353,60 @@ public class FpsPad extends View {
     /** Hidden at once (overlays, other modes), except under a finger. */
     private void gone(Btn b) {
         if (b.fingers == 0) b.act = A_NONE;
+        for (Btn c : b.copies) if (c.fingers == 0) c.act = A_NONE;
+    }
+
+    /** The radius in pixels: the situation's size, the launcher's scale, then the levels' size (kept between
+     *  0.025 h and 0.25 h). */
+    private float radius(Btn b) {
+        float r = b.fr * h * scale;
+        return b.size == 1f ? r : Math.max(0.025f * h, Math.min(0.25f * h, r * b.size));
     }
 
     private void layout() {
+        logicalLayout();
+        place();
+    }
+
+    /** The levels' places, sizes and hiding over what the situation shows; never under a finger. The open MORE
+     *  panel takes the play controls it covers (its touches never reach them: see down()). */
+    private void place() {
+        boolean drawer = mode == MODE_PLAY && drawerOpen;
+        for (Btn b : all) {
+            if (b.fingers > 0) continue;
+            if (!b.on) b.act = A_NONE;                     // a copy or added button these levels do not have
+            placeOne(b);
+            if (drawer && b.group == G_PLAY && underDrawer(b.x, b.y)) b.act = A_NONE;
+        }
+    }
+
+    private void placeOne(Btn b) {
+        b.off = b.tierHide;
+        b.r = radius(b);
+        b.x = b.px * w;                                    // fx * w when nothing is set: the default float
+        b.y = b.py * h;
+        if (customised(b)) {                               // what the player placed stays on the screen
+            float r = Math.min(b.r, 0.5f * Math.min(w, h));
+            b.x = Math.max(r, Math.min(w - r, b.x));
+            b.y = Math.max(r, Math.min(h - r, b.y));
+        }
+    }
+
+    /** Moved, resized, a copy or an added button. */
+    private static boolean customised(Btn b) {
+        return b.px != b.fx || b.py != b.fy || b.size != 1f || b.src != null || b.cell != 0;
+    }
+
+    /** Under the open MORE panel, or in the left zone its touches close it from. Proportional, so at the default
+     *  places it takes exactly the left thumb's controls (WPN, the left FIRE, the lock tag; and YES, which the
+     *  open panel never shows) on any screen. */
+    private boolean underDrawer(float x, float y) {
+        return (x >= 0.045f * w && x <= 0.435f * w && y >= 0.185f * h && y <= 0.925f * h)
+                || (x < ZONE_X * w && y > BAR_Y * h);
+    }
+
+    /** What each control does and says in this mode and situation. */
+    private void logicalLayout() {
         for (Btn b : menuButtons) gone(b);
         for (Btn b : hudButtons) gone(b);
         if (mode != MODE_PLAY) for (Btn b : playButtons) gone(b);
@@ -1281,18 +1548,37 @@ public class FpsPad extends View {
                 break;
         }
         if (lock != LOCK_NONE) show(bTag, A_TAG, 0, LOCK_LABELS[lock], 0.045f);
-        if (drawerOpen) {
-            // the panel covers the left thumb's controls
-            gone(bUpper);
-            gone(bLeft);
-            gone(bTag);
-        }
+        // the open MORE panel takes the controls it covers in place()
+        pedalControls();
+        extraControls();
         if (questionShown) {
             show(bYes, A_ON_LIFT, PG_UP, "YES", 0.055f);
             show(bNo, A_ON_LIFT, PG_DN, "NO", 0.055f);
         } else {
             gone(bYes);
             gone(bNo);
+        }
+    }
+
+    /** GAS and BRAKE, or THR+ / UP, THR- / DOWN and AB, in pedal mode (the cluster loop hid them). */
+    private void pedalControls() {
+        if (!pedalMode) return;
+        if (sit == JET || sit == HELI) {
+            show(bThrUp, A_PEDAL, KW, sit == JET ? "THR+" : "UP", 0.07f);
+            show(bThrDown, A_PEDAL, KS, sit == JET ? "THR-" : "DOWN", 0.065f);
+            if (sit == JET) show(bBoost, A_PEDAL, SHIFT, "AB", 0.06f);
+        } else {
+            show(bGas, A_PEDAL, KW, "GAS", 0.07f);
+            show(bBrake, A_PEDAL, KS, "BRAKE", 0.065f);
+        }
+    }
+
+    /** MORE actions the player added as buttons: shown where MORE offers them now (lingering like context
+     *  controls). */
+    private void extraControls() {
+        for (Btn e : extras) {
+            if (e.on && cellShown(e.cell)) show(e, A_CELL, e.cell, cellLabel(e.cell), 0.055f);
+            else hide(e);
         }
     }
 
@@ -1333,6 +1619,7 @@ public class FpsPad extends View {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (w <= 0 || h <= 0) return false;
+        if (editor != null) return editor.touch(e);      // every touch, even a mouse's or with the controls hidden
         // a mouse is the game's own mouse (SDL), and it hides the controls in the automatic setting
         if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE || e.isFromSource(InputDevice.SOURCE_MOUSE)) {
             peripheralUsed();
@@ -1401,7 +1688,7 @@ public class FpsPad extends View {
         Btn best = null;
         float bestScore = 1.3f;
         for (Btn b : all) {
-            if (b.act == A_NONE || b.r <= 0) continue;
+            if (b.act == A_NONE || b.off || b.r <= 0) continue;
             float dx = x - b.x, dy = y - b.y;
             float score = (float) Math.sqrt(dx * dx + dy * dy) / b.r;
             if (score <= bestScore) {
@@ -1534,6 +1821,7 @@ public class FpsPad extends View {
         if (fanTrack == t) fanTrack = null;
         if (chipsTrack == t) chipsTrack = null;
         releaseOwner(t.owner);
+        if (t.act == A_PEDAL) pedals(true);              // counted again without this finger
     }
 
     /** A new gesture started while fingers of the old one were still known: they are gone without acting. */
@@ -1553,6 +1841,7 @@ public class FpsPad extends View {
         if (fanTrack == t) fanTrack = null;
         if (chipsTrack == t) chipsTrack = null;
         dropOwner(t.owner);
+        if (t.act == A_PEDAL) pedals(false);
     }
 
     /** A touch that is not on a control: the left stick, a look / aim / flight touch, or nothing. */
@@ -1661,9 +1950,16 @@ public class FpsPad extends View {
                 GameActivity.log("[touch] R-CLICK " + (rclickArmed ? "waits for a tap" : "off") + " on HUD mode " + hudMode);
                 break;
             case A_WHEEL: GameActivity.mouse(0, MotionEvent.ACTION_SCROLL, 0, b.key, false); break;
+            case A_PEDAL: pedals(true); break;
+            case A_CELL: if (cellAct(t, b.key) && drawerOpen) setDrawer(false); break;
             default: break;                              // A_ENTER and A_ON_LIFT act at the lift
         }
-        if (b.act == A_FIRE || b.act == A_AIM || b.act == A_RMB || b.act == A_LALT) {
+        boolean aims = b.act == A_FIRE || b.act == A_AIM || b.act == A_RMB || b.act == A_LALT
+                || (b.act == A_PEDAL && sit != HELI);   // in tilt mode only one flight finger counts (sticks())
+        // the left thumb moves in the left zone: a control there does not turn the view (like the left FIRE)
+        if (aims && b.x < ZONE_X * w && b.y > BAR_Y * h && stickMode() != SM_NONE) aims = false;
+        t.slideAims = aims;
+        if (aims) {
             // pressing and sliding aims with the same thumb
             t.drag = rightDrag();
             if ((t.drag == D_AIM || t.drag == D_FLIGHT) && t.drag == carryDrag && now - carryAt <= 250) {
@@ -2017,6 +2313,7 @@ public class FpsPad extends View {
                 if (col == 0) return CL_CONSOLE;
                 if (controlMap == 4 && col == 1) return CL_RAMP_UP;     // the LCAC ramp
                 if (controlMap == 4 && col == 2) return CL_RAMP_DOWN;
+                if (col == 4) return CL_EDIT;
                 return 0;
             default:
                 return 0;
@@ -2032,9 +2329,34 @@ public class FpsPad extends View {
         return 0;
     }
 
+    /** MORE offers the cell now (MORE's own grid decides). */
+    private boolean cellShown(int cl) {
+        for (int row = 0; row < CELL_Y.length; row++)
+            for (int col = 0; col < CELL_X.length; col++) if (cell(col, row) == cl) return true;
+        return false;
+    }
+
+    /** A cell's label on one line, for a button the player added from it. */
+    private String cellLabel(int cl) {
+        if (cl > CL_SLOT && cl <= CL_SLOT + 8) return cl - CL_SLOT == slot() ? "MODE" : SLOT_NAMES[cl - CL_SLOT];
+        if (cl >= CL_SEAT && cl < CL_SEAT + 8) return SEAT_LABELS[cl - CL_SEAT];
+        switch (cl) {
+            case CL_ALL: return "ALL CHAT";
+            case CL_TEAM: return "TEAM CHAT";
+            case CL_SQUAD: return "SQD CHAT";
+            case CL_CMDR: return bit(cw, 11) ? CELL_LABELS[cl] : "SQUADS";
+            default: return cl > 0 && cl < CELL_LABELS.length ? CELL_LABELS[cl] : "";
+        }
+    }
+
     private void cellDown(Track t, int cell) {
         t.kind = T_CELL;
         haptic();
+        if (cellAct(t, cell)) setDrawer(false);
+    }
+
+    /** What a MORE cell, or a button the player added from one, does; false: the drawer stays open. */
+    private boolean cellAct(Track t, int cell) {
         boolean close = true;
         if (cell > CL_SLOT && cell <= CL_SLOT + 8) {
             pickSlot(cell - CL_SLOT);
@@ -2083,30 +2405,58 @@ public class FpsPad extends View {
                     hold(DOWN, t.owner, 0);
                     close = false;
                     break;
+                // posted: down() and onTouchEvent still finish this touch first
+                case CL_EDIT: post(this::startEditor); break;
                 default:
                     break;
             }
         }
-        if (close) setDrawer(false);
+        return close;
+    }
+
+    // the slot fan and the seat chips open beside the control that opened them (its anchor is held while they
+    // are open); at the default places the offsets are exactly 0, so they sit where they always did
+    private Btn fanAnchor() { return fanTrack != null && fanTrack.btn != null ? fanTrack.btn : bUpper; }
+
+    private float petalX(int s) {
+        Btn o = fanAnchor();
+        if (o.x <= 0.5f * w) return PETAL_X[s] * w + (o.x - bUpper.fx * w);
+        return o.x - (PETAL_X[s] * w - bUpper.fx * w);             // on the right half the fan opens to the left
+    }
+
+    private float petalY(int s) {
+        Btn o = fanAnchor();
+        return PETAL_Y[s] * h + Math.max(-0.29f * h, Math.min(0.43f * h, o.y - bUpper.fy * h));
     }
 
     private int petalAt(float x, float y) {
         float r = 0.05f * h * 1.3f;
         for (int s = 1; s <= 8; s++) {
             if (!bit(cw, s)) continue;
-            float dx = x - PETAL_X[s] * w, dy = y - PETAL_Y[s] * h;
+            float dx = x - petalX(s), dy = y - petalY(s);
             if (dx * dx + dy * dy <= r * r) return s;
         }
         return 0;
     }
 
-    private float chipX(int i) { return (0.685f - 0.05f * i) * w; }
+    private Btn chipAnchor() { return chipsTrack != null && chipsTrack.btn != null ? chipsTrack.btn : bSeat; }
+
+    private float chipX(int i) {
+        Btn o = chipAnchor();
+        if (o.x >= ZONE_X * w) return (0.685f - 0.05f * i) * w + (o.x - bSeat.fx * w);
+        return o.x + (bSeat.fx * w - (0.685f - 0.05f * i) * w);    // on the left the row runs right
+    }
+
+    private float chipY() {
+        Btn o = chipAnchor();
+        return Math.max(0.045f * h, Math.min(0.955f * h, 0.065f * h + (o.y - bSeat.fy * h)));
+    }
 
     private int chipAt(float x, float y) {
         float r = 0.045f * h * 1.3f;
         for (int i = 0; i < 8; i++) {
             if (!bit(sw, i)) continue;
-            float dx = x - chipX(i), dy = y - 0.065f * h;
+            float dx = x - chipX(i), dy = y - chipY();
             if (dx * dx + dy * dy <= r * r) return i;
         }
         return -1;
@@ -2258,8 +2608,9 @@ public class FpsPad extends View {
                 case SM_HELI: {
                     // centred sends nothing: BF2's vertical regulator then holds the height. BF2 reads W/S
                     // (collective) and A/D (yaw) as on or off, so a part push pulses the key and a full push
-                    // holds it; a push that is mostly one way leaves the other axis alone
-                    float vx = nx, vy = ny;
+                    // holds it; a push that is mostly one way leaves the other axis alone. With pedals UP and
+                    // DOWN climb: the stick only turns, and its vertical offset cannot cancel the yaw
+                    float vx = nx, vy = pedalMode ? 0f : ny;
                     if (Math.abs(vx) > 1.8f * Math.abs(vy)) vy = 0;
                     else if (Math.abs(vy) > 1.8f * Math.abs(vx)) vx = 0;
                     if (altitudeHold()) heliClimb = vy;          // the climb rate; heliCollective presses W/S
@@ -2270,6 +2621,7 @@ public class FpsPad extends View {
                 default:
                     break;
             }
+            if (pedalMode && (sm == SM_DRIVE || sm == SM_JET)) mask &= ~(K_W | K_S | K_SHIFT);   // the pedals own them
         } else {
             sector = -1;
             heliClimb = 0;
@@ -2356,6 +2708,48 @@ public class FpsPad extends View {
 
     private void unlockRun() {
         if (lock == LOCK_RUN) unlock();
+    }
+
+    /** The pedals hold W, S and Shift as OWN_PEDAL, counted again every frame from the fingers on them, and only
+     *  while the player still drives (a seat change lets go before the situation follows); a helicopter with
+     *  altitude hold gets a climb push instead. keepPress: as in setStickKeys, but only while the pedals still
+     *  drive: once they do not, a press still waiting for its gap is dropped, so leaving a seat takes no step. */
+    private void pedals(boolean keepPress) {
+        boolean gate = editor == null && mode == MODE_PLAY && pedalMode && kind() == 3 && bit(pw, 7) && alive();
+        boolean gas = false, brake = false, boost = false;
+        for (int i = 0; gate && i < tracks.size(); i++) {
+            Track t = tracks.valueAt(i);
+            if (t.kind != T_BUTTON || t.act != A_PEDAL || t.stale) continue;
+            if (t.key == KW) gas = true;
+            else if (t.key == KS) brake = true;
+            else if (t.key == SHIFT) boost = true;
+        }
+        // the same test as heliCollective: in any frame only one of OWN_ALT and OWN_PEDAL presses W / S
+        boolean climb = gate && sit == HELI && altitudeHold() && !drawerOpen;
+        pedalClimb = climb ? TouchLayout.pedalClimb(gas, brake) : 0f;
+        int mask = gate && !climb ? TouchLayout.pedalKeys(sit == JET ? 1 : sit == HELI ? 2 : 0, gas, brake, boost) : 0;
+        boolean keep = keepPress && gate && !climb;
+        pedalKey(KW, TouchLayout.K_W, mask, keep && !brake);   // BRAKE wins over a quick GAS still waiting, too
+        pedalKey(KS, TouchLayout.K_S, mask, keep);
+        pedalKey(SHIFT, TouchLayout.K_SHIFT, mask, keep);
+    }
+
+    /** keepPress: a quick press that never got down still goes down once (release queues it) and pedalWaits
+     *  remembers it; otherwise the key drops, and so does the press it remembers: once lifted, a finger's waiting
+     *  press belongs to no owner that drop() could take it from. */
+    private void pedalKey(int code, int bit, int mask, boolean keepPress) {
+        Key k = keys[code];
+        if ((mask & bit) != 0) {
+            hold(code, OWN_PEDAL, 0);
+        } else if (keepPress) {
+            if (k != null && (k.owners & OWN_PEDAL) != 0 && !k.sent) pedalWaits |= bit;
+            release(code, OWN_PEDAL);
+        } else {
+            if ((pedalWaits & bit) != 0 && k != null) k.queued = false;   // before drop(), whose pump would send it
+            drop(code, OWN_PEDAL);
+        }
+        k = keys[code];
+        if (k == null || !k.queued) pedalWaits &= ~bit;
     }
 
     // aiming
@@ -2604,6 +2998,7 @@ public class FpsPad extends View {
 
     /** Sticks and triggers (and a d-pad reported as a hat). */
     boolean gamepadMotion(MotionEvent e) {
+        if (editor != null) return true;                 // swallowed while EDIT HUD is open
         now = SystemClock.uptimeMillis();
         peripheralUsed();
         padLX = e.getAxisValue(MotionEvent.AXIS_X);
@@ -2653,6 +3048,7 @@ public class FpsPad extends View {
 
     /** Buttons and the d-pad. */
     boolean gamepadKey(KeyEvent e) {
+        if (editor != null) return true;
         int action = e.getAction();
         if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return true;
         if (action == KeyEvent.ACTION_DOWN && e.getRepeatCount() > 0) return true;
@@ -2770,7 +3166,7 @@ public class FpsPad extends View {
     }
 
     private void heliCollective() {
-        if (!altitudeHold() || mode != MODE_PLAY || drawerOpen) {
+        if (editor != null || !altitudeHold() || mode != MODE_PLAY || drawerOpen) {
             if (altHeld) {
                 drop(KW, OWN_ALT);
                 drop(KS, OWN_ALT);
@@ -2779,7 +3175,8 @@ public class FpsPad extends View {
             return;
         }
         altHeld = true;
-        float climb = stick != null ? heliClimb : padClimb;
+        // with pedals the climb is UP / DOWN's (pedals()), or the gamepad's while neither is held: the stick only turns
+        float climb = pedalMode ? (pedalClimb != 0 ? pedalClimb : padClimb) : stick != null ? heliClimb : padClimb;
         float push = Math.abs(climb) < 0.25f ? 0f : Math.signum(climb) * Math.min(1f, (Math.abs(climb) - 0.25f) / 0.6f);
         float want = push * 8f;
         heliClimbWant = want;
@@ -2838,6 +3235,7 @@ public class FpsPad extends View {
         }
         if (mode == MODE_PLAY) {
             aimReconcile();
+            pedals(true);                                // before sticks(): heliCollective reads pedalClimb
             sticks();
         } else {
             padPointer();
@@ -2888,13 +3286,193 @@ public class FpsPad extends View {
         if (settings.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
     }
 
+    // EDIT HUD: what LayoutEditor asks of the pad
+    boolean editing() { return editor != null; }
+
+    void editorBack() {
+        if (editor != null) editor.back();
+    }
+
+    /** GameActivity's Back key. EDIT HUD takes the presses that start while it is open: true for the down and its
+     *  lift, which runs editorBack() (sheets first, then a question before discarding). A Back that went down
+     *  before the editor opened is not taken, so its ESC still goes up. */
+    boolean editorBackKey(int action) {
+        if (!backToEditor && !(editor != null && action == KeyEvent.ACTION_DOWN)) return false;
+        if (action == KeyEvent.ACTION_DOWN) {
+            backToEditor = true;
+        } else if (action == KeyEvent.ACTION_UP) {
+            backToEditor = false;
+            editorBack();                                // nothing once the editor has closed
+        }
+        return true;
+    }
+
+    /** EDIT HUD: the game keeps running, nothing stays pressed, every touch goes to the editor. */
+    void startEditor() {
+        if (editor != null || w <= 0 || h <= 0) return;
+        now = SystemClock.uptimeMillis();
+        releaseAll(true);                                // every key up now; no finger, latch, lock or wish is left
+        lastFirePress = 0;                               // no bolt-action re-zoom when the editor closes
+        padLX = padLY = padRX = padRY = padClimb = 0;
+        tipText = null;
+        int live = liveContextCode();
+        try {
+            editor = new LayoutEditor(this, TouchLayout.load(layoutFile), live);
+        } catch (RuntimeException e) {
+            // a bug in the editor must not end the game: it stays closed and the log says why
+            editor = null;
+            GameActivity.log("[touch] layout editor error: " + LayoutEditor.describe(e));
+            for (Btn b : all) {
+                b.act = A_NONE;
+                b.seen = 0;
+            }
+            poll();
+            return;
+        }
+        GameActivity.log("[touch] layout editor opened in " + TouchLayout.contextKey(live));
+        service();
+        invalidate();
+    }
+
+    /** Closes EDIT HUD. keep: the layout to save, or null when there is nothing to save or it was cancelled.
+     *  False when the save failed: the editor stays open and says so. The editor calls this from its touch and
+     *  must not touch the pad again once it returned true. */
+    boolean stopEditor(TouchLayout keep) {
+        if (editor == null) return true;
+        if (keep != null) {
+            try {
+                keep.save(layoutFile);
+            } catch (IOException e) {
+                GameActivity.log("[touch] layout save failed: " + e.getMessage());
+                editor.say("SAVE FAILED: " + e.getMessage());
+                return false;
+            }
+            model = keep;
+            GameActivity.log("[touch] layout saved: " + model.summary());
+        } else {
+            GameActivity.log("[touch] layout editor closed without saving");
+        }
+        editor = null;
+        now = SystemClock.uptimeMillis();
+        releaseAll(false);
+        buildCustom();
+        for (Btn b : all) {                              // nothing from the previews lingers
+            b.act = A_NONE;
+            b.seen = 0;
+        }
+        if (chain != null) applyLayout();               // the same context: updateChain would not resolve it again
+        poll();                                          // catches up with whatever the game did meanwhile
+        return true;
+    }
+
+    /** A line at the bottom for a moment, once the editor has closed (DONE with nothing to save). */
+    void editorNote(String message) {
+        tipText = message;
+        tipUntil = SystemClock.uptimeMillis() + 2500;
+    }
+
+    /** The context the game is in now (TouchLayout.contextCode): the editor opens on it and marks it NOW. */
+    int liveContextCode() {
+        int m = !inGame ? MODE_MENU : hudMode > 0 && !isRose(hudMode) ? MODE_HUD : MODE_PLAY;
+        return TouchLayout.contextCode(m, hudMode, m == MODE_PLAY ? situation() : 0, pw, cw);
+    }
+
+    /** The live context word's role bits (11 commander, 12 squad leader, 13 in a squad), for the preview's words. */
+    int liveRoleBits() { return cw & (1 << 11 | 1 << 12 | 1 << 13); }
+
+    /** What a sample's words show: the real layout code run on them, then every field it reads is put back. Only
+     *  while editing: the controls keep the preview's acts until stopEditor clears them. logicalLayout reads exactly
+     *  these fields besides settings and writes nothing but the controls' fields; a change that makes it read or
+     *  write other state must extend the list. */
+    TouchLayout.Preview preview(TouchLayout.Sample x, boolean pedals) {
+        int oPw = pw, oWw = ww, oSw = sw, oCw = cw, oMap = controlMap, oHud = hudMode, oMode = mode, oSit = sit,
+                oLock = lock;
+        boolean oQuestion = questionShown, oDrawer = drawerOpen, oRose = roseOverlay, oPedals = pedalMode;
+        try {
+            pw = x.pw;
+            ww = x.ww;
+            sw = x.sw;
+            cw = x.cw;
+            controlMap = x.map;
+            hudMode = x.hud;
+            mode = x.mode;
+            sit = mode == MODE_PLAY ? situation() : 0;
+            pedalMode = pedals && TouchLayout.drivable(sit);
+            drawerOpen = roseOverlay = false;
+            questionShown = mode == MODE_PLAY;           // YES and NO show
+            lock = settings.forwardLock ? lockKind() : LOCK_NONE;   // and so does the lock tag
+            for (Btn b : all) {
+                b.act = A_NONE;
+                b.seen = 0;
+            }
+            logicalLayout();
+            int n = 0;
+            for (Btn b : base) if (b.id != null) n++;
+            TouchLayout.Preview p = new TouchLayout.Preview();
+            p.ids = new String[n];
+            p.fx = new float[n];
+            p.fy = new float[n];
+            p.shown = new boolean[n];
+            p.labels = new String[n];
+            p.fr = new float[n];
+            int i = 0;
+            for (Btn b : base) {
+                if (b.id == null) continue;
+                p.ids[i] = b.id;
+                p.fx[i] = b.fx;
+                p.fy[i] = b.fy;
+                p.shown[i] = b.act != A_NONE;
+                p.labels[i] = b.label;
+                p.fr[i] = b.fr;
+                i++;
+            }
+            for (int cl = 1; cl < p.cellShown.length; cl++) {
+                p.cellShown[cl] = cellShown(cl);
+                p.cellLabels[cl] = cellLabel(cl);
+            }
+            p.sit = sit;
+            p.stick = stickMode() != SM_NONE;
+            return p;
+        } finally {
+            pw = oPw;
+            ww = oWw;
+            sw = oSw;
+            cw = oCw;
+            controlMap = oMap;
+            hudMode = oHud;
+            mode = oMode;
+            sit = oSit;
+            lock = oLock;
+            questionShown = oQuestion;
+            drawerOpen = oDrawer;
+            roseOverlay = oRose;
+            pedalMode = oPedals;
+        }
+    }
+
+    /** radius() for the editor: a label's radius fraction at a level's size in percent. */
+    float previewRadius(float fr, int sizePct) {
+        float r = fr * h * scale;
+        return sizePct == 100 ? r : Math.max(0.025f * h, Math.min(0.25f * h, r * (sizePct / 100f)));
+    }
+
+    float buttonScale() { return scale; }
+
+    void editorHaptic() { haptic(); }
+
     // drawing
     private boolean animating;
 
-    private int alpha(int a) { return Math.max(0, Math.min(255, a * settings.opacity / 100)); }
+    private int alpha(int a) { return alphaAt(a, settings.opacity); }
+
+    private static int alphaAt(int a, int opacity) { return Math.max(0, Math.min(255, a * opacity / 100)); }
 
     @Override
     protected void onDraw(Canvas c) {
+        if (editor != null) {                            // also in AUTO after a gamepad was used
+            editor.draw(c);
+            return;
+        }
         if (hidden()) return;
         long t = SystemClock.uptimeMillis();
         animating = false;
@@ -2902,7 +3480,7 @@ public class FpsPad extends View {
             drawGhost(c, t);
             drawSticks(c);
         }
-        for (Btn b : all) if (b.act != A_NONE) drawButton(c, b, t);
+        for (Btn b : all) if (b.act != A_NONE && !b.off) drawButton(c, b, t);
         if (mode == MODE_PLAY) {
             if (drawerOpen) {
                 drawDrawer(c);
@@ -2929,9 +3507,12 @@ public class FpsPad extends View {
             case A_RCLICK: lit = rclickArmed; break;
             case A_TAG: lit = true; break;
             case A_ROSE: lit = b.fingers > 0 || roseWaitKey == b.key; break;
+            case A_CELL: lit = b.fingers > 0 || (b.key == CL_SCORE && scoreLatched); break;
             default: lit = b.fingers > 0; break;
         }
-        if ((b == hYes || b == hNo) && bit(cw, 10)) pulse = true;     // a question waits for an answer
+        // a question waits for an answer (by the control, not the key: the play YES and NO send the same keys)
+        Btn o = b.src != null ? b.src : b;
+        if ((o == hYes || o == hNo) && bit(cw, 10)) pulse = true;
         int k = dim ? 45 : 100;
         fill.setColor(lit ? Color.argb(alpha(140 * k / 100), 200, 160, 64) : Color.argb(alpha(70 * k / 100), 20, 20, 20));
         c.drawCircle(b.x, b.y, b.r, fill);
@@ -2964,6 +3545,17 @@ public class FpsPad extends View {
         }
     }
 
+    /** A control in the editor's preview, drawn like an unlit control at no less than full opacity; k: percent of
+     *  that (45 dimmed, 35 hidden). */
+    void drawPreviewButton(Canvas c, float x, float y, float r, String label, int k) {
+        int o = Math.max(100, settings.opacity);
+        fill.setColor(Color.argb(alphaAt(70 * k / 100, o), 20, 20, 20));
+        c.drawCircle(x, y, r, fill);
+        ring.setColor(Color.argb(alphaAt(160 * k / 100, o), 200, 160, 64));
+        c.drawCircle(x, y, r, ring);
+        labelText(c, label, x, y, r, alphaAt(230 * k / 100, o));
+    }
+
     /** RELOAD's ring pulses when the magazine is empty or down to a quarter of the most seen in this slot. */
     private boolean lowAmmo() {
         int r = rounds();
@@ -2984,6 +3576,11 @@ public class FpsPad extends View {
     }
 
     private void drawLabel(Canvas c, String s, float x, float y, float r, int k) {
+        labelText(c, s, x, y, r, alpha(230 * k / 100));
+    }
+
+    /** A label inside a disc of radius r, shrunk to fit; a: its alpha. */
+    private void labelText(Canvas c, String s, float x, float y, float r, int a) {
         float size = Math.min(0.034f * h, r * 0.55f);
         text.setTextSize(size);
         float width = text.measureText(s);
@@ -2991,7 +3588,7 @@ public class FpsPad extends View {
             size *= r * 1.7f / width;
             text.setTextSize(size);
         }
-        text.setColor(Color.argb(alpha(230 * k / 100), 255, 230, 160));
+        text.setColor(Color.argb(a, 255, 230, 160));
         c.drawText(s, x, y + size * 0.35f, text);
     }
 
@@ -3078,12 +3675,15 @@ public class FpsPad extends View {
         fill.setColor(Color.argb(alpha(45), 200, 160, 64));
         c.drawCircle(x, y, r * 0.4f, fill);
         if (sm == SM_JET || sm == SM_HELI) {
-            drawSmall(c, sm == SM_JET ? "THR+" : "UP", x, y - r - m, r, 150);
-            drawSmall(c, sm == SM_JET ? "THR-" : "DOWN", x, y + r + m, r, 150);
+            if (!pedalMode) {                            // with pedals THR+ / THR- (UP / DOWN) are buttons
+                drawSmall(c, sm == SM_JET ? "THR+" : "UP", x, y - r - m, r, 150);
+                drawSmall(c, sm == SM_JET ? "THR-" : "DOWN", x, y + r + m, r, 150);
+            }
             drawSmall(c, "YAW", x - r - 1.6f * m, y, r, 150);
             drawSmall(c, "YAW", x + r + 1.6f * m, y, r, 150);
         } else {
-            drawSmall(c, sm == SM_GLIDE ? "GLIDE" : sm == SM_CLIMB ? "CLIMB" : sm == SM_DRIVE ? "DRIVE" : "MOVE",
+            String drive = pedalMode ? "STEER" : "DRIVE";
+            drawSmall(c, sm == SM_GLIDE ? "GLIDE" : sm == SM_CLIMB ? "CLIMB" : sm == SM_DRIVE ? drive : "MOVE",
                     x, y, r * 0.75f, 150);
         }
     }
@@ -3136,7 +3736,7 @@ public class FpsPad extends View {
         float r = 0.05f * h, hit = r * 1.3f;
         for (int s = 1; s <= 8; s++) {
             if (!bit(cw, s)) continue;
-            float x = PETAL_X[s] * w, y = PETAL_Y[s] * h;
+            float x = petalX(s), y = petalY(s);
             float dx = f.x - x, dy = f.y - y;
             boolean over = dx * dx + dy * dy <= hit * hit;
             fill.setColor(over ? Color.argb(alpha(160), 200, 160, 64) : Color.argb(alpha(110), 20, 20, 20));
@@ -3151,7 +3751,7 @@ public class FpsPad extends View {
     private void drawChips(Canvas c) {
         Track f = chipsTrack;
         int own = seat();
-        float r = 0.045f * h, hit = r * 1.3f, y = 0.065f * h;
+        float r = 0.045f * h, hit = r * 1.3f, y = chipY();
         for (int i = 0; i < 8; i++) {
             if (!bit(sw, i)) continue;
             float x = chipX(i);
