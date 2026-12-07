@@ -1,13 +1,10 @@
 package io.github.sami16kazah.openbf2;
 
-import android.os.Build;
-
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * The launcher's graphics quality: BF2's Low / Medium / High video presets, with texture detail to match.
@@ -22,8 +19,7 @@ import java.util.Locale;
  */
 final class Graphics {
     static final String[] NAMES = {"Low", "Medium", "High"};
-    // Keep the existing default for other phones. The A32 4G's Mali-G52 has less GPU headroom than the
-    // Galaxy A25 used during development, so use Low only when this app has no saved user choice yet.
+    // Medium balances detail and memory use; don't silently lower the player's visual quality by device model.
     static final int DEFAULT = 1;
 
     private static final String[] ROWS = {"TerrainQuality", "GeometryQuality", "LightingQuality",
@@ -40,24 +36,13 @@ final class Graphics {
 
     private static File marker(File game) { return new File(game, ".graphics"); }
 
-    /**
-     * Read the player's saved selection. On an untouched Galaxy A32 4G install, start at Low to reduce
-     * shader/detail work and texture memory pressure; a saved setting always takes precedence.
-     */
     static int current(File game) {
         try (FileInputStream in = new FileInputStream(marker(game))) {
             int c = in.read() - '0';
             if (c >= 0 && c < NAMES.length) return c;
         } catch (Exception ignored) {
         }
-        return isGalaxyA32FourG() ? 0 : DEFAULT;
-    }
-
-    /** Galaxy A32 4G variants are SM-A325F/M/N; don't apply this profile to the distinct 5G A326 model. */
-    private static boolean isGalaxyA32FourG() {
-        return "samsung".equalsIgnoreCase(Build.MANUFACTURER)
-                && Build.MODEL != null
-                && Build.MODEL.toUpperCase(Locale.ROOT).startsWith("SM-A325");
+        return DEFAULT;
     }
 
     static void set(File game, int preset) {
