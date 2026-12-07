@@ -1,1 +1,39 @@
+name: Build OpenBF2 APK
 
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch: # يتيح لك تشغيل البناء يدوياً في أي وقت للتجربة
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. سحب الكود والمكتبات الفرعية (Submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: 2. تطبيق الباتش وبناء الـ APK عبر Docker
+        run: |
+          git -C engine apply ../patches/0001-gles-native-device.patch
+          chmod +x tools/build_apk.sh
+          ./tools/build_apk.sh
+
+      - name: 3. رفع ملف OpenBF2.apk إلى صفحة الإصدارات
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: out/android/OpenBF2.apk
+          generate_release_notes: true
+
+      - name: حفظ نسخة احتياطية من الـ APK في Actions (Artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenBF2-APK
+          path: out/android/OpenBF2.apk
