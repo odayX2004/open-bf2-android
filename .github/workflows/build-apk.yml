@@ -1,0 +1,38 @@
+name: Build OpenBF2 APK
+
+on: [workflow_dispatch, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Cache signing key and gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            out/android/dotandroid
+            out/android/gradle-home
+          key: openbf2-android-${{ runner.os }}
+
+      - name: Apply patch and build APK
+        run: |
+          if git -C engine apply --check ../patches/0001-gles-native-device.patch 2>/dev/null; then
+            git -C engine apply ../patches/0001-gles-native-device.patch
+          fi
+          chmod +x tools/build_apk.sh
+          ./tools/build_apk.sh
+
+      - name: Upload OpenBF2 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenBF2-APK
+          path: out/android/OpenBF2.apk
