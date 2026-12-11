@@ -15,17 +15,32 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Cache deps, native libs, keystore, and gradle
+      - name: Cache signing keystore
+        uses: actions/cache@v4
+        with:
+          path: out/android/dotandroid
+          key: openbf2-signing-key-v1
+
+      - name: Restore signing keystore from Secret if configured
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p out/android/dotandroid
+            echo "$KEYSTORE_B64" | base64 -d > out/android/dotandroid/debug.keystore
+            chmod 644 out/android/dotandroid/debug.keystore
+          fi
+
+      - name: Cache deps, native libs, and gradle
         uses: actions/cache@v4
         with:
           path: |
             deps
             out/android/prefix
             out/android/nativefx
-            out/android/dotandroid
             out/android/gradle-home
-          key: openbf2-android-v1-${{ hashFiles('tools/fetch_deps.sh', 'tools/build_android_deps.sh') }}
-          restore-keys: openbf2-android-v1-
+          key: openbf2-deps-v1-${{ hashFiles('tools/fetch_deps.sh', 'tools/build_android_deps.sh') }}
+          restore-keys: openbf2-deps-v1-
 
       - name: Apply patch and build APK
         run: |
