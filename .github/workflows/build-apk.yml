@@ -15,20 +15,24 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Cache signing key and gradle
+      - name: Cache deps, native libs, keystore, and gradle
         uses: actions/cache@v4
         with:
           path: |
+            deps
+            out/android/prefix
+            out/android/nativefx
             out/android/dotandroid
             out/android/gradle-home
-          key: openbf2-android-${{ runner.os }}
+          key: openbf2-android-v1-${{ hashFiles('tools/fetch_deps.sh', 'tools/build_android_deps.sh') }}
+          restore-keys: openbf2-android-v1-
 
       - name: Apply patch and build APK
         run: |
           if git -C engine apply --check ../patches/0001-gles-native-device.patch 2>/dev/null; then
             git -C engine apply ../patches/0001-gles-native-device.patch
           fi
-          chmod +x tools/build_apk.sh
+          chmod +x tools/*.sh
           ./tools/build_apk.sh
 
       - name: Upload OpenBF2 APK
