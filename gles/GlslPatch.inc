@@ -8,8 +8,8 @@
 //    flagged in bf2_bgra (D3DDECLTYPE_D3DCOLOR, bytes B,G,R,A) are read with red and blue swapped.
 //    Below vs_3_0 the colour outputs are saturated, as D3D9 clamps oD0/oD1. gl_Position is invariant.
 //    gl_PointSize is written (OpenGL ES leaves the size of a point undefined otherwise; D3D9's is 1).
-//  - fragment: high float precision (Mali's mediump is 16-bit), the fog variant and D3DRS_ALPHATEST* as a
-//    discard on the 8-bit colour-0 alpha (bf2_alpha = {func, ref}), as the Metal version does.
+//  - fragment: mediump float calculations; texture coordinates, depth inputs, integers and samplers stay highp.
+//    The fog variant and D3DRS_ALPHATEST* become a discard on the 8-bit colour-0 alpha (bf2_alpha = {func, ref}).
 //  - both: every temporary register starts at zero, and vertex outputs too. GLSL ES leaves a global
 //    without an initialiser undefined when main starts (GLSL ES 3.00, 4.3) and MojoShader declares all
 //    temporaries that way (`vec4 vs_r0;`); BF2's hand-written vertex programs write registers and
@@ -20,21 +20,37 @@
 //    samplers at GLSL ES's default lowp, which on Mali returns 16-bit texels: float textures (the
 //    shadow-map depths, the glow targets) lost their precision there.
 namespace glslpatch {
+// The position of the fragment/vertex default float precision declaration.
+inline std::size_t floatPrecision(const std::string& s) {
+    for (const char* precision : {"precision highp float;", "precision mediump float;", "precision lowp float;"}) {
+        const std::size_t at = s.find(precision);
+        if (at != std::string::npos) return at;
+    }
+    return std::string::npos;
+}
 // Every int and sampler type at high precision (see above), inserted after the float precision line.
 inline void highPrecision(std::string& s) {
     for (std::size_t at = s.find("precision mediump int;"); at != std::string::npos; at = s.find("precision mediump int;", at))
         s.replace(at, std::strlen("precision mediump int;"), "precision highp int;");
-    const std::size_t prec = s.find("precision highp float;");
+    const std::size_t prec = floatPrecision(s);
     if (prec == std::string::npos) return;
-    s.insert(prec + std::strlen("precision highp float;"),
+    const std::size_t end = s.find(';', prec);
+    if (end == std::string::npos) return;
+    s.insert(end + 1,
              "\nprecision highp int;\nprecision highp sampler2D;\nprecision highp samplerCube;\nprecision highp sampler3D;");
+}
+inline void mediumpColorVaryings(std::string& s) {
+    for (const char* declaration : {"highp vec4 io_10_", "highp float io_11_"}) {
+        for (std::size_t at = s.find(declaration); at != std::string::npos; at = s.find(declaration, at + 1))
+            s.replace(at, std::strlen(declaration), std::string("mediump") + (declaration + std::strlen("highp")));
+    }
 }
 // `vec4 vs_r0;` -> `vec4 vs_r0 = vec4(0.0);` for every register declared before main (vs_/ps_ names).
 inline void zeroTemporaries(std::string& s) {
     const std::size_t end = s.find("void main()");
     if (end == std::string::npos) return;
-    static const char* const kinds[][2] = {{"vec4 ", "vec4(0.0)"}, {"ivec4 ", "ivec4(0)"}, {"bvec4 ", "bvec4(false)"},
-                                           {"float ", "0.0"}, {"int ", "0"}};
+    static const char* const kinds[][2] = {{"highp vec4 ", "vec4(0.0)"}, {"vec4 ", "vec4(0.0)"}, {"ivec4 ", "ivec4(0)"},
+                                           {"bvec4 ", "bvec4(false)"}, {"float ", "0.0"}, {"int ", "0"}};
     std::string head;
     std::size_t at = 0;
     while (at < end) {
@@ -55,14 +71,23 @@ inline void zeroTemporaries(std::string& s) {
     }
     s = head + s.substr(end);
 }
+inline void highPrecisionTexcoords(std::string& s) {
+    for (unsigned n = 0; n < 8; ++n) {
+        const std::string declaration = "vec4 ps_t" + std::to_string(n) + ";";
+        const std::size_t at = s.find(declaration);
+        if (at != std::string::npos) s.replace(at, declaration.size(), "highp " + declaration);
+    }
+}
 // Statements setting every `out highp vec4 io_N_M` of a vertex program to zero (see above).
 inline std::string zeroOutputs(const std::string& s) {
     std::string code;
-    const std::string decl = "out highp vec4 io_";
-    for (std::size_t at = s.find(decl); at != std::string::npos; at = s.find(decl, at + 1)) {
-        const std::size_t name = at + decl.size() - 3, semi = s.find(';', at);
-        if (semi == std::string::npos) break;
-        code += "\t" + s.substr(name, semi - name) + " = vec4(0.0);\n";
+    for (const char* qualifier : {"out highp vec4 io_", "out mediump vec4 io_"}) {
+        const std::string decl = qualifier;
+        for (std::size_t at = s.find(decl); at != std::string::npos; at = s.find(decl, at + 1)) {
+            const std::size_t name = at + decl.size() - 3, semi = s.find(';', at);
+            if (semi == std::string::npos) break;
+            code += "\t" + s.substr(name, semi - name) + " = vec4(0.0);\n";
+        }
     }
     return code;
 }
@@ -204,6 +229,7 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
         }
         std::string fogTail;
         if (!fogVarying(s, fogTail, error)) return false;
+        mediumpColorVaryings(s);
         addressLoads(s);
         if (!mainBody(s, open, close)) { error = "no main"; return false; }
         std::string tail = fogTail +
@@ -225,10 +251,11 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
         return true;
     }
     // fragment
-    for (const char* from : {"precision mediump float;", "precision lowp float;"}) {
+    for (const char* from : {"precision highp float;", "precision lowp float;"}) {
         const std::size_t p = s.find(from);
-        if (p != std::string::npos) s.replace(p, std::strlen(from), "precision highp float;");
+        if (p != std::string::npos) s.replace(p, std::strlen(from), "precision mediump float;");
     }
+    mediumpColorVaryings(s);
     // ps_1_1-1_3: MojoShader copies TEXCOORDn into ps_tN with a global initialiser and never declares the
     // input; GLSL ES wants it declared and the copy made in main.
     std::string texCopies;
@@ -258,9 +285,10 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
         // ps_1_4 reads t registers (texcrd/texld sources) without declaring them: the inputs, read-only.
         if (s.find(t) != std::string::npos && s.find(alias) == std::string::npos) {
             const bool input = s.find("in highp vec4 " + io + ";") != std::string::npos;
-            const std::size_t prec = s.find("precision highp float;");
+            const std::size_t prec = floatPrecision(s);
             if (prec == std::string::npos) { error = "no fragment precision line"; return false; }
-            s.insert(prec + std::strlen("precision highp float;"),
+            const std::size_t end = s.find(';', prec);
+            s.insert(end + 1,
                      "\n" + (input ? std::string() : "in highp vec4 " + io + ";\n") + alias.substr(0, alias.size() - 1));
         }
     }
@@ -271,14 +299,14 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
         flatReported = true; // GLSL ES 3.0 needs matching interpolation on both stages: drawn smooth
         std::fprintf(stderr, "[GLES] D3DSHADE_FLAT drawn with smooth colours\n");
     }
-    std::string extra = "\nuniform highp vec4 bf2_alpha;\nuniform highp vec4 bf2_factor;\nuniform highp vec4 bf2_fog[2];";
+    std::string extra = "\nuniform mediump vec4 bf2_alpha;\nuniform mediump vec4 bf2_factor;\nuniform mediump vec4 bf2_fog[2];";
     std::string code;
     const bool color = declared(s, "_gl_FragData_0");
     const unsigned fog = variant ? variant->fog : 0;
     if (fog && color) {
         std::string factor = "0.0";
         if (fog == 1) {
-            if (!declared(s, "io_11_0")) extra += "\nin highp float io_11_0;";
+            if (!declared(s, "io_11_0")) extra += "\nin mediump float io_11_0;";
             factor = "io_11_0";
         } else if (fog == 3) {
             factor = "(bf2_fog[1].x == 3.0 ? (bf2_fog[1].y - gl_FragCoord.z) * bf2_fog[1].z : "
@@ -297,9 +325,11 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
                 "\t\tif (!bf2_pass) discard; } }\n";
     if (!mainBody(s, open, close)) { error = "no main"; return false; }
     s.insert(close, code);
-    const std::size_t prec = s.find("precision highp float;");
+    const std::size_t prec = floatPrecision(s);
     if (prec == std::string::npos) { error = "no fragment precision line"; return false; }
-    s.insert(prec + std::strlen("precision highp float;"), extra);
+    const std::size_t end = s.find(';', prec);
+    s.insert(end + 1, extra);
+    highPrecisionTexcoords(s);
     zeroTemporaries(s);
     highPrecision(s);
     out = s;
