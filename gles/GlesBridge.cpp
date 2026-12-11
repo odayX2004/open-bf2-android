@@ -401,6 +401,7 @@ struct Linked {
     GLint fixup = -1, bgra = -1, alpha = -1, factor = -1, fog = -1;
 };
 using FboKey = std::tuple<GLuint, unsigned, unsigned, GLuint, unsigned, unsigned>;
+static constexpr GLuint kUnknownTexture = ~GLuint(0);
 struct Frame {
     SDL_Window* window = nullptr;
     SDL_GLContext context = nullptr;
@@ -414,11 +415,103 @@ struct Frame {
     std::map<std::string, GLuint> samplers;
     Occlusion* counting = nullptr;
     unsigned long frames = 0;
+    GLuint currentProgram = 0;
+    bool programKnown = false;
+    GLenum activeTexture = 0;
+    std::vector<GLuint> textureBindings = std::vector<GLuint>(32u * 3u, kUnknownTexture);
+    bool blendKnown = false, blendEnabled = false, blendFuncKnown = false, blendEquationKnown = false, blendColorKnown = false;
+    GLenum blendSrcRGB = 0, blendDstRGB = 0, blendSrcAlpha = 0, blendDstAlpha = 0;
+    GLenum blendEquationRGB = 0, blendEquationAlpha = 0;
+    GLfloat blendColor[4] = {};
+    bool depthTestKnown = false, depthTestEnabled = false, depthFuncKnown = false, depthMaskKnown = false;
+    GLenum depthFunction = 0;
+    GLboolean depthMask = GL_FALSE;
     // event-query fences (submitFence), oldest first; ids at or below fenceDone have signalled
     std::deque<std::pair<std::uint64_t, GLsync>> fences;
     std::uint64_t fenceSerial = 0, fenceDone = 0;
 };
 static Frame* gFrame = nullptr; // the one device frame; textures and programs carry no frame pointer
+static void invalidateGlState(Frame* f)
+{
+    if (!f) return;
+    f->programKnown = false;
+    f->activeTexture = 0;
+    std::fill(f->textureBindings.begin(), f->textureBindings.end(), kUnknownTexture);
+    f->blendKnown = f->blendFuncKnown = f->blendEquationKnown = f->blendColorKnown = false;
+    f->depthTestKnown = f->depthFuncKnown = f->depthMaskKnown = false;
+}
+static void useProgram(Frame* f, GLuint program)
+{
+    if (f && f->programKnown && f->currentProgram == program) return;
+    glUseProgram(program);
+    if (f) { f->currentProgram = program; f->programKnown = true; }
+}
+static void activeTexture(Frame* f, GLenum unit)
+{
+    if (f && f->activeTexture == unit) return;
+    glActiveTexture(unit);
+    if (f) f->activeTexture = unit;
+}
+static unsigned textureTargetIndex(GLenum target)
+{
+    return target == GL_TEXTURE_2D ? 0u : target == GL_TEXTURE_CUBE_MAP ? 1u : target == GL_TEXTURE_3D ? 2u : 3u;
+}
+static void bindTexture(Frame* f, GLenum target, GLuint id)
+{
+    if (f && !f->activeTexture) activeTexture(f, GL_TEXTURE0);
+    const unsigned targetIndex = textureTargetIndex(target);
+    const std::size_t unit = f && f->activeTexture >= GL_TEXTURE0 ? std::size_t(f->activeTexture - GL_TEXTURE0) : 32u;
+    const std::size_t at = unit * 3u + targetIndex;
+    if (f && targetIndex < 3u && at < f->textureBindings.size() && f->textureBindings[at] == id) return;
+    glBindTexture(target, id);
+    if (f && targetIndex < 3u && at < f->textureBindings.size()) f->textureBindings[at] = id;
+}
+static void blendEnabled(Frame* f, bool enabled)
+{
+    if (f && f->blendKnown && f->blendEnabled == enabled) return;
+    if (enabled) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+    if (f) { f->blendEnabled = enabled; f->blendKnown = true; }
+}
+static void blendFunction(Frame* f, GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum dstAlpha)
+{
+    if (f && f->blendFuncKnown && f->blendSrcRGB == srcRGB && f->blendDstRGB == dstRGB &&
+        f->blendSrcAlpha == srcAlpha && f->blendDstAlpha == dstAlpha) return;
+    glBlendFuncSeparate(srcRGB, dstRGB, srcAlpha, dstAlpha);
+    if (f) {
+        f->blendSrcRGB = srcRGB; f->blendDstRGB = dstRGB;
+        f->blendSrcAlpha = srcAlpha; f->blendDstAlpha = dstAlpha; f->blendFuncKnown = true;
+    }
+}
+static void blendEquation(Frame* f, GLenum rgb, GLenum alpha)
+{
+    if (f && f->blendEquationKnown && f->blendEquationRGB == rgb && f->blendEquationAlpha == alpha) return;
+    glBlendEquationSeparate(rgb, alpha);
+    if (f) { f->blendEquationRGB = rgb; f->blendEquationAlpha = alpha; f->blendEquationKnown = true; }
+}
+static void blendColor(Frame* f, const GLfloat color[4])
+{
+    if (f && f->blendColorKnown && std::equal(color, color + 4, f->blendColor)) return;
+    glBlendColor(color[0], color[1], color[2], color[3]);
+    if (f) { std::copy(color, color + 4, f->blendColor); f->blendColorKnown = true; }
+}
+static void depthTestEnabled(Frame* f, bool enabled)
+{
+    if (f && f->depthTestKnown && f->depthTestEnabled == enabled) return;
+    if (enabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+    if (f) { f->depthTestEnabled = enabled; f->depthTestKnown = true; }
+}
+static void depthFunction(Frame* f, GLenum function)
+{
+    if (f && f->depthFuncKnown && f->depthFunction == function) return;
+    glDepthFunc(function);
+    if (f) { f->depthFunction = function; f->depthFuncKnown = true; }
+}
+static void depthWrite(Frame* f, GLboolean enabled)
+{
+    if (f && f->depthMaskKnown && f->depthMask == enabled) return;
+    glDepthMask(enabled);
+    if (f) { f->depthMask = enabled; f->depthMaskKnown = true; }
+}
 
 // ------------------------------------------------------------------------------------------ adapter
 Adapter* createAdapter() { return new Adapter; }
@@ -468,6 +561,7 @@ static GLuint framebuffer(Frame* f, const Texture* color, unsigned cl, unsigned 
 static void forgetTexture(Frame* f, GLuint id)
 {
     if (!f || !id) return;
+    for (GLuint& bound : f->textureBindings) if (bound == id) bound = 0;
     for (auto it = f->fbos.begin(); it != f->fbos.end();) {
         if (std::get<0>(it->first) == id || std::get<3>(it->first) == id) {
             glDeleteFramebuffers(1, &it->second);
@@ -481,7 +575,7 @@ static void makeTexture(Texture& t)
 {
     glReport("the calls before a texture's storage");
     glGenTextures(1, &t.id);
-    glBindTexture(t.target, t.id);
+    bindTexture(gFrame, t.target, t.id);
     if (t.target == GL_TEXTURE_3D)
         glTexStorage3D(t.target, GLsizei(t.levels), t.gl.internal, GLsizei(t.width), GLsizei(t.height), GLsizei(t.depth));
     else glTexStorage2D(t.target, GLsizei(t.levels), t.gl.internal, GLsizei(t.width), GLsizei(t.height));
@@ -557,7 +651,7 @@ static GLuint unboundTexture(GLenum target)
 {
     GLuint id = 0;
     glGenTextures(1, &id);
-    glBindTexture(target, id);
+    bindTexture(gFrame, target, id);
     const unsigned char black[4] = {0, 0, 0, 255};
     if (target == GL_TEXTURE_CUBE_MAP)
         for (unsigned i = 0; i < 6; ++i) glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, black);
@@ -578,6 +672,7 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
             reinterpret_cast<const char*>(glGetString(GL_VERSION)));
     auto* f = new Frame;
     gFrame = f;
+    invalidateGlState(f);
     f->window = window; f->context = context; f->width = width; f->height = height; f->vsync = vsync; f->depthBuffer = depth;
     glGenVertexArrays(1, &f->vao);
     glBindVertexArray(f->vao);
@@ -629,6 +724,7 @@ bool reset(Frame* f, unsigned width, unsigned height, bool vsync, bool depth, un
     f->width = width; f->height = height; f->vsync = vsync; f->depthBuffer = depth;
     SDL_GL_SetSwapInterval(vsync ? 1 : 0);
     backTargets(f);
+    invalidateGlState(f);
     return true;
 }
 unsigned availableTextureMemory(Frame*) { return 1024u * 1024u * 1024u; }
@@ -637,7 +733,7 @@ bool resized(Frame*) { return false; }
 bool healthy(Frame*) { return true; }
 bool renderable(Frame*) { return true; }
 
-static void clearBound(unsigned flags, std::uint32_t color, float z, unsigned stencil)
+static void clearBound(Frame* f, unsigned flags, std::uint32_t color, float z, unsigned stencil)
 {
     GLbitfield bits = 0;
     if (flags & 1) {
@@ -645,7 +741,7 @@ static void clearBound(unsigned flags, std::uint32_t color, float z, unsigned st
         glClearColor(((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f, (color & 255) / 255.0f, (color >> 24) / 255.0f);
         bits |= GL_COLOR_BUFFER_BIT;
     }
-    if (flags & 2) { glDepthMask(GL_TRUE); glClearDepthf(z); bits |= GL_DEPTH_BUFFER_BIT; }
+    if (flags & 2) { depthWrite(f, GL_TRUE); glClearDepthf(z); bits |= GL_DEPTH_BUFFER_BIT; }
     if (flags & 4) { glStencilMask(0xff); glClearStencil(GLint(stencil)); bits |= GL_STENCIL_BUFFER_BIT; }
     if (bits) glClear(bits);
 }
@@ -654,7 +750,7 @@ bool clear(Frame* f, unsigned flags, std::uint32_t color, float depth, unsigned 
     if (!f->depthBuffer) flags &= 1u;
     framebuffer(f, &f->color, 0, 0, f->depthBuffer ? &f->depthTex : nullptr, 0, 0);
     glDisable(GL_SCISSOR_TEST);
-    clearBound(flags, color, depth, stencil);
+    clearBound(f, flags, color, depth, stencil);
     return true;
 }
 bool clearTargets(Frame* f, Texture* color, unsigned cl, unsigned cs, Texture* depth, unsigned dl, unsigned ds, unsigned flags,
@@ -667,13 +763,13 @@ bool clearTargets(Frame* f, Texture* color, unsigned cl, unsigned cs, Texture* d
     framebuffer(f, color, cl, cs, depth, dl, ds);
     if (!count) {
         glDisable(GL_SCISSOR_TEST);
-        clearBound(flags, colorValue, z, stencil);
+        clearBound(f, flags, colorValue, z, stencil);
         return true;
     }
     glEnable(GL_SCISSOR_TEST);
     for (std::size_t i = 0; i < count; ++i) {
         glScissor(GLint(rects[i].x), GLint(rects[i].y), GLsizei(rects[i].width), GLsizei(rects[i].height));
-        clearBound(flags, colorValue, z, stencil);
+        clearBound(f, flags, colorValue, z, stencil);
     }
     return true;
 }
@@ -714,7 +810,7 @@ static GLenum faceTarget(const Texture* t, unsigned slice)
 static void uploadRect(Texture* t, unsigned level, unsigned slice, unsigned x, unsigned y, unsigned w, unsigned h, unsigned d,
                        const unsigned char* bytes, unsigned pitch, unsigned image)
 {
-    glBindTexture(t->target, t->id);
+    bindTexture(gFrame, t->target, t->id);
     std::vector<unsigned char> rows;
     for (unsigned k = 0; k < d; ++k) {
         const unsigned char* src = bytes + std::size_t(k) * image;
@@ -813,7 +909,7 @@ bool copyTextureRegion(Frame* f, Texture* s, unsigned sl, unsigned ss, unsigned 
     glBindFramebuffer(GL_FRAMEBUFFER, f->readFbo);
     attach(GL_COLOR_ATTACHMENT0, s, sl, ss);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
-    glBindTexture(d->target, d->id);
+    bindTexture(f, d->target, d->id);
     if (d->target == GL_TEXTURE_3D)
         glCopyTexSubImage3D(d->target, GLint(dl), GLint(dx), GLint(dy), GLint(ds), GLint(x), GLint(y), GLsizei(width), GLsizei(height));
     else glCopyTexSubImage2D(faceTarget(d, ds), GLint(dl), GLint(dx), GLint(dy), GLint(x), GLint(y), GLsizei(width), GLsizei(height));
@@ -1089,6 +1185,7 @@ void destroyProgram(Program* p)
     if (gFrame)
         for (auto it = gFrame->programs.begin(); it != gFrame->programs.end();) {
             if (it->first.first == p || it->first.second == p) {
+                if (gFrame->programKnown && gFrame->currentProgram == it->second.program) gFrame->programKnown = false;
                 if (it->second.program) glDeleteProgram(it->second.program);
                 it = gFrame->programs.erase(it);
             } else ++it;
@@ -1132,7 +1229,7 @@ static const Linked* link(Frame* f, const Program* vs, const Program* fs, std::s
     l.vf = loc("vs_uniforms_vec4"); l.vi = loc("vs_uniforms_ivec4"); l.vb = loc("vs_uniforms_bool");
     l.pf = loc("ps_uniforms_vec4"); l.pi = loc("ps_uniforms_ivec4"); l.pb = loc("ps_uniforms_bool");
     l.fixup = loc("bf2_fixup"); l.bgra = loc("bf2_bgra"); l.alpha = loc("bf2_alpha"); l.factor = loc("bf2_factor"); l.fog = loc("bf2_fog");
-    glUseProgram(l.program);
+    useProgram(f, l.program);
     // MojoShader's VPOS reads gl_FragCoord.y * vposFlip.x + vposFlip.y: rows are stored top first already.
     if (const GLint vp = loc("vposFlip"); vp >= 0) glUniform2f(vp, 1.0f, 0.0f);
     for (const auto& s : vs->desc.samplers) {
@@ -1167,8 +1264,8 @@ static void constants(const Program* p, GLint f, GLint i, GLint b, const std::ve
 static GLuint sampler(Frame* f, const SamplerMapping& m, bool mipmapped)
 {
     char key[192];
-    std::snprintf(key, sizeof(key), "%u,%u,%u,%u,%u,%u,%u,%g,%u,%d", m.address[0], m.address[1], m.address[2], m.minFilter, m.magFilter,
-                  m.mipFilter, m.anisotropy, double(m.minLod), m.border, int(mipmapped));
+    std::snprintf(key, sizeof(key), "%u,%u,%u,%u,%u,%u,%g,%u,%d", m.address[0], m.address[1], m.address[2], m.minFilter, m.magFilter,
+                  m.mipFilter, double(m.minLod), m.border, int(mipmapped));
     auto it = f->samplers.find(key);
     if (it != f->samplers.end()) return it->second;
     GLuint s = 0;
@@ -1179,16 +1276,12 @@ static GLuint sampler(Frame* f, const SamplerMapping& m, bool mipmapped)
     glSamplerParameteri(s, GL_TEXTURE_MAG_FILTER, GLint(m.magFilter));
     GLenum minf = m.minFilter;
     if (mipmapped && m.mipFilter == 1) minf = m.minFilter == GL_NEAREST ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST;
-    if (mipmapped && m.mipFilter == 2) minf = m.minFilter == GL_NEAREST ? GL_NEAREST_MIPMAP_LINEAR : GL_LINEAR_MIPMAP_LINEAR;
+    if (mipmapped && m.mipFilter == 2) minf = m.minFilter == GL_NEAREST ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST;
     glSamplerParameteri(s, GL_TEXTURE_MIN_FILTER, GLint(minf));
     glSamplerParameterf(s, GL_TEXTURE_MIN_LOD, m.minLod);
     const float border[4] = {((m.border >> 16) & 255) / 255.0f, ((m.border >> 8) & 255) / 255.0f, (m.border & 255) / 255.0f,
                              (m.border >> 24) / 255.0f};
     glSamplerParameterfv(s, GL_TEXTURE_BORDER_COLOR, border);
-    if (m.anisotropy > 1) {
-        glSamplerParameterf(s, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY_EXT */, float(m.anisotropy));
-        glGetError(); // an extension: ignored where missing
-    }
     f->samplers[key] = s;
     return s;
 }
@@ -1201,11 +1294,11 @@ static void bindTextures(Frame* f, const DrawCall& c, const Program* p)
         const Texture* t = c.textures[index];
         const GLenum target = s.kind == 1 ? GL_TEXTURE_CUBE_MAP : s.kind == 2 ? GL_TEXTURE_3D : GL_TEXTURE_2D;
         const bool fits = t && t->target == target;
-        glActiveTexture(GL_TEXTURE0 + unit);
-        glBindTexture(target, fits ? t->id : f->unbound[s.kind == 1 ? 1 : s.kind == 2 ? 2 : 0]);
+        activeTexture(f, GL_TEXTURE0 + unit);
+        bindTexture(f, target, fits ? t->id : f->unbound[s.kind == 1 ? 1 : s.kind == 2 ? 2 : 0]);
         glBindSampler(unit, sampler(f, c.state.sampler[index], fits && t->levels > 1));
     }
-    glActiveTexture(GL_TEXTURE0);
+    activeTexture(f, GL_TEXTURE0);
 }
 static bool attribute(unsigned type, GLint& size, GLenum& gltype, GLboolean& normalized)
 {
@@ -1308,16 +1401,16 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
     glScissor(GLint(c.scissor[0]), GLint(c.scissor[1]), GLsizei(c.scissor[2]), GLsizei(c.scissor[3]));
     glColorMask((s.colorMask & 8) != 0, (s.colorMask & 4) != 0, (s.colorMask & 2) != 0, (s.colorMask & 1) != 0);
     if (s.blend) {
-        glEnable(GL_BLEND);
-        glBlendFuncSeparate(s.srcRGB, s.dstRGB, s.srcAlpha, s.dstAlpha);
-        glBlendEquationSeparate(s.blendRGB, s.blendAlpha);
-        glBlendColor(s.blendColor[0], s.blendColor[1], s.blendColor[2], s.blendColor[3]);
-    } else glDisable(GL_BLEND);
+        blendEnabled(f, true);
+        blendFunction(f, s.srcRGB, s.dstRGB, s.srcAlpha, s.dstAlpha);
+        blendEquation(f, s.blendRGB, s.blendAlpha);
+        blendColor(f, s.blendColor);
+    } else blendEnabled(f, false);
     if (c.depth) {
-        glEnable(GL_DEPTH_TEST);
-        glDepthFunc(s.depthCompare);
-        glDepthMask(s.depthWrite ? GL_TRUE : GL_FALSE);
-    } else glDisable(GL_DEPTH_TEST);
+        depthTestEnabled(f, true);
+        depthFunction(f, s.depthCompare);
+        depthWrite(f, s.depthWrite ? GL_TRUE : GL_FALSE);
+    } else depthTestEnabled(f, false);
     if (s.stencil && c.depth && c.depth->gl.stencil) {
         glEnable(GL_STENCIL_TEST);
         // after the y flip D3D's clockwise front faces are OpenGL's counter-clockwise front faces
@@ -1335,7 +1428,7 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
         glPolygonOffset(s.slopeBias, s.depthBias * c.depthBiasUnits);
     } else glDisable(GL_POLYGON_OFFSET_FILL);
 
-    glUseProgram(l->program);
+    useProgram(f, l->program);
     constants(c.vertex, l->vf, l->vi, l->vb, c.vertexConstants);
     if (l->fixup >= 0) glUniform4fv(l->fixup, 1, c.vertexFixup);
     if (fragment) {
