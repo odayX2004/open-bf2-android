@@ -15,19 +15,24 @@
 #include <GLES3/gl32.h>
 #include <algorithm>
 #include <cmath>
+#include <cerrno>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include <deque>
 #include <map>
 #include <set>
 #include <string>
 #include <tuple>
+#include <time.h>
 #include <vector>
 
 namespace bf2metal {
+
+std::atomic<bool> g_appPaused{false};
 
 [[noreturn]] void frontier(const char* method)
 {
@@ -417,6 +422,23 @@ struct Frame {
     unsigned long frames = 0;
     GLuint currentProgram = 0;
     bool programKnown = false;
+    bool vaoKnown = false;
+    bool cullKnown = false, cullEnabled = false, cullFaceKnown = false;
+    GLenum cullFace = 0;
+    bool stencilEnableKnown = false, stencilEnabled = false;
+    bool stencilFrontFuncKnown = false, stencilBackFuncKnown = false;
+    bool stencilFrontOpKnown = false, stencilBackOpKnown = false, stencilMaskKnown = false;
+    GLenum stencilFrontFunc = 0, stencilBackFunc = 0;
+    GLint stencilFrontRef = 0, stencilBackRef = 0;
+    GLuint stencilFrontReadMask = 0, stencilBackReadMask = 0, stencilWriteMask = 0;
+    GLenum stencilFrontFail = 0, stencilFrontDepthFail = 0, stencilFrontPass = 0;
+    GLenum stencilBackFail = 0, stencilBackDepthFail = 0, stencilBackPass = 0;
+    bool colorMaskKnown = false;
+    GLboolean colorMask[4] = {};
+    bool scissorEnableKnown = false, scissorEnabled = false, scissorRectKnown = false;
+    GLint scissorRect[4] = {};
+    bool polygonOffsetEnableKnown = false, polygonOffsetEnabled = false, polygonOffsetValuesKnown = false;
+    GLfloat polygonOffsetFactor = 0, polygonOffsetUnits = 0;
     GLenum activeTexture = 0;
     std::vector<GLuint> textureBindings = std::vector<GLuint>(32u * 3u, kUnknownTexture);
     bool blendKnown = false, blendEnabled = false, blendFuncKnown = false, blendEquationKnown = false, blendColorKnown = false;
@@ -426,6 +448,8 @@ struct Frame {
     bool depthTestKnown = false, depthTestEnabled = false, depthFuncKnown = false, depthMaskKnown = false;
     GLenum depthFunction = 0;
     GLboolean depthMask = GL_FALSE;
+    bool fpsSwapIntervalSet = false, frameDeadlineKnown = false;
+    struct timespec frameDeadline = {};
     // event-query fences (submitFence), oldest first; ids at or below fenceDone have signalled
     std::deque<std::pair<std::uint64_t, GLsync>> fences;
     std::uint64_t fenceSerial = 0, fenceDone = 0;
@@ -435,6 +459,14 @@ static void invalidateGlState(Frame* f)
 {
     if (!f) return;
     f->programKnown = false;
+    f->vaoKnown = false;
+    f->cullKnown = false;
+    f->cullFaceKnown = false;
+    f->stencilEnableKnown = f->stencilFrontFuncKnown = f->stencilBackFuncKnown = false;
+    f->stencilFrontOpKnown = f->stencilBackOpKnown = f->stencilMaskKnown = false;
+    f->colorMaskKnown = false;
+    f->scissorEnableKnown = f->scissorRectKnown = false;
+    f->polygonOffsetEnableKnown = f->polygonOffsetValuesKnown = false;
     f->activeTexture = 0;
     std::fill(f->textureBindings.begin(), f->textureBindings.end(), kUnknownTexture);
     f->blendKnown = f->blendFuncKnown = f->blendEquationKnown = f->blendColorKnown = false;
@@ -512,6 +544,105 @@ static void depthWrite(Frame* f, GLboolean enabled)
     glDepthMask(enabled);
     if (f) { f->depthMask = enabled; f->depthMaskKnown = true; }
 }
+static void bindVertexArray(Frame* f)
+{
+    if (f && f->vaoKnown) return;
+    glBindVertexArray(f ? f->vao : 0);
+    if (f) f->vaoKnown = true;
+}
+static void cullState(Frame* f, GLenum face)
+{
+    const bool enabled = face != 0;
+    if (!f || !f->cullKnown || f->cullEnabled != enabled) {
+        if (enabled) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+        if (f) { f->cullEnabled = enabled; f->cullKnown = true; }
+    }
+    if (enabled && (!f || !f->cullFaceKnown || f->cullFace != face)) {
+        glCullFace(face);
+        if (f) { f->cullFace = face; f->cullFaceKnown = true; }
+    }
+}
+static void stencilEnabled(Frame* f, bool enabled)
+{
+    if (f && f->stencilEnableKnown && f->stencilEnabled == enabled) return;
+    if (enabled) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
+    if (f) { f->stencilEnabled = enabled; f->stencilEnableKnown = true; }
+}
+static void stencilFunction(Frame* f, GLenum face, GLenum function, GLint ref, GLuint readMask)
+{
+    const bool front = face == GL_FRONT;
+    const bool known = f && (front ? f->stencilFrontFuncKnown : f->stencilBackFuncKnown);
+    if (known &&
+        (front ? f->stencilFrontFunc == function && f->stencilFrontRef == ref && f->stencilFrontReadMask == readMask
+               : f->stencilBackFunc == function && f->stencilBackRef == ref && f->stencilBackReadMask == readMask)) return;
+    glStencilFuncSeparate(face, function, ref, readMask);
+    if (f) {
+        if (front) { f->stencilFrontFunc = function; f->stencilFrontRef = ref; f->stencilFrontReadMask = readMask; f->stencilFrontFuncKnown = true; }
+        else { f->stencilBackFunc = function; f->stencilBackRef = ref; f->stencilBackReadMask = readMask; f->stencilBackFuncKnown = true; }
+    }
+}
+static void stencilOperation(Frame* f, GLenum face, GLenum fail, GLenum depthFail, GLenum pass)
+{
+    const bool front = face == GL_FRONT;
+    if (f && (front ? f->stencilFrontOpKnown : f->stencilBackOpKnown) &&
+        (front ? f->stencilFrontFail == fail && f->stencilFrontDepthFail == depthFail && f->stencilFrontPass == pass
+               : f->stencilBackFail == fail && f->stencilBackDepthFail == depthFail && f->stencilBackPass == pass)) return;
+    glStencilOpSeparate(face, fail, depthFail, pass);
+    if (f) {
+        if (front) { f->stencilFrontFail = fail; f->stencilFrontDepthFail = depthFail; f->stencilFrontPass = pass; }
+        else { f->stencilBackFail = fail; f->stencilBackDepthFail = depthFail; f->stencilBackPass = pass; }
+        if (front) f->stencilFrontOpKnown = true; else f->stencilBackOpKnown = true;
+    }
+}
+static void stencilWriteMask(Frame* f, GLuint mask)
+{
+    if (f && f->stencilMaskKnown && f->stencilWriteMask == mask) return;
+    glStencilMask(mask);
+    if (f) { f->stencilWriteMask = mask; f->stencilMaskKnown = true; }
+}
+static void colorMask(Frame* f, GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha)
+{
+    const GLboolean mask[] = {red, green, blue, alpha};
+    if (f && f->colorMaskKnown && std::equal(mask, mask + 4, f->colorMask)) return;
+    glColorMask(red, green, blue, alpha);
+    if (f) { std::copy(mask, mask + 4, f->colorMask); f->colorMaskKnown = true; }
+}
+static void scissorEnabled(Frame* f, bool enabled)
+{
+    if (f && f->scissorEnableKnown && f->scissorEnabled == enabled) return;
+    if (enabled) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+    if (f) { f->scissorEnabled = enabled; f->scissorEnableKnown = true; }
+}
+static void scissorRect(Frame* f, GLint x, GLint y, GLsizei width, GLsizei height)
+{
+    const GLint rect[] = {x, y, width, height};
+    if (f && f->scissorRectKnown && std::equal(rect, rect + 4, f->scissorRect)) return;
+    glScissor(x, y, width, height);
+    if (f) { std::copy(rect, rect + 4, f->scissorRect); f->scissorRectKnown = true; }
+}
+static void polygonOffset(Frame* f, bool enabled, GLfloat factor = 0, GLfloat units = 0)
+{
+    if (!f || !f->polygonOffsetEnableKnown || f->polygonOffsetEnabled != enabled) {
+        if (enabled) glEnable(GL_POLYGON_OFFSET_FILL); else glDisable(GL_POLYGON_OFFSET_FILL);
+        if (f) { f->polygonOffsetEnabled = enabled; f->polygonOffsetEnableKnown = true; }
+    }
+    if (enabled && (!f || !f->polygonOffsetValuesKnown || f->polygonOffsetFactor != factor || f->polygonOffsetUnits != units)) {
+        glPolygonOffset(factor, units);
+        if (f) { f->polygonOffsetFactor = factor; f->polygonOffsetUnits = units; f->polygonOffsetValuesKnown = true; }
+    }
+}
+static int maxFrameRate()
+{
+    static const int fps = [] {
+        const char* value = std::getenv("OPENBF2_MAX_FPS");
+        if (!value) return 30;
+        char* end = nullptr;
+        const long parsed = std::strtol(value, &end, 10);
+        if (end == value || *end != '\0') return 30;
+        return parsed == 0 || parsed == 30 || parsed == 45 || parsed == 60 ? int(parsed) : 30;
+    }();
+    return fps;
+}
 
 // ------------------------------------------------------------------------------------------ adapter
 Adapter* createAdapter() { return new Adapter; }
@@ -561,7 +692,7 @@ static GLuint framebuffer(Frame* f, const Texture* color, unsigned cl, unsigned 
 static void forgetTexture(Frame* f, GLuint id)
 {
     if (!f || !id) return;
-    for (GLuint& bound : f->textureBindings) if (bound == id) bound = 0;
+    for (GLuint& bound : f->textureBindings) if (bound == id) bound = kUnknownTexture;
     for (auto it = f->fbos.begin(); it != f->fbos.end();) {
         if (std::get<0>(it->first) == id || std::get<3>(it->first) == id) {
             glDeleteFramebuffers(1, &it->second);
@@ -676,6 +807,7 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
     f->window = window; f->context = context; f->width = width; f->height = height; f->vsync = vsync; f->depthBuffer = depth;
     glGenVertexArrays(1, &f->vao);
     glBindVertexArray(f->vao);
+    f->vaoKnown = true;
     glGenFramebuffers(1, &f->readFbo);
     glGenBuffers(16, f->scratchVbo);
     glGenBuffers(1, &f->scratchIbo);
@@ -723,6 +855,8 @@ bool reset(Frame* f, unsigned width, unsigned height, bool vsync, bool depth, un
 {
     f->width = width; f->height = height; f->vsync = vsync; f->depthBuffer = depth;
     SDL_GL_SetSwapInterval(vsync ? 1 : 0);
+    f->fpsSwapIntervalSet = false;
+    f->frameDeadlineKnown = false;
     backTargets(f);
     invalidateGlState(f);
     return true;
@@ -737,19 +871,19 @@ static void clearBound(Frame* f, unsigned flags, std::uint32_t color, float z, u
 {
     GLbitfield bits = 0;
     if (flags & 1) {
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        colorMask(f, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glClearColor(((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f, (color & 255) / 255.0f, (color >> 24) / 255.0f);
         bits |= GL_COLOR_BUFFER_BIT;
     }
     if (flags & 2) { depthWrite(f, GL_TRUE); glClearDepthf(z); bits |= GL_DEPTH_BUFFER_BIT; }
-    if (flags & 4) { glStencilMask(0xff); glClearStencil(GLint(stencil)); bits |= GL_STENCIL_BUFFER_BIT; }
+    if (flags & 4) { stencilWriteMask(f, 0xff); glClearStencil(GLint(stencil)); bits |= GL_STENCIL_BUFFER_BIT; }
     if (bits) glClear(bits);
 }
 bool clear(Frame* f, unsigned flags, std::uint32_t color, float depth, unsigned stencil)
 {
     if (!f->depthBuffer) flags &= 1u;
     framebuffer(f, &f->color, 0, 0, f->depthBuffer ? &f->depthTex : nullptr, 0, 0);
-    glDisable(GL_SCISSOR_TEST);
+    scissorEnabled(f, false);
     clearBound(f, flags, color, depth, stencil);
     return true;
 }
@@ -762,13 +896,13 @@ bool clearTargets(Frame* f, Texture* color, unsigned cl, unsigned cs, Texture* d
     if (!flags) return true;
     framebuffer(f, color, cl, cs, depth, dl, ds);
     if (!count) {
-        glDisable(GL_SCISSOR_TEST);
+        scissorEnabled(f, false);
         clearBound(f, flags, colorValue, z, stencil);
         return true;
     }
-    glEnable(GL_SCISSOR_TEST);
+    scissorEnabled(f, true);
     for (std::size_t i = 0; i < count; ++i) {
-        glScissor(GLint(rects[i].x), GLint(rects[i].y), GLsizei(rects[i].width), GLsizei(rects[i].height));
+        scissorRect(f, GLint(rects[i].x), GLint(rects[i].y), GLsizei(rects[i].width), GLsizei(rects[i].height));
         clearBound(f, flags, colorValue, z, stencil);
     }
     return true;
@@ -781,15 +915,26 @@ static void stopCounting(Frame* f)
 }
 PresentResult present(Frame* f, void* window, bool)
 {
+    if (g_appPaused.load(std::memory_order_relaxed)) return PresentResult::ok;
+    const int fps = maxFrameRate();
+    if (fps > 0 && !f->fpsSwapIntervalSet) {
+        SDL_GL_SetSwapInterval(0);
+        f->fpsSwapIntervalSet = true;
+    }
     auto* target = window ? static_cast<SDL_Window*>(window) : f->window;
     stopCounting(f);
     int w = 0, h = 0;
     SDL_GetWindowSizeInPixels(target, &w, &h);
+    if (f->depthBuffer && f->depthTex.id) {
+        framebuffer(f, &f->color, 0, 0, &f->depthTex, 0, 0);
+        const GLenum attachment = f->depthTex.gl.stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT;
+        glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &attachment);
+    }
     const GLuint from = framebuffer(f, &f->color, 0, 0, nullptr, 0, 0);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-    glDisable(GL_SCISSOR_TEST);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    scissorEnabled(f, false);
+    colorMask(f, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     // The back buffer keeps its aspect inside the window (black bars).
     const double scale = std::min(double(w) / f->width, double(h) / f->height);
     const int dw = int(f->width * scale + 0.5), dh = int(f->height * scale + 0.5), dx = (w - dw) / 2, dy = (h - dh) / 2;
@@ -797,6 +942,31 @@ PresentResult present(Frame* f, void* window, bool)
     glClear(GL_COLOR_BUFFER_BIT);
     glBlitFramebuffer(0, 0, GLint(f->width), GLint(f->height), dx, dy + dh, dx + dw, dy, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     SDL_GL_SwapWindow(target);
+    if (fps > 0) {
+        struct timespec now{};
+        if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+            const long long period = 1000000000LL / fps;
+            auto add = [](timespec& value, long long nanoseconds) {
+                value.tv_sec += time_t(nanoseconds / 1000000000LL);
+                value.tv_nsec += long(nanoseconds % 1000000000LL);
+                if (value.tv_nsec >= 1000000000L) { ++value.tv_sec; value.tv_nsec -= 1000000000L; }
+            };
+            const timespec lateLimit = [&] {
+                timespec limit = f->frameDeadline;
+                add(limit, 2 * period);
+                return limit;
+            }();
+            if (!f->frameDeadlineKnown || now.tv_sec > lateLimit.tv_sec ||
+                (now.tv_sec == lateLimit.tv_sec && now.tv_nsec > lateLimit.tv_nsec))
+                f->frameDeadline = now;
+            add(f->frameDeadline, period);
+            int sleepResult;
+            do { sleepResult = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &f->frameDeadline, nullptr); } while (sleepResult == EINTR);
+            f->frameDeadlineKnown = true;
+        }
+    } else {
+        f->frameDeadlineKnown = false;
+    }
     glReport("the frame's draws");
     ++f->frames;
     return PresentResult::ok;
@@ -811,7 +981,7 @@ static void uploadRect(Texture* t, unsigned level, unsigned slice, unsigned x, u
                        const unsigned char* bytes, unsigned pitch, unsigned image)
 {
     bindTexture(gFrame, t->target, t->id);
-    std::vector<unsigned char> rows;
+    thread_local std::vector<unsigned char> rows;
     for (unsigned k = 0; k < d; ++k) {
         const unsigned char* src = bytes + std::size_t(k) * image;
         if (formatBlock(t->format) > 1) {
@@ -894,7 +1064,7 @@ bool copyTextureRegion(Frame* f, Texture* s, unsigned sl, unsigned ss, unsigned 
         const GLuint to = framebuffer(f, nullptr, 0, 0, d, dl, ds);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
-        glDisable(GL_SCISSOR_TEST);
+        scissorEnabled(f, false);
         glBlitFramebuffer(GLint(x), GLint(y), GLint(x + width), GLint(y + height), GLint(dx), GLint(dy), GLint(dx + width), GLint(dy + height),
                           GL_DEPTH_BUFFER_BIT | (s->gl.stencil ? GL_STENCIL_BUFFER_BIT : 0), GL_NEAREST);
         return true;
@@ -926,18 +1096,18 @@ bool copyColor(Frame* f, Texture* source, unsigned sx, unsigned sy, Texture* des
     const GLuint to = framebuffer(f, destination, destLevel, destSlice, nullptr, 0, 0);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
-    glDisable(GL_SCISSOR_TEST);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    scissorEnabled(f, false);
+    colorMask(f, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBlitFramebuffer(GLint(sx), GLint(sy), GLint(sx + width), GLint(sy + height), GLint(dx), GLint(dy), GLint(dx + width), GLint(dy + height),
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
     if (opaque) {
         glBindFramebuffer(GL_FRAMEBUFFER, to);
-        glEnable(GL_SCISSOR_TEST);
-        glScissor(GLint(dx), GLint(dy), GLsizei(width), GLsizei(height));
-        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+        scissorEnabled(f, true);
+        scissorRect(f, GLint(dx), GLint(dy), GLsizei(width), GLsizei(height));
+        colorMask(f, GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        colorMask(f, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
     glCheck("copyColor");
     return true;
@@ -1374,6 +1544,7 @@ int occlusionResult(Frame* f, Occlusion* o, bool flush, std::uint64_t& samples)
 // ------------------------------------------------------------------------------------------ draw
 bool draw(Frame* f, const DrawCall& c, std::string& error)
 {
+    if (g_appPaused.load(std::memory_order_relaxed)) return true;
     if (!c.vertex || !c.vertex->shader) { error = "vertex shader: " + (c.vertex ? c.vertex->error : std::string("missing")); return false; }
     const auto& s = c.state;
     const Program* fragment = c.fragment;
@@ -1397,9 +1568,9 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
     framebuffer(f, c.color, c.colorLevel, c.colorSlice, c.depth, c.depthLevel, c.depthSlice);
     glViewport(GLint(c.viewport[0]), GLint(c.viewport[1]), GLsizei(c.viewport[2]), GLsizei(c.viewport[3]));
     glDepthRangef(float(c.viewport[4]), float(c.viewport[5]));
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(GLint(c.scissor[0]), GLint(c.scissor[1]), GLsizei(c.scissor[2]), GLsizei(c.scissor[3]));
-    glColorMask((s.colorMask & 8) != 0, (s.colorMask & 4) != 0, (s.colorMask & 2) != 0, (s.colorMask & 1) != 0);
+    scissorEnabled(f, true);
+    scissorRect(f, GLint(c.scissor[0]), GLint(c.scissor[1]), GLsizei(c.scissor[2]), GLsizei(c.scissor[3]));
+    colorMask(f, (s.colorMask & 8) != 0, (s.colorMask & 4) != 0, (s.colorMask & 2) != 0, (s.colorMask & 1) != 0);
     if (s.blend) {
         blendEnabled(f, true);
         blendFunction(f, s.srcRGB, s.dstRGB, s.srcAlpha, s.dstAlpha);
@@ -1412,21 +1583,17 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
         depthWrite(f, s.depthWrite ? GL_TRUE : GL_FALSE);
     } else depthTestEnabled(f, false);
     if (s.stencil && c.depth && c.depth->gl.stencil) {
-        glEnable(GL_STENCIL_TEST);
+        stencilEnabled(f, true);
         // after the y flip D3D's clockwise front faces are OpenGL's counter-clockwise front faces
-        glStencilFuncSeparate(GL_FRONT, s.front.compare, GLint(s.stencilRef), s.stencilReadMask);
-        glStencilFuncSeparate(GL_BACK, s.back.compare, GLint(s.stencilRef), s.stencilReadMask);
-        glStencilOpSeparate(GL_FRONT, s.front.fail, s.front.depthFail, s.front.pass);
-        glStencilOpSeparate(GL_BACK, s.back.fail, s.back.depthFail, s.back.pass);
-        glStencilMask(s.stencilWriteMask);
-    } else glDisable(GL_STENCIL_TEST);
+        stencilFunction(f, GL_FRONT, s.front.compare, GLint(s.stencilRef), s.stencilReadMask);
+        stencilFunction(f, GL_BACK, s.back.compare, GLint(s.stencilRef), s.stencilReadMask);
+        stencilOperation(f, GL_FRONT, s.front.fail, s.front.depthFail, s.front.pass);
+        stencilOperation(f, GL_BACK, s.back.fail, s.back.depthFail, s.back.pass);
+        stencilWriteMask(f, s.stencilWriteMask);
+    } else stencilEnabled(f, false);
     glFrontFace(GL_CCW);
-    if (s.cull) { glEnable(GL_CULL_FACE); glCullFace(s.cull); }
-    else glDisable(GL_CULL_FACE);
-    if (s.depthBias != 0 || s.slopeBias != 0) {
-        glEnable(GL_POLYGON_OFFSET_FILL);
-        glPolygonOffset(s.slopeBias, s.depthBias * c.depthBiasUnits);
-    } else glDisable(GL_POLYGON_OFFSET_FILL);
+    cullState(f, s.cull);
+    polygonOffset(f, s.depthBias != 0 || s.slopeBias != 0, s.slopeBias, s.depthBias * c.depthBiasUnits);
 
     useProgram(f, l->program);
     constants(c.vertex, l->vf, l->vi, l->vb, c.vertexConstants);
@@ -1441,7 +1608,7 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
     if (fragment) bindTextures(f, c, fragment);
 
     // vertex inputs: each shader input register reads the declaration element of its usage/index
-    glBindVertexArray(f->vao);
+    bindVertexArray(f);
     GLint bgra = 0;
     bool uploaded[16] = {};
     unsigned enabled = 0;
@@ -1500,3 +1667,8 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
 }
 
 } // namespace bf2metal
+
+extern "C" void bf2GlesSetAppPaused(bool paused)
+{
+    bf2metal::g_appPaused.store(paused, std::memory_order_relaxed);
+}
