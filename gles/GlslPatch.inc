@@ -39,10 +39,10 @@ inline void highPrecision(std::string& s) {
     s.insert(end + 1,
              "\nprecision highp int;\nprecision highp sampler2D;\nprecision highp samplerCube;\nprecision highp sampler3D;");
 }
-inline void mediumpColorVaryings(std::string& s) {
-    for (const char* declaration : {"highp vec4 io_10_", "highp float io_11_"}) {
+inline void highPrecisionColorVaryings(std::string& s) {
+    for (const char* declaration : {"mediump vec4 io_10_", "mediump float io_11_"}) {
         for (std::size_t at = s.find(declaration); at != std::string::npos; at = s.find(declaration, at + 1))
-            s.replace(at, std::strlen(declaration), std::string("mediump") + (declaration + std::strlen("highp")));
+            s.replace(at, std::strlen("mediump"), "highp");
     }
 }
 // `vec4 vs_r0;` -> `vec4 vs_r0 = vec4(0.0);` for every register declared before main (vs_/ps_ names).
@@ -229,7 +229,7 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
         }
         std::string fogTail;
         if (!fogVarying(s, fogTail, error)) return false;
-        mediumpColorVaryings(s);
+        highPrecisionColorVaryings(s);
         addressLoads(s);
         if (!mainBody(s, open, close)) { error = "no main"; return false; }
         std::string tail = fogTail +
@@ -255,7 +255,7 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
         const std::size_t p = s.find(from);
         if (p != std::string::npos) s.replace(p, std::strlen(from), "precision mediump float;");
     }
-    mediumpColorVaryings(s);
+    highPrecisionColorVaryings(s);
     // ps_1_1-1_3: MojoShader copies TEXCOORDn into ps_tN with a global initialiser and never declares the
     // input; GLSL ES wants it declared and the copy made in main.
     std::string texCopies;
@@ -299,14 +299,14 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
         flatReported = true; // GLSL ES 3.0 needs matching interpolation on both stages: drawn smooth
         std::fprintf(stderr, "[GLES] D3DSHADE_FLAT drawn with smooth colours\n");
     }
-    std::string extra = "\nuniform mediump vec4 bf2_alpha;\nuniform mediump vec4 bf2_factor;\nuniform mediump vec4 bf2_fog[2];";
+    std::string extra = "\nuniform highp vec4 bf2_alpha;\nuniform highp vec4 bf2_factor;\nuniform highp vec4 bf2_fog[2];";
     std::string code;
     const bool color = declared(s, "_gl_FragData_0");
     const unsigned fog = variant ? variant->fog : 0;
     if (fog && color) {
         std::string factor = "0.0";
         if (fog == 1) {
-            if (!declared(s, "io_11_0")) extra += "\nin mediump float io_11_0;";
+            if (!declared(s, "io_11_0")) extra += "\nin highp float io_11_0;";
             factor = "io_11_0";
         } else if (fog == 3) {
             factor = "(bf2_fog[1].x == 3.0 ? (bf2_fog[1].y - gl_FragCoord.z) * bf2_fog[1].z : "

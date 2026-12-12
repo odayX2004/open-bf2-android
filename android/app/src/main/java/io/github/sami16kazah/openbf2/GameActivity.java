@@ -22,8 +22,12 @@ import java.io.File;
  * keeps profiles and the shader cache under the app's private files.
  */
 public class GameActivity extends SDLActivity {
+    static final String EXTRA_MAX_FPS = "openbf2.max_fps";
+    static final String EXTRA_LOW_POWER_AUDIO = "openbf2.low_power_audio";
+    static final String EXTRA_BATTERY_RESOLUTION = "openbf2.battery_resolution";
     /** Working directory = the game folder; the engine's output goes to the log file (crash backtraces too). */
     private static native boolean nativeSetGameDir(String dir, String log);
+    private static native void nativeSetAppPaused(boolean paused);
     /** 1 while the game holds the mouse (playing), 0 in menus. */
     private static native int nativeInGame();
     /** The player control map: 0 on foot, 1 land vehicle, 2 jet, 3 helicopter, 4 boat. */
@@ -123,10 +127,67 @@ public class GameActivity extends SDLActivity {
         super.onTrimMemory(level);
     }
 
+    private void setAppPaused(boolean paused) {
+        activityPaused = paused;
+        try {
+            nativeSetAppPaused(paused);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        setAppPaused(true);
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        setAppPaused(true);
+        super.onStop();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        setAppPaused(false);
+        applyFrameRateHint();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyFrameRateHint();
+    }
+
+    private void applyFrameRateHint() {
+        if (android.os.Build.VERSION.SDK_INT < 30 || gameSurface == null) return;
+        applyFrameRateHint(gameSurface.getHolder().getSurface());
+    }
+
+    private void applyFrameRateHint(android.view.Surface surface) {
+        if (android.os.Build.VERSION.SDK_INT < 30 || surface == null || !surface.isValid()) return;
+        surface.setFrameRate(selectedFrameRate(), android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+    }
+
     private FpsPad pad;
     private WifiManager.MulticastLock lan;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean nativeReady;
+    private boolean activityPaused;
+    private SDLSurface gameSurface;
+
+    private int selectedFrameRate() {
+        return getIntent().getIntExtra(EXTRA_MAX_FPS, SetupActivity.frameRateLimit(this));
+    }
+
+    private boolean lowPowerAudioSelected() {
+        return getIntent().getBooleanExtra(EXTRA_LOW_POWER_AUDIO, SetupActivity.lowPowerAudio(this));
+    }
+
+    private boolean batteryResolutionSelected() {
+        return getIntent().getBooleanExtra(EXTRA_BATTERY_RESOLUTION, SetupActivity.batteryResolution(this));
+    }
 
     @Override
     protected String[] getLibraries() {
@@ -144,7 +205,7 @@ public class GameActivity extends SDLActivity {
         DisplayMetrics m = new DisplayMetrics();
         getWindowManager().getDefaultDisplay().getRealMetrics(m);
         int w = Math.max(m.widthPixels, m.heightPixels), h = Math.min(m.widthPixels, m.heightPixels);
-        int height = Math.min(h, 720);
+        int height = Math.min(h, batteryResolutionSelected() ? 576 : 720);
         int width = Math.round(height * (float) w / h) & ~1;
         String[] screen = {"+fullscreen", "1", "+szx", Integer.toString(width), "+szy", Integer.toString(height)};
         java.util.List<String> restart = takeRestart(this);
@@ -220,6 +281,8 @@ public class GameActivity extends SDLActivity {
             Os.setenv("XDG_CACHE_HOME", new File(files, "cache").getAbsolutePath(), true);
             // the engine's restart (BF2Engine::restartBF2) writes its command line here (see restartFile)
             Os.setenv("BF2_RESTART_FILE", restartFile(this).getAbsolutePath(), true);
+            Os.setenv("OPENBF2_MAX_FPS", Integer.toString(selectedFrameRate()), true);
+            Os.setenv("SDL_ANDROID_LOW_LATENCY_AUDIO", lowPowerAudioSelected() ? "0" : "1", true);
             // the CD keys a server's challenge is answered with (joining a LAN game needs them)
             CdKeys.ensure(CdKeys.dataDir(files));
             // SDLHost starts text input for the whole session: the keyboard opens from the pad instead
@@ -254,6 +317,7 @@ public class GameActivity extends SDLActivity {
         } catch (Exception ignored) {
         }
         nativeReady = true;
+        setAppPaused(activityPaused);
         pad = new FpsPad(this);
         mLayout.addView(pad, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -324,7 +388,7 @@ public class GameActivity extends SDLActivity {
      *  are passed on as down and up here, with the button state, and no movement. */
     @Override
     protected SDLSurface createSDLSurface(Context context) {
-        return new SDLSurface(context) {
+        gameSurface = new SDLSurface(context) {
             @Override
             public boolean onCapturedPointerEvent(android.view.MotionEvent event) {
                 int action = event.getActionMasked();
@@ -338,6 +402,16 @@ public class GameActivity extends SDLActivity {
                 return super.onCapturedPointerEvent(event);
             }
         };
+        gameSurface.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
+            @Override public void surfaceCreated(android.view.SurfaceHolder holder) {
+                applyFrameRateHint(holder.getSurface());
+            }
+            @Override public void surfaceChanged(android.view.SurfaceHolder holder, int format, int width, int height) {
+                applyFrameRateHint(holder.getSurface());
+            }
+            @Override public void surfaceDestroyed(android.view.SurfaceHolder holder) {}
+        });
+        return gameSurface;
     }
 
     /** A gamepad's sticks and triggers go to the touch controls (the engine does not read them); a mouse's

@@ -66,6 +66,8 @@ void crashReports()
 
 } // namespace
 
+extern "C" void bf2GlesSetAppPaused(bool paused);
+
 extern "C" {
 
 // The working directory becomes the game folder (the engine reads mods/, python/, Settings/ relative to
@@ -84,6 +86,11 @@ JNIEXPORT jboolean JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativ
         env->ReleaseStringUTFChars(dir, path);
     }
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativeSetAppPaused(JNIEnv*, jclass, jboolean paused)
+{
+    bf2GlesSetAppPaused(paused == JNI_TRUE);
 }
 
 // 1 while the game holds the mouse (relative mode: on foot or in a vehicle), 0 in menus and maps.
