@@ -951,18 +951,20 @@ PresentResult present(Frame* f, void* window, bool)
                 value.tv_nsec += long(nanoseconds % 1000000000LL);
                 if (value.tv_nsec >= 1000000000L) { ++value.tv_sec; value.tv_nsec -= 1000000000L; }
             };
-            const timespec lateLimit = [&] {
-                timespec limit = f->frameDeadline;
-                add(limit, 2 * period);
-                return limit;
-            }();
-            if (!f->frameDeadlineKnown || now.tv_sec > lateLimit.tv_sec ||
-                (now.tv_sec == lateLimit.tv_sec && now.tv_nsec > lateLimit.tv_nsec))
+            if (!f->frameDeadlineKnown || f->frames < 10) {
                 f->frameDeadline = now;
-            add(f->frameDeadline, period);
-            int sleepResult;
-            do { sleepResult = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &f->frameDeadline, nullptr); } while (sleepResult == EINTR);
-            f->frameDeadlineKnown = true;
+                f->frameDeadlineKnown = true;
+            } else {
+                timespec next = f->frameDeadline;
+                add(next, period);
+                if (now.tv_sec > next.tv_sec || (now.tv_sec == next.tv_sec && now.tv_nsec >= next.tv_nsec)) {
+                    f->frameDeadline = now;
+                } else {
+                    int sleepResult;
+                    do { sleepResult = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, nullptr); } while (sleepResult == EINTR);
+                    f->frameDeadline = next;
+                }
+            }
         }
     } else {
         f->frameDeadlineKnown = false;

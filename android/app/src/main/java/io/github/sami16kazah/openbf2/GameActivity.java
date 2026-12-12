@@ -151,23 +151,6 @@ public class GameActivity extends SDLActivity {
     protected void onResume() {
         super.onResume();
         setAppPaused(false);
-        applyFrameRateHint();
-    }
-
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) applyFrameRateHint();
-    }
-
-    private void applyFrameRateHint() {
-        if (android.os.Build.VERSION.SDK_INT < 30 || gameSurface == null) return;
-        applyFrameRateHint(gameSurface.getHolder().getSurface());
-    }
-
-    private void applyFrameRateHint(android.view.Surface surface) {
-        if (android.os.Build.VERSION.SDK_INT < 30 || surface == null || !surface.isValid()) return;
-        surface.setFrameRate(selectedFrameRate(), android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
     }
 
     private FpsPad pad;
@@ -175,7 +158,6 @@ public class GameActivity extends SDLActivity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean nativeReady;
     private boolean activityPaused;
-    private SDLSurface gameSurface;
 
     private int selectedFrameRate() {
         return getIntent().getIntExtra(EXTRA_MAX_FPS, SetupActivity.frameRateLimit(this));
@@ -388,7 +370,7 @@ public class GameActivity extends SDLActivity {
      *  are passed on as down and up here, with the button state, and no movement. */
     @Override
     protected SDLSurface createSDLSurface(Context context) {
-        gameSurface = new SDLSurface(context) {
+        return new SDLSurface(context) {
             @Override
             public boolean onCapturedPointerEvent(android.view.MotionEvent event) {
                 int action = event.getActionMasked();
@@ -402,16 +384,6 @@ public class GameActivity extends SDLActivity {
                 return super.onCapturedPointerEvent(event);
             }
         };
-        gameSurface.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
-            @Override public void surfaceCreated(android.view.SurfaceHolder holder) {
-                applyFrameRateHint(holder.getSurface());
-            }
-            @Override public void surfaceChanged(android.view.SurfaceHolder holder, int format, int width, int height) {
-                applyFrameRateHint(holder.getSurface());
-            }
-            @Override public void surfaceDestroyed(android.view.SurfaceHolder holder) {}
-        });
-        return gameSurface;
     }
 
     /** A gamepad's sticks and triggers go to the touch controls (the engine does not read them); a mouse's
