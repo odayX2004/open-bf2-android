@@ -854,7 +854,8 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
         if (f->programBinaryCacheDir.back() != '/') f->programBinaryCacheDir += '/';
         f->programBinaryCacheDir += "gles_programs";
         struct stat cacheStatus = {};
-        if ((mkdir(f->programBinaryCacheDir.c_str(), 0700) == 0 || errno == EEXIST) &&
+        const bool cacheHomeReady = mkdir(cacheHome, 0700) == 0 || errno == EEXIST;
+        if (cacheHomeReady && (mkdir(f->programBinaryCacheDir.c_str(), 0700) == 0 || errno == EEXIST) &&
             stat(f->programBinaryCacheDir.c_str(), &cacheStatus) == 0 && S_ISDIR(cacheStatus.st_mode))
             f->programBinaryCache = true;
         else

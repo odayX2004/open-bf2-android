@@ -44,13 +44,15 @@ BUILD_CODE=$(( ($(date -u +%s) - $(date -u -d 2026-01-01 +%s)) / 60 ))
   CFLAGS=$(sed -n "s/^CMAKE_C_FLAGS:STRING=//p" "$CACHE" | tail -1)
   CXXFLAGS=$(sed -n "s/^CMAKE_CXX_FLAGS:STRING=//p" "$CACHE" | tail -1)
   CFLAGS="${CFLAGS//-march=armv8.2-a+fp16+dotprod/}"
+  CFLAGS="${CFLAGS//-march=armv8.2-a+fp16/}"
   CFLAGS="${CFLAGS//-mtune=cortex-a75/}"
   CXXFLAGS="${CXXFLAGS//-march=armv8.2-a+fp16+dotprod/}"
+  CXXFLAGS="${CXXFLAGS//-march=armv8.2-a+fp16/}"
   CXXFLAGS="${CXXFLAGS//-mtune=cortex-a75/}"
   ARCH_FLAGS=()
   if [ "$BF2_ARMV82" = 1 ]; then
-    CFLAGS="$CFLAGS -march=armv8.2-a+fp16+dotprod -mtune=cortex-a75"
-    CXXFLAGS="$CXXFLAGS -march=armv8.2-a+fp16+dotprod -mtune=cortex-a75"
+    CFLAGS="$CFLAGS -march=armv8.2-a+fp16 -mtune=cortex-a75"
+    CXXFLAGS="$CXXFLAGS -march=armv8.2-a+fp16 -mtune=cortex-a75"
   fi
   ARCH_FLAGS+=("-DCMAKE_C_FLAGS:STRING=$CFLAGS" "-DCMAKE_CXX_FLAGS:STRING=$CXXFLAGS")
   cmake -S engine -B /w/out/android/engine "${CMAKE_ARGS[@]}" "${ARCH_FLAGS[@]}" \
