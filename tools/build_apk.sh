@@ -41,8 +41,8 @@ BUILD_CODE=$(( ($(date -u +%s) - $(date -u -d 2026-01-01 +%s)) / 60 ))
     cmake -S engine -B /w/out/android/engine "${CMAKE_ARGS[@]}" \
       > /w/out/android/engine-configure.log 2>&1 || { tail -30 /w/out/android/engine-configure.log; exit 1; }
   fi
-  CFLAGS=$(sed -n 's/^CMAKE_C_FLAGS:STRING=//p' "$CACHE" | tail -1)
-  CXXFLAGS=$(sed -n 's/^CMAKE_CXX_FLAGS:STRING=//p' "$CACHE" | tail -1)
+  CFLAGS=$(sed -n "s/^CMAKE_C_FLAGS:STRING=//p" "$CACHE" | tail -1)
+  CXXFLAGS=$(sed -n "s/^CMAKE_CXX_FLAGS:STRING=//p" "$CACHE" | tail -1)
   CFLAGS="${CFLAGS//-march=armv8.2-a+fp16+dotprod/}"
   CFLAGS="${CFLAGS//-mtune=cortex-a75/}"
   CXXFLAGS="${CXXFLAGS//-march=armv8.2-a+fp16+dotprod/}"
