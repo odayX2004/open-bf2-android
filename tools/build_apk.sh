@@ -7,6 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ENGINE="$(command -v podman || command -v docker)"
+BF2_ARMV82="${BF2_ARMV82:-1}"
 tools/build_android_deps.sh
 [ -d out/deps/dxvk ] || { mkdir -p out/deps/dxvk && tar -xzf deps/dxvk-native-3.1.1-steamrt-sniper.tar.gz -C out/deps/dxvk; }
 # the signing key and Gradle's downloads persist between builds (out/ is not committed)
@@ -15,13 +16,15 @@ mkdir -p out/android/dotandroid out/android/gradle-home
 BUILD_NAME="$(date -u +%Y%m%d-%H%M) $(git rev-parse --short HEAD)$(git diff --quiet HEAD -- . ':!OpenBF2.apk' || echo +)"
 BUILD_CODE=$(( ($(date -u +%s) - $(date -u -d 2026-01-01 +%s)) / 60 ))
 "$ENGINE" run --rm -v "$PWD":/w:z -v "$PWD/out/android/dotandroid":/root/.android:z \
-    -v "$PWD/out/android/gradle-home":/root/.gradle:z -w /w -e STAGE="${1:-apk}" -e BUILD_NAME="$BUILD_NAME" -e BUILD_CODE="$BUILD_CODE" bf2-android-build bash -c '
+    -v "$PWD/out/android/gradle-home":/root/.gradle:z -w /w -e STAGE="${1:-apk}" -e BUILD_NAME="$BUILD_NAME" -e BUILD_CODE="$BUILD_CODE" \
+    -e BF2_ARMV82="$BF2_ARMV82" bf2-android-build bash -c '
   set -e
   J=$(nproc); API=28
   TC=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake
   P=/w/out/android/prefix
   DXVK=$(cd "$(dirname "$(find /w/out/deps/dxvk -type d -name dxvk -path "*include*" | head -1)")/.." && pwd)
-  cmake -S engine -B /w/out/android/engine -G Ninja \
+  CMAKE_ARGS=(
+      -G Ninja
       -DCMAKE_TOOLCHAIN_FILE=$TC -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$API \
       -DANDROID_STL=c++_shared -DANDROID_DISABLE_FORMAT_STRING_CHECKS=ON \
       -DBF2_FRONTIER_DEFAULT_CONTINUE=ON \
@@ -31,8 +34,27 @@ BUILD_CODE=$(( ($(date -u +%s) - $(date -u -d 2026-01-01 +%s)) / 60 ))
       -DBF2_DXVK_ROOT="$DXVK" -DBF2_FX_NATIVE_DEPS=/w/out/android/nativefx \
       -DSDL3_DIR=$P/lib/cmake/SDL3 -DJPEG_INCLUDE_DIR=$P/include -DJPEG_LIBRARY=$P/lib/libjpeg.a \
       -DPNG_PNG_INCLUDE_DIR=$P/include -DPNG_LIBRARY=$P/lib/libpng.a \
-      -DOPENSSL_ROOT_DIR=$P -DOPENSSL_USE_STATIC_LIBS=TRUE \
+      -DOPENSSL_ROOT_DIR=$P -DOPENSSL_USE_STATIC_LIBS=TRUE
+  )
+  CACHE=/w/out/android/engine/CMakeCache.txt
+  if [ ! -f "$CACHE" ]; then
+    cmake -S engine -B /w/out/android/engine "${CMAKE_ARGS[@]}" \
       > /w/out/android/engine-configure.log 2>&1 || { tail -30 /w/out/android/engine-configure.log; exit 1; }
+  fi
+  CFLAGS=$(sed -n 's/^CMAKE_C_FLAGS:STRING=//p' "$CACHE" | tail -1)
+  CXXFLAGS=$(sed -n 's/^CMAKE_CXX_FLAGS:STRING=//p' "$CACHE" | tail -1)
+  CFLAGS="${CFLAGS//-march=armv8.2-a+fp16+dotprod/}"
+  CFLAGS="${CFLAGS//-mtune=cortex-a75/}"
+  CXXFLAGS="${CXXFLAGS//-march=armv8.2-a+fp16+dotprod/}"
+  CXXFLAGS="${CXXFLAGS//-mtune=cortex-a75/}"
+  ARCH_FLAGS=()
+  if [ "$BF2_ARMV82" = 1 ]; then
+    CFLAGS="$CFLAGS -march=armv8.2-a+fp16+dotprod -mtune=cortex-a75"
+    CXXFLAGS="$CXXFLAGS -march=armv8.2-a+fp16+dotprod -mtune=cortex-a75"
+  fi
+  ARCH_FLAGS+=("-DCMAKE_C_FLAGS:STRING=$CFLAGS" "-DCMAKE_CXX_FLAGS:STRING=$CXXFLAGS")
+  cmake -S engine -B /w/out/android/engine "${CMAKE_ARGS[@]}" "${ARCH_FLAGS[@]}" \
+      >> /w/out/android/engine-configure.log 2>&1 || { tail -30 /w/out/android/engine-configure.log; exit 1; }
   cmake --build /w/out/android/engine --target bf2_client bf2_aidll -j $J -- -k 0 > /w/out/android/engine-build.log 2>&1 \
       || { grep -nE "FAILED|error:|undefined (symbol|reference)" /w/out/android/engine-build.log | head -60; exit 1; }
   [ "$STAGE" = native ] && exit 0
