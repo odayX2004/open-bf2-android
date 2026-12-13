@@ -21,7 +21,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <dlfcn.h>
 #include <atomic>
 #include <deque>
 #include <map>
@@ -29,17 +28,10 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
-#include <unistd.h>
-#if !defined(__ANDROID__)
-#include <sys/syscall.h>
-#endif
 #include <time.h>
 #include <vector>
 
 namespace bf2metal {
-
-struct APerformanceHintManager;
-struct APerformanceHintSession;
 
 std::atomic<bool> g_appPaused{false};
 
@@ -491,91 +483,11 @@ struct Frame {
     GLboolean depthMask = GL_FALSE;
     bool fpsSwapIntervalSet = false, frameDeadlineKnown = false;
     struct timespec frameDeadline = {};
-    APerformanceHintSession* performanceSession = nullptr;
-    bool frameWorkStartKnown = false;
-    struct timespec frameWorkStart = {};
-    std::int64_t performanceTargetNs = 0;
-    bool performanceUnavailable = false;
     // event-query fences (submitFence), oldest first; ids at or below fenceDone have signalled
     std::deque<std::pair<std::uint64_t, GLsync>> fences;
     std::uint64_t fenceSerial = 0, fenceDone = 0;
 };
 static Frame* gFrame = nullptr; // the one device frame; textures and programs carry no frame pointer
-struct PerformanceHintApi {
-    using GetManager = APerformanceHintManager* (*)();
-    using CreateSession = APerformanceHintSession* (*)(APerformanceHintManager*, const std::int32_t*, std::size_t, std::int64_t);
-    using ReportDuration = int (*)(APerformanceHintSession*, std::int64_t);
-    using UpdateTarget = int (*)(APerformanceHintSession*, std::int64_t);
-    using CloseSession = void (*)(APerformanceHintSession*);
-    void* library = nullptr;
-    GetManager getManager = nullptr;
-    CreateSession createSession = nullptr;
-    ReportDuration reportDuration = nullptr;
-    UpdateTarget updateTarget = nullptr;
-    CloseSession closeSession = nullptr;
-};
-static const PerformanceHintApi& performanceHintApi()
-{
-    static const PerformanceHintApi api = [] {
-        PerformanceHintApi loaded;
-        loaded.library = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
-        if (!loaded.library) return loaded;
-        loaded.getManager = reinterpret_cast<PerformanceHintApi::GetManager>(dlsym(loaded.library, "APerformanceHint_getManager"));
-        loaded.createSession = reinterpret_cast<PerformanceHintApi::CreateSession>(dlsym(loaded.library, "APerformanceHint_createSession"));
-        loaded.reportDuration = reinterpret_cast<PerformanceHintApi::ReportDuration>(dlsym(loaded.library, "APerformanceHint_reportActualWorkDuration"));
-        loaded.updateTarget = reinterpret_cast<PerformanceHintApi::UpdateTarget>(dlsym(loaded.library, "APerformanceHint_updateTargetWorkDuration"));
-        loaded.closeSession = reinterpret_cast<PerformanceHintApi::CloseSession>(dlsym(loaded.library, "APerformanceHint_closeSession"));
-        if (!loaded.getManager || !loaded.createSession || !loaded.reportDuration || !loaded.updateTarget || !loaded.closeSession) {
-            dlclose(loaded.library);
-            loaded = {};
-        }
-        return loaded;
-    }();
-    return api;
-}
-static std::int32_t renderThreadId()
-{
-#if defined(__ANDROID__)
-    return static_cast<std::int32_t>(gettid());
-#else
-    return static_cast<std::int32_t>(syscall(SYS_gettid));
-#endif
-}
-static void startFrameWork(Frame* f, int fps)
-{
-    if (fps <= 0 || g_appPaused.load(std::memory_order_relaxed)) return;
-    if (f->performanceUnavailable) return;
-    const PerformanceHintApi& api = performanceHintApi();
-    if (!api.createSession) { f->performanceUnavailable = true; return; }
-    const std::int64_t target = 1000000000LL / fps;
-    if (!f->performanceSession) {
-        APerformanceHintManager* manager = api.getManager();
-        if (manager) {
-            const std::int32_t threadId = renderThreadId();
-            f->performanceSession = api.createSession(manager, &threadId, 1, target);
-        }
-        f->performanceTargetNs = f->performanceSession ? target : 0;
-        if (!f->performanceSession) { f->performanceUnavailable = true; return; }
-    } else if (f->performanceTargetNs != target) {
-        api.updateTarget(f->performanceSession, target);
-        f->performanceTargetNs = target;
-    }
-    if (!f->frameWorkStartKnown && clock_gettime(CLOCK_MONOTONIC, &f->frameWorkStart) == 0)
-        f->frameWorkStartKnown = true;
-}
-static void finishFrameWork(Frame* f, int fps)
-{
-    if (f->frameWorkStartKnown && f->performanceSession && fps > 0) {
-        struct timespec end{};
-        if (clock_gettime(CLOCK_MONOTONIC, &end) == 0) {
-            const std::int64_t actual = (std::int64_t(end.tv_sec) - f->frameWorkStart.tv_sec) * 1000000000LL +
-                                        (end.tv_nsec - f->frameWorkStart.tv_nsec);
-            if (actual > 0 && actual <= f->performanceTargetNs * 4)
-                performanceHintApi().reportDuration(f->performanceSession, actual);
-        }
-    }
-    f->frameWorkStartKnown = false;
-}
 static void invalidateGlState(Frame* f)
 {
     if (!f) return;
@@ -977,10 +889,6 @@ void destroyFrame(Frame* f)
     for (auto& e : f->samplers) glDeleteSamplers(1, &e.second);
     for (auto& e : f->fences) glDeleteSync(e.second);
     for (Texture* t : {&f->color, &f->depthTex}) if (t->id) glDeleteTextures(1, &t->id);
-    if (f->performanceSession) {
-        performanceHintApi().closeSession(f->performanceSession);
-        f->performanceSession = nullptr;
-    }
     if (gFrame == f) gFrame = nullptr;
     if (f->context) SDL_GL_DestroyContext(f->context);
     delete f;
@@ -991,7 +899,6 @@ bool reset(Frame* f, unsigned width, unsigned height, bool vsync, bool depth, un
     SDL_GL_SetSwapInterval(vsync ? 1 : 0);
     f->fpsSwapIntervalSet = false;
     f->frameDeadlineKnown = false;
-    f->frameWorkStartKnown = false;
     backTargets(f);
     invalidateGlState(f);
     return true;
@@ -1050,9 +957,8 @@ static void stopCounting(Frame* f)
 }
 PresentResult present(Frame* f, void* window, bool)
 {
-    if (g_appPaused.load(std::memory_order_relaxed)) { f->frameWorkStartKnown = false; return PresentResult::ok; }
+    if (g_appPaused.load(std::memory_order_relaxed)) return PresentResult::ok;
     const int fps = maxFrameRate();
-    startFrameWork(f, fps);
     if (fps > 0 && !f->fpsSwapIntervalSet) {
         SDL_GL_SetSwapInterval(0);
         f->fpsSwapIntervalSet = true;
@@ -1078,7 +984,6 @@ PresentResult present(Frame* f, void* window, bool)
     glClear(GL_COLOR_BUFFER_BIT);
     glBlitFramebuffer(0, 0, GLint(f->width), GLint(f->height), dx, dy + dh, dx + dw, dy, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     SDL_GL_SwapWindow(target);
-    finishFrameWork(f, fps);
     if (fps > 0) {
         struct timespec now{};
         if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
@@ -1486,6 +1391,29 @@ Program* createProgram(Frame* frame, const ProgramDesc& desc)
         static unsigned n = 0;
         glesLog("program %u (%s):\n%s", ++n, desc.vertex ? "vertex" : "pixel", source);
     }
+    if (!desc.vertex && p->shader) {
+        static const char begin[] = "// BF2_ALPHA_TEST_BEGIN";
+        static const char end[] = "// BF2_ALPHA_TEST_END";
+        const std::size_t first = text.find(begin);
+        const std::size_t last = first == std::string::npos ? std::string::npos : text.find(end, first + sizeof(begin) - 1);
+        if (first != std::string::npos && last != std::string::npos) {
+            std::string opaqueText = text;
+            opaqueText.erase(first, last + sizeof(end) - 1 - first);
+            p->noAlphaTestShader = glCreateShader(GL_FRAGMENT_SHADER);
+            const char* opaqueSource = opaqueText.c_str();
+            glShaderSource(p->noAlphaTestShader, 1, &opaqueSource, nullptr);
+            glCompileShader(p->noAlphaTestShader);
+            GLint opaqueOk = 0;
+            glGetShaderiv(p->noAlphaTestShader, GL_COMPILE_STATUS, &opaqueOk);
+            if (!opaqueOk) {
+                char info[4096] = {};
+                glGetShaderInfoLog(p->noAlphaTestShader, sizeof(info) - 1, nullptr, info);
+                glesLog("opaque pixel shader compile failed: %s\n----\n%s\n----", info, opaqueSource);
+                glDeleteShader(p->noAlphaTestShader);
+                p->noAlphaTestShader = 0;
+            }
+        }
+    }
     return p;
 }
 bool backgroundBuilds(Frame*) { return false; }
@@ -1508,34 +1436,6 @@ void destroyProgram(Program* p)
     if (gFrame) gFrame->shaderPrograms.erase(p);
     delete p;
 }
-static GLuint opaqueShader(Program* p, std::string& error)
-{
-    static const char begin[] = "// BF2_ALPHA_TEST_BEGIN";
-    static const char end[] = "// BF2_ALPHA_TEST_END";
-    const std::size_t first = p->desc.msl.find(begin);
-    if (first == std::string::npos) return p->shader;
-    const std::size_t last = p->desc.msl.find(end, first + sizeof(begin) - 1);
-    if (last == std::string::npos) return p->shader;
-    if (p->noAlphaTestShader) return p->noAlphaTestShader;
-    std::string source = p->desc.msl;
-    source.erase(first, last + sizeof(end) - 1 - first);
-    GLuint shader = glCreateShader(GL_FRAGMENT_SHADER);
-    const char* text = source.c_str();
-    glShaderSource(shader, 1, &text, nullptr);
-    glCompileShader(shader);
-    GLint ok = 0;
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        char info[4096] = {};
-        glGetShaderInfoLog(shader, sizeof(info) - 1, nullptr, info);
-        error = std::string("opaque pixel shader compile: ") + info;
-        glesLog("%s\n----\n%s\n----", error.c_str(), text);
-        glDeleteShader(shader);
-        return 0;
-    }
-    p->noAlphaTestShader = shader;
-    return shader;
-}
 static const Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTest, std::string& error)
 {
     const ProgramKey key{vs, fs, alphaTest};
@@ -1550,8 +1450,7 @@ static const Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTe
         if (!it->second.program) error = "program link failed earlier";
         return it->second.program ? &it->second : nullptr;
     }
-    GLuint fragmentShader = fs ? (alphaTest ? fs->shader : opaqueShader(fs, error)) : f->emptyFragment;
-    if (fs && !fragmentShader) return nullptr;
+    GLuint fragmentShader = fs ? (!alphaTest && fs->noAlphaTestShader ? fs->noAlphaTestShader : fs->shader) : f->emptyFragment;
     Linked l;
     l.program = glCreateProgram();
     if (!f->emptyFragment) {
@@ -1732,8 +1631,7 @@ int occlusionResult(Frame* f, Occlusion* o, bool flush, std::uint64_t& samples)
 // ------------------------------------------------------------------------------------------ draw
 bool draw(Frame* f, const DrawCall& c, std::string& error)
 {
-    if (g_appPaused.load(std::memory_order_relaxed)) { f->frameWorkStartKnown = false; return true; }
-    startFrameWork(f, maxFrameRate());
+    if (g_appPaused.load(std::memory_order_relaxed)) return true;
     if (!c.vertex || !c.vertex->shader) { error = "vertex shader: " + (c.vertex ? c.vertex->error : std::string("missing")); return false; }
     const auto& s = c.state;
     Program* fragment = c.fragment;
