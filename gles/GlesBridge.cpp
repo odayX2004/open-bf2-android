@@ -21,16 +21,25 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <atomic>
 #include <deque>
 #include <map>
 #include <set>
 #include <string>
 #include <tuple>
+#include <unordered_map>
+#include <unistd.h>
+#if !defined(__ANDROID__)
+#include <sys/syscall.h>
+#endif
 #include <time.h>
 #include <vector>
 
 namespace bf2metal {
+
+struct APerformanceHintManager;
+struct APerformanceHintSession;
 
 std::atomic<bool> g_appPaused{false};
 
@@ -335,13 +344,20 @@ static void decodeBlocks(unsigned f, const unsigned char* src, unsigned pitch, u
     rgba.assign(std::size_t(width) * height * 4, 0);
     const unsigned bw = (width + 3) / 4, bh = (height + 3) / 4, size = formatBytes(f);
     unsigned char px[16][4];
+    auto* pixels = reinterpret_cast<std::uint32_t*>(rgba.data());
     for (unsigned by = 0; by < bh; ++by)
         for (unsigned bx = 0; bx < bw; ++bx) {
             decodeBlock(f, src + std::size_t(by) * pitch + std::size_t(bx) * size, px);
             for (unsigned y = 0; y < 4; ++y)
                 for (unsigned x = 0; x < 4; ++x) {
                     const unsigned X = bx * 4 + x, Y = by * 4 + y;
-                    if (X < width && Y < height) std::memcpy(&rgba[(std::size_t(Y) * width + X) * 4], px[y * 4 + x], 4);
+                    if (X < width && Y < height) {
+                        const unsigned char* source = px[y * 4 + x];
+                        std::uint32_t pixel = 0;
+                        auto* channels = reinterpret_cast<unsigned char*>(&pixel);
+                        channels[0] = source[0]; channels[1] = source[1]; channels[2] = source[2]; channels[3] = source[3];
+                        pixels[std::size_t(Y) * width + X] = pixel;
+                    }
                 }
         }
 }
@@ -349,10 +365,10 @@ static void decodeBlocks(unsigned f, const unsigned char* src, unsigned pitch, u
 // Decoded RGBA8 texels -> RGB5_A1 (GL_UNSIGNED_SHORT_5_5_5_1), in place.
 static void packRgb5a1(std::vector<unsigned char>& rgba, std::size_t texels)
 {
+    auto* packed = reinterpret_cast<std::uint16_t*>(rgba.data());
     for (std::size_t i = 0; i < texels; ++i) {
         const unsigned char* p = &rgba[i * 4];
-        const std::uint16_t v = std::uint16_t(((p[0] >> 3) << 11) | ((p[1] >> 3) << 6) | ((p[2] >> 3) << 1) | (p[3] >> 7));
-        std::memcpy(&rgba[i * 2], &v, 2);
+        packed[i] = std::uint16_t(((p[0] >> 3) << 11) | ((p[1] >> 3) << 6) | ((p[2] >> 3) << 1) | (p[3] >> 7));
     }
 }
 
@@ -391,7 +407,7 @@ struct Buffer { std::vector<unsigned char> bytes; GLuint id = 0; bool dirty = tr
 struct VertexLayout { std::vector<VertexElement> elements; };
 struct Program {
     ProgramDesc desc;
-    GLuint shader = 0;
+    GLuint shader = 0, noAlphaTestShader = 0;
     std::string error;
     unsigned floats = 0, ints = 0, bools = 0; // uniform array lengths (vec4, ivec4, bool)
 };
@@ -406,6 +422,28 @@ struct Linked {
     GLint fixup = -1, bgra = -1, alpha = -1, factor = -1, fog = -1;
 };
 using FboKey = std::tuple<GLuint, unsigned, unsigned, GLuint, unsigned, unsigned>;
+using ProgramKey = std::tuple<const Program*, const Program*, bool>;
+struct SamplerKey {
+    unsigned address[3], minFilter, magFilter, mipFilter, border;
+    std::uint32_t minLodBits;
+    bool mipmapped;
+    bool operator==(const SamplerKey& other) const
+    {
+        return address[0] == other.address[0] && address[1] == other.address[1] && address[2] == other.address[2] &&
+               minFilter == other.minFilter && magFilter == other.magFilter && mipFilter == other.mipFilter && border == other.border &&
+               minLodBits == other.minLodBits && mipmapped == other.mipmapped;
+    }
+};
+struct SamplerKeyHash {
+    std::size_t operator()(const SamplerKey& key) const
+    {
+        std::size_t hash = key.minLodBits;
+        auto combine = [&hash](std::size_t value) { hash ^= value + std::size_t(0x9e3779b9) + (hash << 6) + (hash >> 2); };
+        for (unsigned value : key.address) combine(value);
+        combine(key.minFilter); combine(key.magFilter); combine(key.mipFilter); combine(key.border); combine(key.mipmapped);
+        return hash;
+    }
+};
 static constexpr GLuint kUnknownTexture = ~GLuint(0);
 struct Frame {
     SDL_Window* window = nullptr;
@@ -416,8 +454,11 @@ struct Frame {
     GLuint vao = 0, readFbo = 0, scratchVbo[16] = {}, scratchIbo = 0, emptyFragment = 0;
     GLuint unbound[3] = {}; // 2D, cube, 3D
     std::map<FboKey, GLuint> fbos;
-    std::map<std::pair<const Program*, const Program*>, Linked> programs;
-    std::map<std::string, GLuint> samplers;
+    std::map<ProgramKey, Linked> programs;
+    std::set<Program*> shaderPrograms;
+    std::unordered_map<SamplerKey, GLuint, SamplerKeyHash> samplers;
+    ProgramKey recentProgramKey = {};
+    Linked* recentProgram = nullptr;
     Occlusion* counting = nullptr;
     unsigned long frames = 0;
     GLuint currentProgram = 0;
@@ -450,15 +491,91 @@ struct Frame {
     GLboolean depthMask = GL_FALSE;
     bool fpsSwapIntervalSet = false, frameDeadlineKnown = false;
     struct timespec frameDeadline = {};
+    APerformanceHintSession* performanceSession = nullptr;
+    bool frameWorkStartKnown = false;
+    struct timespec frameWorkStart = {};
+    std::int64_t performanceTargetNs = 0;
     // event-query fences (submitFence), oldest first; ids at or below fenceDone have signalled
     std::deque<std::pair<std::uint64_t, GLsync>> fences;
     std::uint64_t fenceSerial = 0, fenceDone = 0;
 };
 static Frame* gFrame = nullptr; // the one device frame; textures and programs carry no frame pointer
+struct PerformanceHintApi {
+    using GetManager = APerformanceHintManager* (*)();
+    using CreateSession = APerformanceHintSession* (*)(APerformanceHintManager*, const std::int32_t*, std::size_t, std::int64_t);
+    using ReportDuration = int (*)(APerformanceHintSession*, std::int64_t);
+    using UpdateTarget = int (*)(APerformanceHintSession*, std::int64_t);
+    using CloseSession = void (*)(APerformanceHintSession*);
+    void* library = nullptr;
+    GetManager getManager = nullptr;
+    CreateSession createSession = nullptr;
+    ReportDuration reportDuration = nullptr;
+    UpdateTarget updateTarget = nullptr;
+    CloseSession closeSession = nullptr;
+};
+static const PerformanceHintApi& performanceHintApi()
+{
+    static const PerformanceHintApi api = [] {
+        PerformanceHintApi loaded;
+        loaded.library = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+        if (!loaded.library) return loaded;
+        loaded.getManager = reinterpret_cast<PerformanceHintApi::GetManager>(dlsym(loaded.library, "APerformanceHint_getManager"));
+        loaded.createSession = reinterpret_cast<PerformanceHintApi::CreateSession>(dlsym(loaded.library, "APerformanceHint_createSession"));
+        loaded.reportDuration = reinterpret_cast<PerformanceHintApi::ReportDuration>(dlsym(loaded.library, "APerformanceHint_reportActualWorkDuration"));
+        loaded.updateTarget = reinterpret_cast<PerformanceHintApi::UpdateTarget>(dlsym(loaded.library, "APerformanceHint_updateTargetWorkDuration"));
+        loaded.closeSession = reinterpret_cast<PerformanceHintApi::CloseSession>(dlsym(loaded.library, "APerformanceHint_closeSession"));
+        if (!loaded.getManager || !loaded.createSession || !loaded.reportDuration || !loaded.updateTarget || !loaded.closeSession) {
+            dlclose(loaded.library);
+            loaded = {};
+        }
+        return loaded;
+    }();
+    return api;
+}
+static std::int32_t renderThreadId()
+{
+#if defined(__ANDROID__)
+    return static_cast<std::int32_t>(gettid());
+#else
+    return static_cast<std::int32_t>(syscall(SYS_gettid));
+#endif
+}
+static void startFrameWork(Frame* f, int fps)
+{
+    if (fps <= 0 || g_appPaused.load(std::memory_order_relaxed)) return;
+    const PerformanceHintApi& api = performanceHintApi();
+    if (!api.createSession) return;
+    const std::int64_t target = 1000000000LL / fps;
+    if (!f->performanceSession) {
+        APerformanceHintManager* manager = api.getManager();
+        const std::int32_t threadId = renderThreadId();
+        if (manager) f->performanceSession = api.createSession(manager, &threadId, 1, target);
+        f->performanceTargetNs = f->performanceSession ? target : 0;
+    } else if (f->performanceTargetNs != target) {
+        api.updateTarget(f->performanceSession, target);
+        f->performanceTargetNs = target;
+    }
+    if (!f->frameWorkStartKnown && clock_gettime(CLOCK_MONOTONIC, &f->frameWorkStart) == 0)
+        f->frameWorkStartKnown = true;
+}
+static void finishFrameWork(Frame* f, int fps)
+{
+    if (f->frameWorkStartKnown && f->performanceSession && fps > 0) {
+        struct timespec end{};
+        if (clock_gettime(CLOCK_MONOTONIC, &end) == 0) {
+            const std::int64_t actual = (std::int64_t(end.tv_sec) - f->frameWorkStart.tv_sec) * 1000000000LL +
+                                        (end.tv_nsec - f->frameWorkStart.tv_nsec);
+            if (actual > 0 && actual <= f->performanceTargetNs * 4)
+                performanceHintApi().reportDuration(f->performanceSession, actual);
+        }
+    }
+    f->frameWorkStartKnown = false;
+}
 static void invalidateGlState(Frame* f)
 {
     if (!f) return;
     f->programKnown = false;
+    f->recentProgram = nullptr;
     f->vaoKnown = false;
     f->cullKnown = false;
     f->cullFaceKnown = false;
@@ -699,6 +816,7 @@ static void forgetTexture(Frame* f, GLuint id)
             it = f->fbos.erase(it);
         } else ++it;
     }
+    if (gFrame) gFrame->shaderPrograms.erase(p);
 }
 
 // ------------------------------------------------------------------------------------------ textures
@@ -802,6 +920,7 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
     glesLog("%s / %s / %s", reinterpret_cast<const char*>(glGetString(GL_VENDOR)), reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
             reinterpret_cast<const char*>(glGetString(GL_VERSION)));
     auto* f = new Frame;
+    f->samplers.reserve(32);
     gFrame = f;
     invalidateGlState(f);
     f->window = window; f->context = context; f->width = width; f->height = height; f->vsync = vsync; f->depthBuffer = depth;
@@ -842,11 +961,22 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
 void destroyFrame(Frame* f)
 {
     if (!f) return;
+    f->recentProgram = nullptr;
     for (auto& e : f->programs) if (e.second.program) glDeleteProgram(e.second.program);
+    f->programs.clear();
+    for (Program* p : f->shaderPrograms) {
+        if (p->shader) { glDeleteShader(p->shader); p->shader = 0; }
+        if (p->noAlphaTestShader) { glDeleteShader(p->noAlphaTestShader); p->noAlphaTestShader = 0; }
+    }
+    f->shaderPrograms.clear();
     for (auto& e : f->fbos) glDeleteFramebuffers(1, &e.second);
     for (auto& e : f->samplers) glDeleteSamplers(1, &e.second);
     for (auto& e : f->fences) glDeleteSync(e.second);
     for (Texture* t : {&f->color, &f->depthTex}) if (t->id) glDeleteTextures(1, &t->id);
+    if (f->performanceSession) {
+        performanceHintApi().closeSession(f->performanceSession);
+        f->performanceSession = nullptr;
+    }
     if (gFrame == f) gFrame = nullptr;
     if (f->context) SDL_GL_DestroyContext(f->context);
     delete f;
@@ -857,6 +987,7 @@ bool reset(Frame* f, unsigned width, unsigned height, bool vsync, bool depth, un
     SDL_GL_SetSwapInterval(vsync ? 1 : 0);
     f->fpsSwapIntervalSet = false;
     f->frameDeadlineKnown = false;
+    f->frameWorkStartKnown = false;
     backTargets(f);
     invalidateGlState(f);
     return true;
@@ -915,8 +1046,9 @@ static void stopCounting(Frame* f)
 }
 PresentResult present(Frame* f, void* window, bool)
 {
-    if (g_appPaused.load(std::memory_order_relaxed)) return PresentResult::ok;
+    if (g_appPaused.load(std::memory_order_relaxed)) { f->frameWorkStartKnown = false; return PresentResult::ok; }
     const int fps = maxFrameRate();
+    startFrameWork(f, fps);
     if (fps > 0 && !f->fpsSwapIntervalSet) {
         SDL_GL_SetSwapInterval(0);
         f->fpsSwapIntervalSet = true;
@@ -942,6 +1074,7 @@ PresentResult present(Frame* f, void* window, bool)
     glClear(GL_COLOR_BUFFER_BIT);
     glBlitFramebuffer(0, 0, GLint(f->width), GLint(f->height), dx, dy + dh, dx + dw, dy, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     SDL_GL_SwapWindow(target);
+    finishFrameWork(f, fps);
     if (fps > 0) {
         struct timespec now{};
         if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
@@ -1322,9 +1455,10 @@ static unsigned arrayLength(const std::string& text, const std::string& name)
     if (at == std::string::npos) return 0;
     return unsigned(std::strtoul(text.c_str() + at + name.size() + 1, nullptr, 10));
 }
-Program* createProgram(Frame*, const ProgramDesc& desc)
+Program* createProgram(Frame* frame, const ProgramDesc& desc)
 {
     auto* p = new Program;
+    if (frame) frame->shaderPrograms.insert(p);
     p->desc = desc;
     const std::string& text = desc.msl;
     const std::string prefix = desc.vertex ? "vs_" : "ps_";
@@ -1356,23 +1490,63 @@ void destroyProgram(Program* p)
     if (!p) return;
     if (gFrame)
         for (auto it = gFrame->programs.begin(); it != gFrame->programs.end();) {
-            if (it->first.first == p || it->first.second == p) {
+            if (std::get<0>(it->first) == p || std::get<1>(it->first) == p) {
+                if (gFrame->recentProgram == &it->second) gFrame->recentProgram = nullptr;
                 if (gFrame->programKnown && gFrame->currentProgram == it->second.program) gFrame->programKnown = false;
                 if (it->second.program) glDeleteProgram(it->second.program);
                 it = gFrame->programs.erase(it);
             } else ++it;
         }
+    if (gFrame && (std::get<0>(gFrame->recentProgramKey) == p || std::get<1>(gFrame->recentProgramKey) == p))
+        gFrame->recentProgram = nullptr;
     if (p->shader) glDeleteShader(p->shader);
+    if (p->noAlphaTestShader) glDeleteShader(p->noAlphaTestShader);
     delete p;
 }
-static const Linked* link(Frame* f, const Program* vs, const Program* fs, std::string& error)
+static GLuint opaqueShader(Program* p, std::string& error)
 {
-    const auto key = std::make_pair(vs, fs);
+    static const char begin[] = "// BF2_ALPHA_TEST_BEGIN";
+    static const char end[] = "// BF2_ALPHA_TEST_END";
+    const std::size_t first = p->desc.msl.find(begin);
+    if (first == std::string::npos) return p->shader;
+    const std::size_t last = p->desc.msl.find(end, first + sizeof(begin) - 1);
+    if (last == std::string::npos) return p->shader;
+    if (p->noAlphaTestShader) return p->noAlphaTestShader;
+    std::string source = p->desc.msl;
+    source.erase(first, last + sizeof(end) - 1 - first);
+    GLuint shader = glCreateShader(GL_FRAGMENT_SHADER);
+    const char* text = source.c_str();
+    glShaderSource(shader, 1, &text, nullptr);
+    glCompileShader(shader);
+    GLint ok = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char info[4096] = {};
+        glGetShaderInfoLog(shader, sizeof(info) - 1, nullptr, info);
+        error = std::string("opaque pixel shader compile: ") + info;
+        glesLog("%s\n----\n%s\n----", error.c_str(), text);
+        glDeleteShader(shader);
+        return 0;
+    }
+    p->noAlphaTestShader = shader;
+    return shader;
+}
+static const Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTest, std::string& error)
+{
+    const ProgramKey key{vs, fs, alphaTest};
+    if (f->recentProgram && f->recentProgramKey == key) {
+        if (!f->recentProgram->program) error = "program link failed earlier";
+        return f->recentProgram->program ? f->recentProgram : nullptr;
+    }
     auto it = f->programs.find(key);
     if (it != f->programs.end()) {
+        f->recentProgramKey = key;
+        f->recentProgram = &it->second;
         if (!it->second.program) error = "program link failed earlier";
         return it->second.program ? &it->second : nullptr;
     }
+    GLuint fragmentShader = fs ? (alphaTest ? fs->shader : opaqueShader(fs, error)) : f->emptyFragment;
+    if (fs && !fragmentShader) return nullptr;
     Linked l;
     l.program = glCreateProgram();
     if (!f->emptyFragment) {
@@ -1382,7 +1556,7 @@ static const Linked* link(Frame* f, const Program* vs, const Program* fs, std::s
         glCompileShader(f->emptyFragment);
     }
     glAttachShader(l.program, vs->shader);
-    glAttachShader(l.program, fs ? fs->shader : f->emptyFragment);
+    glAttachShader(l.program, fs ? fragmentShader : f->emptyFragment);
     for (const auto& in : vs->desc.inputs) glBindAttribLocation(l.program, in.reg, ("bf2_in" + std::to_string(in.reg)).c_str());
     glLinkProgram(l.program);
     GLint ok = 0;
@@ -1394,7 +1568,9 @@ static const Linked* link(Frame* f, const Program* vs, const Program* fs, std::s
         glesLog("program link failed: %s\n---- vertex\n%s\n---- pixel\n%s", info, vs->desc.msl.c_str(), fs ? fs->desc.msl.c_str() : "(none)");
         glDeleteProgram(l.program);
         l.program = 0;
-        f->programs[key] = l;
+        auto inserted = f->programs.emplace(key, l).first;
+        f->recentProgramKey = key;
+        f->recentProgram = &inserted->second;
         return nullptr;
     }
     auto loc = [&](const char* n) { return glGetUniformLocation(l.program, n); };
@@ -1414,7 +1590,10 @@ static const Linked* link(Frame* f, const Program* vs, const Program* fs, std::s
             if (at >= 0) glUniform1i(at, GLint(s.slot));
         }
     glCheck("link");
-    return &(f->programs[key] = l);
+    auto inserted = f->programs.emplace(key, l).first;
+    f->recentProgramKey = key;
+    f->recentProgram = &inserted->second;
+    return f->recentProgram;
 }
 // Constants arrive packed as Device's packUniforms lays them out: vec4 floats, ivec4 ints, one byte per bool.
 static void constants(const Program* p, GLint f, GLint i, GLint b, const std::vector<std::uint8_t>& bytes)
@@ -1435,9 +1614,11 @@ static void constants(const Program* p, GLint f, GLint i, GLint b, const std::ve
 }
 static GLuint sampler(Frame* f, const SamplerMapping& m, bool mipmapped)
 {
-    char key[192];
-    std::snprintf(key, sizeof(key), "%u,%u,%u,%u,%u,%u,%g,%u,%d", m.address[0], m.address[1], m.address[2], m.minFilter, m.magFilter,
-                  m.mipFilter, double(m.minLod), m.border, int(mipmapped));
+    SamplerKey key{};
+    std::copy(m.address, m.address + 3, key.address);
+    key.minFilter = m.minFilter; key.magFilter = m.magFilter; key.mipFilter = m.mipFilter;
+    key.border = m.border; key.mipmapped = mipmapped;
+    std::memcpy(&key.minLodBits, &m.minLod, sizeof(key.minLodBits));
     auto it = f->samplers.find(key);
     if (it != f->samplers.end()) return it->second;
     GLuint s = 0;
@@ -1546,12 +1727,13 @@ int occlusionResult(Frame* f, Occlusion* o, bool flush, std::uint64_t& samples)
 // ------------------------------------------------------------------------------------------ draw
 bool draw(Frame* f, const DrawCall& c, std::string& error)
 {
-    if (g_appPaused.load(std::memory_order_relaxed)) return true;
+    if (g_appPaused.load(std::memory_order_relaxed)) { f->frameWorkStartKnown = false; return true; }
+    startFrameWork(f, maxFrameRate());
     if (!c.vertex || !c.vertex->shader) { error = "vertex shader: " + (c.vertex ? c.vertex->error : std::string("missing")); return false; }
     const auto& s = c.state;
-    const Program* fragment = c.fragment;
+    Program* fragment = c.fragment;
     if (fragment && !fragment->shader) { error = "pixel shader: " + fragment->error; return false; }
-    const Linked* l = link(f, c.vertex, fragment, error);
+    const Linked* l = link(f, c.vertex, fragment, s.alphaTest, error);
     if (!l) return false;
 
     // occlusion: one ANY_SAMPLES_PASSED query per run of draws counted for the same D3D query
