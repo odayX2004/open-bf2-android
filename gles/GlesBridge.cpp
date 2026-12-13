@@ -495,6 +495,7 @@ struct Frame {
     bool frameWorkStartKnown = false;
     struct timespec frameWorkStart = {};
     std::int64_t performanceTargetNs = 0;
+    bool performanceUnavailable = false;
     // event-query fences (submitFence), oldest first; ids at or below fenceDone have signalled
     std::deque<std::pair<std::uint64_t, GLsync>> fences;
     std::uint64_t fenceSerial = 0, fenceDone = 0;
@@ -543,14 +544,18 @@ static std::int32_t renderThreadId()
 static void startFrameWork(Frame* f, int fps)
 {
     if (fps <= 0 || g_appPaused.load(std::memory_order_relaxed)) return;
+    if (f->performanceUnavailable) return;
     const PerformanceHintApi& api = performanceHintApi();
-    if (!api.createSession) return;
+    if (!api.createSession) { f->performanceUnavailable = true; return; }
     const std::int64_t target = 1000000000LL / fps;
     if (!f->performanceSession) {
         APerformanceHintManager* manager = api.getManager();
-        const std::int32_t threadId = renderThreadId();
-        if (manager) f->performanceSession = api.createSession(manager, &threadId, 1, target);
+        if (manager) {
+            const std::int32_t threadId = renderThreadId();
+            f->performanceSession = api.createSession(manager, &threadId, 1, target);
+        }
         f->performanceTargetNs = f->performanceSession ? target : 0;
+        if (!f->performanceSession) { f->performanceUnavailable = true; return; }
     } else if (f->performanceTargetNs != target) {
         api.updateTarget(f->performanceSession, target);
         f->performanceTargetNs = target;
@@ -816,7 +821,6 @@ static void forgetTexture(Frame* f, GLuint id)
             it = f->fbos.erase(it);
         } else ++it;
     }
-    if (gFrame) gFrame->shaderPrograms.erase(p);
 }
 
 // ------------------------------------------------------------------------------------------ textures
@@ -1501,6 +1505,7 @@ void destroyProgram(Program* p)
         gFrame->recentProgram = nullptr;
     if (p->shader) glDeleteShader(p->shader);
     if (p->noAlphaTestShader) glDeleteShader(p->noAlphaTestShader);
+    if (gFrame) gFrame->shaderPrograms.erase(p);
     delete p;
 }
 static GLuint opaqueShader(Program* p, std::string& error)
