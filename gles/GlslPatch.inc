@@ -316,13 +316,15 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
         code += "\t_gl_FragData_0.rgb = mix(bf2_fog[0].rgb, _gl_FragData_0.rgb, clamp(float(" + factor + "), 0.0, 1.0));\n";
     }
     if (color)
-        code += "\t{ int bf2_f = int(bf2_alpha.x); if (bf2_f != 0) {\n"
+        code += "// BF2_ALPHA_TEST_BEGIN\n"
+                "\t{ int bf2_f = int(bf2_alpha.x); if (bf2_f != 0) {\n"
                 "\t\tfloat bf2_a = floor(clamp(_gl_FragData_0.a, 0.0, 1.0) * 255.0 + 0.5), bf2_r = bf2_alpha.y; bool bf2_pass;\n"
                 "\t\tswitch (bf2_f) { case 1: bf2_pass = false; break; case 2: bf2_pass = bf2_a < bf2_r; break;\n"
                 "\t\tcase 3: bf2_pass = bf2_a == bf2_r; break; case 4: bf2_pass = bf2_a <= bf2_r; break;\n"
                 "\t\tcase 5: bf2_pass = bf2_a > bf2_r; break; case 6: bf2_pass = bf2_a != bf2_r; break;\n"
                 "\t\tcase 7: bf2_pass = bf2_a >= bf2_r; break; default: bf2_pass = true; break; }\n"
-                "\t\tif (!bf2_pass) discard; } }\n";
+                "\t\tif (!bf2_pass) discard; } }\n"
+                "// BF2_ALPHA_TEST_END\n";
     if (!mainBody(s, open, close)) { error = "no main"; return false; }
     s.insert(close, code);
     const std::size_t prec = floatPrecision(s);
