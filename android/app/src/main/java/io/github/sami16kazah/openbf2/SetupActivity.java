@@ -38,6 +38,8 @@ import java.util.List;
 public class SetupActivity extends Activity {
     private static final int PICK_FOLDER = 1;
     private static final int PICK_MAPS = 2, PICK_MOD_FOLDER = 3, PICK_MOD_FILE = 4, PICK_ONLINE_MAPS = 5;
+    private static final String PERFORMANCE_PREFS = "performance";
+    private static final int[] FRAME_RATE_LIMITS = {30, 45, 60, 0};
     private static final String MODS_LABEL = "Add mods (a mod's folder, a folder of mods, or a mod's .zip / self-extracting .exe)";
     private static final String MAPS_LABEL = "Add maps (a folder of map folders, e.g. a 64-player singleplayer pack)";
     /** What OpenBF2 reads from an installation: folders, then single files (optional ones may be missing). */
@@ -77,6 +79,25 @@ public class SetupActivity extends Activity {
 
     static File gameDir(Activity a) {
         return new File(a.getExternalFilesDir(null), "game");
+    }
+
+    static int frameRateLimit(android.content.Context context) {
+        int value = context.getSharedPreferences(PERFORMANCE_PREFS, MODE_PRIVATE).getInt("max_fps", 30);
+        for (int fps : FRAME_RATE_LIMITS) if (fps == value) return fps;
+        return 30;
+    }
+
+    private static int frameRateLimitIndex(int fps) {
+        for (int i = 0; i < FRAME_RATE_LIMITS.length; i++) if (FRAME_RATE_LIMITS[i] == fps) return i;
+        return 0;
+    }
+
+    static boolean lowPowerAudio(android.content.Context context) {
+        return context.getSharedPreferences(PERFORMANCE_PREFS, MODE_PRIVATE).getBoolean("low_power_audio", true);
+    }
+
+    static boolean batteryResolution(android.content.Context context) {
+        return context.getSharedPreferences(PERFORMANCE_PREFS, MODE_PRIVATE).getBoolean("battery_resolution", false);
     }
 
     /** The build (date and commit, from tools/build_apk.sh): which APK a log came from. */
@@ -147,7 +168,11 @@ public class SetupActivity extends Activity {
      *  launcher is back, unless the engine asked for a restart (GameActivity.restartFile): then the game starts
      *  again at once with the restart's command line. */
     private void startGame() {
-        startActivity(new Intent(this, GameActivity.class));
+        Intent launch = new Intent(this, GameActivity.class);
+        launch.putExtra(GameActivity.EXTRA_MAX_FPS, frameRateLimit(this));
+        launch.putExtra(GameActivity.EXTRA_LOW_POWER_AUDIO, lowPowerAudio(this));
+        launch.putExtra(GameActivity.EXTRA_BATTERY_RESOLUTION, batteryResolution(this));
+        startActivity(launch);
     }
 
     @Override
@@ -296,6 +321,12 @@ public class SetupActivity extends Activity {
             graphics.addView(r);
         }
         root.addView(graphics);
+        final int[] frameRateLimit = {frameRateLimit(this)};
+        choice(root, "Frame Rate Limit (FPS)",
+                new String[] {"30 (Battery Saver - default)", "45", "60", "Unlimited (0)"},
+                frameRateLimitIndex(frameRateLimit[0]), v -> frameRateLimit[0] = FRAME_RATE_LIMITS[v]);
+        final CheckBox lowPowerAudio = check(root, "Low-Power Audio (enabled by default)", lowPowerAudio(this));
+        final CheckBox batteryResolution = check(root, "1280x576 (576p Battery; default: 1600x720)", batteryResolution(this));
         // touch controls (FpsPad)
         final TouchSettings touch = TouchSettings.load(this);
         TextView touchLabel = new TextView(this);
@@ -404,6 +435,11 @@ public class SetupActivity extends Activity {
             ModPython.apply(game);
             int quality = graphics.getCheckedRadioButtonId() - 200;
             Graphics.set(game, quality >= 0 && quality < Graphics.NAMES.length ? quality : Graphics.DEFAULT);
+            getSharedPreferences(PERFORMANCE_PREFS, MODE_PRIVATE).edit()
+                    .putInt("max_fps", frameRateLimit[0])
+                    .putBoolean("low_power_audio", lowPowerAudio.isChecked())
+                    .putBoolean("battery_resolution", batteryResolution.isChecked())
+                    .commit();
             int picked = mods.getCheckedRadioButtonId() - 100;
             GameActivity.setMod(game, picked >= 0 && picked < choices.length ? choices[picked][0] : "bf2");
             Unlocks.set(game, unlocks.isChecked());
@@ -510,7 +546,7 @@ public class SetupActivity extends Activity {
         label.setText(name);
         root.addView(label);
         RadioGroup group = new RadioGroup(this);
-        group.setOrientation(RadioGroup.HORIZONTAL);
+        group.setOrientation(options.length > 3 ? RadioGroup.VERTICAL : RadioGroup.HORIZONTAL);
         final int base = choiceIds;
         choiceIds += 10;   // ids of their own: RadioGroup keeps one option checked by id
         for (int i = 0; i < options.length; i++) {
