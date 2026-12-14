@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -143,7 +144,7 @@ public class SetupActivity extends Activity {
         status.setTextSize(15);
         status.setTextColor(Color.LTGRAY);
         status.setGravity(Gravity.CENTER);
-        status.setPadding(0, 32, 0, 32);
+        status.setPadding(dp(24), dp(24), dp(24), dp(24));
         status.setBackground(cardBackground());
         root.addView(status);
         copyView = status;
@@ -151,7 +152,9 @@ public class SetupActivity extends Activity {
         pick = new Button(this);
         pick.setText("Choose Battlefield 2 folder");
         pick.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER));
-        root.addView(pick);
+        LinearLayout.LayoutParams pickParams = new LinearLayout.LayoutParams(-2, -2);
+        pickParams.topMargin = dp(8);
+        root.addView(pick, pickParams);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -214,7 +217,8 @@ public class SetupActivity extends Activity {
         build.setGravity(Gravity.CENTER);
         header.addView(build);
         final TextView summary = new TextView(this);
-        summary.setSingleLine(true);
+        summary.setSingleLine(false);
+        summary.setMaxLines(2);
         summary.setGravity(Gravity.CENTER);
         summary.setTextColor(Color.rgb(208, 214, 208));
         summary.setBackground(cardBackground());
@@ -228,17 +232,23 @@ public class SetupActivity extends Activity {
         String[] tabNames = {"Play", "Performance", "Controls", "Online & Data"};
         LinearLayout tabBar = new LinearLayout(this);
         tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        ScrollView scroll = new ScrollView(this);
         for (int i = 0; i < panels.length; i++) {
             final int selected = i;
             Button tab = new Button(this);
             tab.setText(tabNames[i]);
             tab.setTextSize(11);
+            tab.setAllCaps(false);
+            tab.setMinWidth(0);
+            tab.setMinimumWidth(0);
+            tab.setPadding(dp(8), dp(8), dp(8), dp(8));
             tabs[i] = tab;
-            tabBar.addView(tab, new LinearLayout.LayoutParams(0, -2, 1));
-            tab.setOnClickListener(v -> showTab(panels, tabs, selected));
+            LinearLayout.LayoutParams tabParams = new LinearLayout.LayoutParams(0, -2, 1);
+            tabParams.setMargins(dp(2), 0, dp(2), 0);
+            tabBar.addView(tab, tabParams);
+            tab.setOnClickListener(v -> showTab(panels, tabs, selected, scroll));
         }
         shell.addView(tabBar);
-        ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(Color.rgb(11, 14, 11));
         shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -255,7 +265,7 @@ public class SetupActivity extends Activity {
             cardParams.setMargins(0, 8, 0, 8);
             panelStack.addView(panels[i], cardParams);
         }
-        showTab(panels, tabs, 0);
+        showTab(panels, tabs, 0, scroll);
         LinearLayout footer = new LinearLayout(this);
         footer.setPadding(0, 8, 0, 0);
         shell.addView(footer);
@@ -282,7 +292,9 @@ public class SetupActivity extends Activity {
                 @Override public void onStartTrackingTouch(SeekBar b) {}
                 @Override public void onStopTrackingTouch(SeekBar b) {}
             });
-            root.addView(bar);
+            LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(-1, -2);
+            barParams.bottomMargin = dp(8);
+            root.addView(bar, barParams);
         }
         // the game: Battlefield 2 (mods/bf2), the Special Forces expansion (mods/xpack) or any other mod in mods/
         final RadioGroup mods = new RadioGroup(this);
@@ -422,7 +434,13 @@ public class SetupActivity extends Activity {
             presetButtons[i] = button;
             button.setText(presetNames[i]);
             button.setTextSize(10);
-            presetRow.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
+            button.setAllCaps(false);
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setPadding(dp(8), dp(8), dp(8), dp(8));
+            LinearLayout.LayoutParams presetParams = new LinearLayout.LayoutParams(0, -2, 1);
+            presetParams.setMargins(dp(2), 0, dp(2), 0);
+            presetRow.addView(button, presetParams);
             button.setOnClickListener(v -> {
                 if (preset == 2) {
                     graphics.check(200 + graphicsIndex("Medium"));
@@ -549,7 +567,7 @@ public class SetupActivity extends Activity {
                 if (!text.isEmpty() && key == null) {
                     Toast.makeText(this, CdKeys.PRODUCTS[i] + " CD key: 20 letters and digits (dashes are fine)",
                             Toast.LENGTH_LONG).show();
-                    showTab(panels, tabs, 3);
+                    showTab(panels, tabs, 3, scroll);
                     keyFields[i].requestFocus();
                     return;
                 }
@@ -684,7 +702,9 @@ public class SetupActivity extends Activity {
         }
         group.check(base + Math.max(0, Math.min(options.length - 1, value)));
         group.setOnCheckedChangeListener((g, id) -> sink.set(id - base));
-        root.addView(group);
+        LinearLayout.LayoutParams groupParams = new LinearLayout.LayoutParams(-1, -2);
+        groupParams.bottomMargin = dp(8);
+        root.addView(group, groupParams);
         return group;
     }
 
@@ -703,7 +723,7 @@ public class SetupActivity extends Activity {
         label.setTextColor(label.getCurrentTextColor() == Color.BLACK ? Color.WHITE : label.getCurrentTextColor());
         row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         row.addView(infoButton(title, message));
-        parent.addView(row);
+        addSpacedRow(parent, row);
     }
 
     private void addInfoCheck(LinearLayout parent, CheckBox box, String message) {
@@ -711,7 +731,7 @@ public class SetupActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(box, new LinearLayout.LayoutParams(0, -2, 1));
         row.addView(infoButton(box.getText().toString(), message));
-        parent.addView(row);
+        addSpacedRow(parent, row);
     }
 
     private void addInfoAction(LinearLayout parent, Button action, String message) {
@@ -719,7 +739,13 @@ public class SetupActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(action, new LinearLayout.LayoutParams(0, -2, 1));
         row.addView(infoButton(action.getText().toString(), message));
-        parent.addView(row);
+        addSpacedRow(parent, row);
+    }
+
+    private void addSpacedRow(LinearLayout parent, View row) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(6);
+        parent.addView(row, params);
     }
 
     private Button infoButton(String title, String message) {
@@ -727,19 +753,33 @@ public class SetupActivity extends Activity {
         info.setText("ⓘ");
         info.setTextSize(17);
         info.setAllCaps(false);
+        info.setMinWidth(0);
+        info.setMinimumWidth(0);
+        info.setMinHeight(0);
+        info.setMinimumHeight(0);
+        info.setPadding(dp(10), dp(1), dp(10), dp(1));
         info.setContentDescription("Information about " + title);
         info.setTextColor(Color.rgb(200, 160, 64));
         info.setBackground(cardBackground());
+        LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(dp(38), dp(38));
+        infoParams.leftMargin = dp(8);
+        info.setLayoutParams(infoParams);
         info.setOnClickListener(v -> {
+            TextView dialogTitle = new TextView(this);
+            dialogTitle.setText(title);
+            dialogTitle.setTextSize(20);
+            dialogTitle.setTextColor(Color.rgb(200, 160, 64));
+            dialogTitle.setPadding(dp(24), dp(20), dp(24), dp(12));
             android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
-                    .setTitle(title)
+                    .setCustomTitle(dialogTitle)
                     .setMessage(message)
                     .setPositiveButton("Got it", null)
                     .create();
             dialog.setOnShowListener(ignored -> {
                 dialog.getWindow().setBackgroundDrawable(cardBackground());
                 dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setTextColor(Color.rgb(200, 160, 64));
-                ((TextView) dialog.findViewById(android.R.id.message)).setTextColor(Color.rgb(208, 214, 208));
+                TextView dialogMessage = dialog.findViewById(android.R.id.message);
+                if (dialogMessage != null) dialogMessage.setTextColor(Color.rgb(208, 214, 208));
             });
             dialog.show();
         });
@@ -820,12 +860,18 @@ public class SetupActivity extends Activity {
         return shape;
     }
 
-    private void showTab(LinearLayout[] panels, Button[] tabs, int selected) {
+    private void showTab(LinearLayout[] panels, Button[] tabs, int selected, ScrollView scroll) {
+        scroll.scrollTo(0, 0);
         for (int i = 0; i < panels.length; i++) {
             panels[i].setVisibility(i == selected ? View.VISIBLE : View.GONE);
             tabs[i].setTextColor(i == selected ? Color.rgb(200, 160, 64) : Color.rgb(208, 214, 208));
             tabs[i].setBackground(i == selected ? cardBackground() : null);
         }
+    }
+
+    private int dp(int value) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value,
+                getResources().getDisplayMetrics());
     }
 
     private int graphicsIndex(String name) {
