@@ -1,0 +1,59 @@
+name: Build OpenBF2 Redmi 15 APK
+
+on: [workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  build-redmi15-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Cache signing keystore
+        uses: actions/cache@v4
+        with:
+          path: out/android/dotandroid
+          key: openbf2-signing-key-v1
+
+      - name: Restore signing keystore from Secret if configured
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p out/android/dotandroid
+            echo "$KEYSTORE_B64" | base64 -d > out/android/dotandroid/debug.keystore
+            chmod 644 out/android/dotandroid/debug.keystore
+          fi
+
+      - name: Cache deps, native libs, and gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            out/android/prefix
+            out/android/nativefx
+            out/android/gradle-home
+          key: openbf2-deps-v1-${{ hashFiles('tools/fetch_deps.sh', 'tools/build_android_deps.sh') }}
+          restore-keys: openbf2-deps-v1-
+
+      - name: Apply patch and build universal ARMv8.0-A APK for Redmi 15
+        env:
+          BF2_ARMV82: "0"
+        run: |
+          if git -C engine apply --check ../patches/0001-gles-native-device.patch 2>/dev/null; then
+            git -C engine apply ../patches/0001-gles-native-device.patch
+          fi
+          chmod +x tools/*.sh
+          ./tools/build_apk.sh
+
+      - name: Upload OpenBF2 Redmi 15 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenBF2-Redmi15-APK
+          path: out/android/OpenBF2.apk
