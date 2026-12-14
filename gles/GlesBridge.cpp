@@ -26,6 +26,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <sys/stat.h>
 #include <tuple>
 #include <unordered_map>
 #include <time.h>
@@ -442,6 +443,9 @@ struct Frame {
     SDL_GLContext context = nullptr;
     unsigned width = 0, height = 0;
     bool vsync = true, depthBuffer = true;
+    bool programBinaryCache = false;
+    std::string programBinaryCacheDir;
+    std::vector<GLenum> programBinaryFormats;
     Texture color, depthTex;
     GLuint vao = 0, readFbo = 0, scratchVbo[16] = {}, scratchIbo = 0, emptyFragment = 0;
     GLuint unbound[3] = {}; // 2D, cube, 3D
@@ -836,6 +840,27 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
     glesLog("%s / %s / %s", reinterpret_cast<const char*>(glGetString(GL_VENDOR)), reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
             reinterpret_cast<const char*>(glGetString(GL_VERSION)));
     auto* f = new Frame;
+    GLint binaryFormats = 0;
+    glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &binaryFormats);
+    if (binaryFormats > 0) {
+        std::vector<GLint> formats(static_cast<std::size_t>(binaryFormats), 0);
+        glGetIntegerv(GL_PROGRAM_BINARY_FORMATS, formats.data());
+        f->programBinaryFormats.reserve(formats.size());
+        for (GLint format : formats) f->programBinaryFormats.push_back(GLenum(format));
+    }
+    const char* cacheHome = std::getenv("XDG_CACHE_HOME");
+    if (binaryFormats > 0 && !f->programBinaryFormats.empty() && cacheHome && *cacheHome) {
+        f->programBinaryCacheDir = cacheHome;
+        if (f->programBinaryCacheDir.back() != '/') f->programBinaryCacheDir += '/';
+        f->programBinaryCacheDir += "gles_programs";
+        struct stat cacheStatus = {};
+        const bool cacheHomeReady = mkdir(cacheHome, 0700) == 0 || errno == EEXIST;
+        if (cacheHomeReady && (mkdir(f->programBinaryCacheDir.c_str(), 0700) == 0 || errno == EEXIST) &&
+            stat(f->programBinaryCacheDir.c_str(), &cacheStatus) == 0 && S_ISDIR(cacheStatus.st_mode))
+            f->programBinaryCache = true;
+        else
+            f->programBinaryCacheDir.clear();
+    }
     f->samplers.reserve(32);
     gFrame = f;
     invalidateGlState(f);
@@ -1436,6 +1461,116 @@ void destroyProgram(Program* p)
     if (gFrame) gFrame->shaderPrograms.erase(p);
     delete p;
 }
+static constexpr std::uint32_t kProgramBinaryMagic = fourCC('B', 'F', '2', 'P');
+static constexpr std::uint32_t kMaximumProgramBinarySize = 16u * 1024u * 1024u;
+struct ProgramBinaryHash { std::uint64_t first, second; };
+static void hashByte(ProgramBinaryHash& hash, unsigned char byte)
+{
+    hash.first = (hash.first ^ byte) * UINT64_C(1099511628211);
+    hash.second = (hash.second ^ byte) * UINT64_C(14029467366897019727);
+}
+static void hashString(ProgramBinaryHash& hash, const char* text)
+{
+    const std::uint64_t size = text ? std::strlen(text) : 0;
+    for (unsigned i = 0; i != 8; ++i) hashByte(hash, static_cast<unsigned char>(size >> (i * 8)));
+    if (text)
+        for (std::uint64_t i = 0; i < size; ++i) hashByte(hash, static_cast<unsigned char>(text[i]));
+}
+static void hashUnsigned(ProgramBinaryHash& hash, unsigned value)
+{
+    for (unsigned i = 0; i != 4; ++i) hashByte(hash, static_cast<unsigned char>(value >> (i * 8)));
+}
+static ProgramBinaryHash programBinaryHash(const Program* vs, const Program* fs, bool alphaTest)
+{
+    ProgramBinaryHash hash{UINT64_C(14695981039346656037), UINT64_C(7809847782465536322)};
+    hashString(hash, reinterpret_cast<const char*>(glGetString(GL_VENDOR)));
+    hashString(hash, reinterpret_cast<const char*>(glGetString(GL_RENDERER)));
+    hashString(hash, reinterpret_cast<const char*>(glGetString(GL_VERSION)));
+    hashString(hash, vs->desc.msl.c_str());
+    hashString(hash, fs ? fs->desc.msl.c_str() : "");
+    hashUnsigned(hash, unsigned(vs->desc.inputs.size()));
+    for (const auto& input : vs->desc.inputs) {
+        hashUnsigned(hash, input.reg);
+        hashUnsigned(hash, input.usage);
+        hashUnsigned(hash, input.index);
+    }
+    hashByte(hash, alphaTest ? 1 : 0);
+    return hash;
+}
+static std::string programBinaryPath(const Frame* f, const ProgramBinaryHash& hash)
+{
+    char name[48] = {};
+    std::snprintf(name, sizeof(name), "%016llx%016llx.bin",
+                  static_cast<unsigned long long>(hash.first), static_cast<unsigned long long>(hash.second));
+    return f->programBinaryCacheDir + '/' + name;
+}
+static bool readProgramBinary(const std::string& path, const ProgramBinaryHash& hash, GLenum& format,
+                              std::vector<unsigned char>& binary)
+{
+    std::FILE* file = std::fopen(path.c_str(), "rb");
+    if (!file) return false;
+    std::uint32_t magic = 0, size = 0;
+    std::uint64_t hash1 = 0, hash2 = 0;
+    bool valid = std::fread(&magic, sizeof(magic), 1, file) == 1 &&
+                 std::fread(&hash1, sizeof(hash1), 1, file) == 1 &&
+                 std::fread(&hash2, sizeof(hash2), 1, file) == 1 &&
+                 std::fread(&format, sizeof(format), 1, file) == 1 &&
+                 std::fread(&size, sizeof(size), 1, file) == 1 &&
+                 magic == kProgramBinaryMagic && hash1 == hash.first && hash2 == hash.second &&
+                 size > 0 && size <= kMaximumProgramBinarySize;
+    if (valid) {
+        binary.resize(size);
+        valid = std::fread(binary.data(), 1, size, file) == size && std::fgetc(file) == EOF && !std::ferror(file);
+    }
+    std::fclose(file);
+    if (!valid) binary.clear();
+    return valid;
+}
+static bool loadProgramBinary(GLuint program, GLenum format, const std::vector<unsigned char>& binary)
+{
+    while (glGetError() != GL_NO_ERROR) {}
+    glProgramBinary(program, format, binary.data(), GLsizei(binary.size()));
+    GLint linked = GL_FALSE;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    bool valid = linked == GL_TRUE;
+    for (GLenum error = glGetError(); error != GL_NO_ERROR; error = glGetError()) valid = false;
+    return valid;
+}
+static void writeProgramBinary(const std::string& path, const ProgramBinaryHash& hash, GLenum format,
+                               const std::vector<unsigned char>& binary)
+{
+    if (binary.empty() || binary.size() > kMaximumProgramBinarySize) return;
+    const std::string temporary = path + ".tmp";
+    std::FILE* file = std::fopen(temporary.c_str(), "wb");
+    if (!file) return;
+    const std::uint32_t magic = kProgramBinaryMagic, size = std::uint32_t(binary.size());
+    bool written = std::fwrite(&magic, sizeof(magic), 1, file) == 1 &&
+                   std::fwrite(&hash.first, sizeof(hash.first), 1, file) == 1 &&
+                   std::fwrite(&hash.second, sizeof(hash.second), 1, file) == 1 &&
+                   std::fwrite(&format, sizeof(format), 1, file) == 1 &&
+                   std::fwrite(&size, sizeof(size), 1, file) == 1 &&
+                   std::fwrite(binary.data(), 1, binary.size(), file) == binary.size();
+    if (std::fflush(file) != 0) written = false;
+    if (std::fclose(file) != 0) written = false;
+    if (!written || std::rename(temporary.c_str(), path.c_str()) != 0) std::remove(temporary.c_str());
+}
+static void saveProgramBinary(Frame* f, GLuint program, const ProgramBinaryHash& hash)
+{
+    GLint length = 0;
+    glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH, &length);
+    if (length <= 0 || std::uint32_t(length) > kMaximumProgramBinarySize) return;
+    std::vector<unsigned char> binary(static_cast<std::size_t>(length), 0);
+    GLsizei written = 0;
+    GLenum format = 0;
+    while (glGetError() != GL_NO_ERROR) {}
+    glGetProgramBinary(program, length, &written, &format, binary.data());
+    bool valid = written > 0 && std::uint32_t(written) <= kMaximumProgramBinarySize;
+    for (GLenum error = glGetError(); error != GL_NO_ERROR; error = glGetError()) valid = false;
+    if (!valid) return;
+    if (std::find(f->programBinaryFormats.begin(), f->programBinaryFormats.end(), format) == f->programBinaryFormats.end()) return;
+    binary.resize(std::size_t(written));
+    writeProgramBinary(programBinaryPath(f, hash), hash, format, binary);
+}
 static const Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTest, std::string& error)
 {
     const ProgramKey key{vs, fs, alphaTest};
@@ -1453,18 +1588,46 @@ static const Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTe
     GLuint fragmentShader = fs ? (!alphaTest && fs->noAlphaTestShader ? fs->noAlphaTestShader : fs->shader) : f->emptyFragment;
     Linked l;
     l.program = glCreateProgram();
-    if (!f->emptyFragment) {
-        f->emptyFragment = glCreateShader(GL_FRAGMENT_SHADER);
-        const char* src = "#version 300 es\nprecision highp float;\nlayout(location = 0) out highp vec4 bf2_unused;\nvoid main() { bf2_unused = vec4(0.0); }\n";
-        glShaderSource(f->emptyFragment, 1, &src, nullptr);
-        glCompileShader(f->emptyFragment);
+    glProgramParameteri(l.program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+    bool binaryLoaded = false;
+    ProgramBinaryHash binaryHash{};
+    std::string binaryPath;
+    if (f->programBinaryCache) {
+        binaryHash = programBinaryHash(vs, fs, alphaTest);
+        binaryPath = programBinaryPath(f, binaryHash);
+        GLenum format = 0;
+        std::vector<unsigned char> binary;
+        const bool cachedBinaryValid = readProgramBinary(binaryPath, binaryHash, format, binary);
+        const bool formatSupported = std::find(f->programBinaryFormats.begin(), f->programBinaryFormats.end(), format) !=
+                                     f->programBinaryFormats.end();
+        if (cachedBinaryValid && formatSupported) {
+            binaryLoaded = loadProgramBinary(l.program, format, binary);
+            if (!binaryLoaded) {
+                std::remove(binaryPath.c_str());
+                glDeleteProgram(l.program);
+                l.program = glCreateProgram();
+                glProgramParameteri(l.program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+            }
+        } else {
+            std::remove(binaryPath.c_str());
+        }
     }
-    glAttachShader(l.program, vs->shader);
-    glAttachShader(l.program, fs ? fragmentShader : f->emptyFragment);
-    for (const auto& in : vs->desc.inputs) glBindAttribLocation(l.program, in.reg, ("bf2_in" + std::to_string(in.reg)).c_str());
-    glLinkProgram(l.program);
     GLint ok = 0;
-    glGetProgramiv(l.program, GL_LINK_STATUS, &ok);
+    if (!binaryLoaded) {
+        if (!f->emptyFragment) {
+            f->emptyFragment = glCreateShader(GL_FRAGMENT_SHADER);
+            const char* src = "#version 300 es\nprecision highp float;\nlayout(location = 0) out highp vec4 bf2_unused;\nvoid main() { bf2_unused = vec4(0.0); }\n";
+            glShaderSource(f->emptyFragment, 1, &src, nullptr);
+            glCompileShader(f->emptyFragment);
+        }
+        glAttachShader(l.program, vs->shader);
+        glAttachShader(l.program, fs ? fragmentShader : f->emptyFragment);
+        for (const auto& in : vs->desc.inputs) glBindAttribLocation(l.program, in.reg, ("bf2_in" + std::to_string(in.reg)).c_str());
+        glLinkProgram(l.program);
+        glGetProgramiv(l.program, GL_LINK_STATUS, &ok);
+    } else {
+        ok = GL_TRUE;
+    }
     if (!ok) {
         char info[4096] = {};
         glGetProgramInfoLog(l.program, sizeof(info) - 1, nullptr, info);
@@ -1477,6 +1640,7 @@ static const Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTe
         f->recentProgram = &inserted->second;
         return nullptr;
     }
+    if (!binaryLoaded && f->programBinaryCache) saveProgramBinary(f, l.program, binaryHash);
     auto loc = [&](const char* n) { return glGetUniformLocation(l.program, n); };
     l.vf = loc("vs_uniforms_vec4"); l.vi = loc("vs_uniforms_ivec4"); l.vb = loc("vs_uniforms_bool");
     l.pf = loc("ps_uniforms_vec4"); l.pi = loc("ps_uniforms_ivec4"); l.pb = loc("ps_uniforms_bool");
