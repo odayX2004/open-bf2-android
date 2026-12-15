@@ -37,6 +37,7 @@ namespace bf2metal {
 std::atomic<bool> g_appPaused{false};
 static std::atomic<int> g_perfFpsX10{0};
 static std::atomic<int> g_perfFrameMsX10{0};
+static std::atomic<bool> g_perfReset{false};
 
 [[noreturn]] void frontier(const char* method)
 {
@@ -984,13 +985,18 @@ static void stopCounting(Frame* f)
 }
 PresentResult present(Frame* f, void* window, bool)
 {
+    static timespec previous{};
+    static long long elapsedNs = 0, frameNs = 0;
+    static unsigned frames = 0;
+    static bool started = false;
     if (g_appPaused.load(std::memory_order_relaxed)) return PresentResult::ok;
+    if (g_perfReset.exchange(false, std::memory_order_relaxed)) {
+        elapsedNs = frameNs = 0;
+        frames = 0;
+        started = false;
+    }
     timespec perfNow{};
     if (clock_gettime(CLOCK_MONOTONIC, &perfNow) == 0) {
-        static timespec previous{};
-        static long long elapsedNs = 0, frameNs = 0;
-        static unsigned frames = 0;
-        static bool started = false;
         if (!started) {
             previous = perfNow;
             started = true;
@@ -1963,4 +1969,5 @@ extern "C" void bf2GlesGetPerfStats(int* fpsX10, int* frameMsX10)
 extern "C" void bf2GlesSetAppPaused(bool paused)
 {
     bf2metal::g_appPaused.store(paused, std::memory_order_relaxed);
+    bf2metal::g_perfReset.store(true, std::memory_order_relaxed);
 }
