@@ -103,12 +103,26 @@ public class SetupActivity extends Activity {
         return context.getSharedPreferences(PERFORMANCE_PREFS, MODE_PRIVATE).getBoolean("battery_resolution", false);
     }
 
+    static boolean performanceOverlay(android.content.Context context) {
+        return context.getSharedPreferences(PERFORMANCE_PREFS, MODE_PRIVATE).getBoolean("performance_overlay", false);
+    }
+
     /** The build (date and commit, from tools/build_apk.sh): which APK a log came from. */
     static String buildName(Activity a) {
         try {
             return a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName;
         } catch (Exception e) {
             return "?";
+        }
+    }
+
+    private String buildProfile() {
+        try {
+            android.content.pm.ApplicationInfo app = getPackageManager().getApplicationInfo(
+                    getPackageName(), android.content.pm.PackageManager.GET_META_DATA);
+            return app.metaData.getString("openbf2.build_profile", "");
+        } catch (Exception e) {
+            return "";
         }
     }
 
@@ -178,6 +192,7 @@ public class SetupActivity extends Activity {
         launch.putExtra(GameActivity.EXTRA_MAX_FPS, frameRateLimit(this));
         launch.putExtra(GameActivity.EXTRA_LOW_POWER_AUDIO, lowPowerAudio(this));
         launch.putExtra(GameActivity.EXTRA_BATTERY_RESOLUTION, batteryResolution(this));
+        launch.putExtra(GameActivity.EXTRA_PERFORMANCE_OVERLAY, performanceOverlay(this));
         startActivity(launch);
     }
 
@@ -211,6 +226,12 @@ public class SetupActivity extends Activity {
         title.setTextColor(Color.rgb(200, 160, 64));
         title.setGravity(Gravity.CENTER);
         header.addView(title);
+        TextView profile = new TextView(this);
+        profile.setText(buildProfile());
+        profile.setTextSize(12);
+        profile.setTextColor(Color.rgb(150, 158, 150));
+        profile.setGravity(Gravity.CENTER);
+        header.addView(profile);
         TextView build = new TextView(this);
         build.setText("build " + buildName(this));
         build.setTextColor(Color.GRAY);
@@ -390,6 +411,12 @@ public class SetupActivity extends Activity {
                 });
         final CheckBox lowPowerAudio = check(root, "Low-Power Audio", lowPowerAudio(this));
         final CheckBox batteryResolution = check(root, "1280x576 (576p Battery)", batteryResolution(this));
+        final CheckBox performanceOverlay = new CheckBox(this);
+        performanceOverlay.setText("Performance Overlay (FPS / Frame Time / Temp / RAM)");
+        performanceOverlay.setTextColor(Color.WHITE);
+        performanceOverlay.setChecked(performanceOverlay(this));
+        addInfoCheck(root, performanceOverlay, "Show live frame rate, frame time, battery temperature, and this game's resident memory while playing. Updates once per second; off by default.");
+        performanceOverlay.setOnCheckedChangeListener((b, on) -> summaryUpdate[0].run());
         lowPowerAudio.setOnCheckedChangeListener((b, on) -> {
             activePresetUpdate[0].run();
             summaryUpdate[0].run();
@@ -466,7 +493,8 @@ public class SetupActivity extends Activity {
             String presetName = activePreset[0] < 0 ? "Custom" : presetNames[activePreset[0]];
             summary.setText(modName + " · " + frameRateLimit[0] + " FPS · "
                     + (batteryResolution.isChecked() ? "576p" : "720p") + " · "
-                    + graphicsName + " · " + values[0] + " bots · skill " + values[1] + "% · " + presetName);
+                    + graphicsName + " · " + values[0] + " bots · skill " + values[1] + "% · " + presetName
+                    + (performanceOverlay.isChecked() ? " · Overlay" : ""));
         };
         summaryUpdate[0].run();
         // touch controls (FpsPad)
@@ -583,6 +611,7 @@ public class SetupActivity extends Activity {
                     .putInt("max_fps", frameRateLimit[0])
                     .putBoolean("low_power_audio", lowPowerAudio.isChecked())
                     .putBoolean("battery_resolution", batteryResolution.isChecked())
+                    .putBoolean("performance_overlay", performanceOverlay.isChecked())
                     .commit();
             int picked = mods.getCheckedRadioButtonId() - 100;
             GameActivity.setMod(game, picked >= 0 && picked < choices.length ? choices[picked][0] : "bf2");

@@ -35,6 +35,8 @@
 namespace bf2metal {
 
 std::atomic<bool> g_appPaused{false};
+static std::atomic<int> g_perfFpsX10{0};
+static std::atomic<int> g_perfFrameMsX10{0};
 
 [[noreturn]] void frontier(const char* method)
 {
@@ -983,6 +985,39 @@ static void stopCounting(Frame* f)
 PresentResult present(Frame* f, void* window, bool)
 {
     if (g_appPaused.load(std::memory_order_relaxed)) return PresentResult::ok;
+    timespec perfNow{};
+    if (clock_gettime(CLOCK_MONOTONIC, &perfNow) == 0) {
+        static timespec previous{};
+        static long long elapsedNs = 0, frameNs = 0;
+        static unsigned frames = 0;
+        static bool started = false;
+        if (!started) {
+            previous = perfNow;
+            started = true;
+        } else {
+            const long long delta = (perfNow.tv_sec - previous.tv_sec) * 1000000000LL
+                    + perfNow.tv_nsec - previous.tv_nsec;
+            previous = perfNow;
+            if (delta > 0 && delta <= 2000000000LL) {
+                elapsedNs += delta;
+                frameNs += delta;
+                ++frames;
+                if (elapsedNs >= 500000000LL && frames) {
+                    const int measuredFpsX10 = int((frames * 10000000000LL + elapsedNs / 2) / elapsedNs);
+                    const int measuredFrameMsX10 = int((frameNs + frames * 50000LL) / (frames * 100000LL));
+                    const int oldFpsX10 = g_perfFpsX10.load(std::memory_order_relaxed);
+                    g_perfFpsX10.store(oldFpsX10 ? (oldFpsX10 * 3 + measuredFpsX10) / 4 : measuredFpsX10,
+                            std::memory_order_relaxed);
+                    g_perfFrameMsX10.store(measuredFrameMsX10, std::memory_order_relaxed);
+                    elapsedNs = frameNs = 0;
+                    frames = 0;
+                }
+            } else {
+                elapsedNs = frameNs = 0;
+                frames = 0;
+            }
+        }
+    }
     const int fps = maxFrameRate();
     if (fps > 0 && !f->fpsSwapIntervalSet) {
         SDL_GL_SetSwapInterval(0);
@@ -1918,6 +1953,12 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
 }
 
 } // namespace bf2metal
+
+extern "C" void bf2GlesGetPerfStats(int* fpsX10, int* frameMsX10)
+{
+    if (fpsX10) *fpsX10 = bf2metal::g_perfFpsX10.load(std::memory_order_relaxed);
+    if (frameMsX10) *frameMsX10 = bf2metal::g_perfFrameMsX10.load(std::memory_order_relaxed);
+}
 
 extern "C" void bf2GlesSetAppPaused(bool paused)
 {
