@@ -4,9 +4,11 @@ import android.app.Activity;
 import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -19,6 +21,7 @@ import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.view.View;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -121,7 +124,7 @@ public class SetupActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
         root.setPadding(48, 48, 48, 48);
-        root.setBackgroundColor(Color.rgb(20, 24, 20));
+        root.setBackgroundColor(Color.rgb(11, 14, 11));
 
         TextView title = new TextView(this);
         title.setText("OpenBF2");
@@ -141,18 +144,21 @@ public class SetupActivity extends Activity {
         status.setTextSize(15);
         status.setTextColor(Color.LTGRAY);
         status.setGravity(Gravity.CENTER);
-        status.setPadding(0, 32, 0, 32);
+        status.setPadding(dp(24), dp(24), dp(24), dp(24));
+        status.setBackground(cardBackground());
         root.addView(status);
         copyView = status;
 
         pick = new Button(this);
         pick.setText("Choose Battlefield 2 folder");
         pick.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER));
-        root.addView(pick);
+        LinearLayout.LayoutParams pickParams = new LinearLayout.LayoutParams(-2, -2);
+        pickParams.topMargin = dp(8);
+        root.addView(pick, pickParams);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(Color.rgb(20, 24, 20));
+        scroll.setBackgroundColor(Color.rgb(11, 14, 11));
         scroll.addView(root);
         setContentView(scroll);
     }
@@ -192,29 +198,78 @@ public class SetupActivity extends Activity {
         // copies placed over USB get every map size too, and an update repairs older bot layers: in the
         // background (it rewrites level archives), with Play waiting for it
         final boolean mapsPending = !MapSizes.done(game);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setPadding(64, 32, 64, 32);
-        root.setBackgroundColor(Color.rgb(20, 24, 20));
+        final LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setPadding(16, 8, 16, 8);
+        shell.setBackgroundColor(Color.rgb(11, 14, 11));
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setGravity(Gravity.CENTER);
         TextView title = new TextView(this);
         title.setText("OpenBF2");
-        title.setTextSize(26);
+        title.setTextSize(22);
         title.setTextColor(Color.rgb(200, 160, 64));
         title.setGravity(Gravity.CENTER);
-        root.addView(title);
+        header.addView(title);
         TextView build = new TextView(this);
         build.setText("build " + buildName(this));
         build.setTextColor(Color.GRAY);
         build.setGravity(Gravity.CENTER);
-        root.addView(build);
-        TextView hint = new TextView(this);
-        hint.setText("Bots fight in Singleplayer and in Multiplayer > Create Game (LAN or internet) with game "
-                + "mode Co-op, at 16, 32 or 64 players on every map. Many bots slow the phone down.");
-        hint.setTextColor(Color.LTGRAY);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, 16, 0, 24);
-        root.addView(hint);
+        header.addView(build);
+        final TextView summary = new TextView(this);
+        summary.setSingleLine(false);
+        summary.setMaxLines(2);
+        summary.setGravity(Gravity.CENTER);
+        summary.setTextColor(Color.rgb(208, 214, 208));
+        summary.setBackground(cardBackground());
+        summary.setPadding(12, 8, 12, 8);
+        header.addView(summary);
+        final Runnable[] summaryUpdate = {() -> {}};
+        shell.addView(header);
+
+        final LinearLayout[] panels = new LinearLayout[4];
+        final Button[] tabs = new Button[4];
+        String[] tabNames = {"Play", "Performance", "Controls", "Online & Data"};
+        LinearLayout tabBar = new LinearLayout(this);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        ScrollView scroll = new ScrollView(this);
+        for (int i = 0; i < panels.length; i++) {
+            final int selected = i;
+            Button tab = new Button(this);
+            tab.setText(tabNames[i]);
+            tab.setTextSize(11);
+            tab.setAllCaps(false);
+            tab.setMinWidth(0);
+            tab.setMinimumWidth(0);
+            tab.setPadding(dp(8), dp(8), dp(8), dp(8));
+            tabs[i] = tab;
+            LinearLayout.LayoutParams tabParams = new LinearLayout.LayoutParams(0, -2, 1);
+            tabParams.setMargins(dp(2), 0, dp(2), 0);
+            tabBar.addView(tab, tabParams);
+            tab.setOnClickListener(v -> showTab(panels, tabs, selected, scroll));
+        }
+        shell.addView(tabBar);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(Color.rgb(11, 14, 11));
+        shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout panelStack = new LinearLayout(this);
+        panelStack.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(panelStack);
+        for (int i = 0; i < panels.length; i++) {
+            panels[i] = new LinearLayout(this);
+            panels[i].setOrientation(LinearLayout.VERTICAL);
+            panels[i].setGravity(Gravity.CENTER_HORIZONTAL);
+            panels[i].setPadding(16, 12, 16, 12);
+            panels[i].setBackground(cardBackground());
+            LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
+            cardParams.setMargins(0, 8, 0, 8);
+            panelStack.addView(panels[i], cardParams);
+        }
+        showTab(panels, tabs, 0, scroll);
+        LinearLayout footer = new LinearLayout(this);
+        footer.setPadding(0, 8, 0, 0);
+        shell.addView(footer);
+        LinearLayout root = panels[0];
         final int[] values = BotSettings.current(game, 15, 50);
         for (int i = 0; i < BOTS.length; i++) {
             final int index = i;
@@ -223,7 +278,8 @@ public class SetupActivity extends Activity {
             final TextView label = new TextView(this);
             label.setTextColor(Color.WHITE);
             label.setText(BOTS[i][0] + ": " + values[i]);
-            root.addView(label);
+            addInfoText(root, label, BOTS[i][0], "Choose " + BOTS[i][0].toLowerCase()
+                    + ". Higher bot counts make battles busier and can slow the phone down.");
             SeekBar bar = new SeekBar(this);
             bar.setMax(max - min);
             bar.setProgress(values[i] - min);
@@ -231,30 +287,33 @@ public class SetupActivity extends Activity {
                 @Override public void onProgressChanged(SeekBar b, int p, boolean user) {
                     values[index] = p + min;
                     label.setText(BOTS[index][0] + ": " + values[index]);
+                    summaryUpdate[0].run();
                 }
                 @Override public void onStartTrackingTouch(SeekBar b) {}
                 @Override public void onStopTrackingTouch(SeekBar b) {}
             });
-            root.addView(bar);
+            LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(-1, -2);
+            barParams.bottomMargin = dp(8);
+            root.addView(bar, barParams);
         }
         // the game: Battlefield 2 (mods/bf2), the Special Forces expansion (mods/xpack) or any other mod in mods/
         final RadioGroup mods = new RadioGroup(this);
         final String[][] choices = GameActivity.mods(game);
         mods.setOrientation(choices.length > 2 ? RadioGroup.VERTICAL : RadioGroup.HORIZONTAL);
-        if (choices.length > 2) {
-            TextView modLabel = new TextView(this);
-            modLabel.setTextColor(Color.WHITE);
-            modLabel.setText("Game or mod (other mods may need content the port does not run yet; bots need their maps' "
-                    + "AI navigation)");
-            root.addView(modLabel);
-        }
         final String current = GameActivity.mod(game);
+        TextView modLabel = new TextView(this);
+        modLabel.setTextColor(Color.WHITE);
+        modLabel.setText("Game or mod");
+        addInfoText(root, modLabel, "Game or mod", "Select Battlefield 2, Special Forces, or an installed mod. Some mods may use more memory or run less smoothly than the base game.");
         for (int i = 0; i < choices.length; i++) {
             RadioButton r = new RadioButton(this);
             r.setId(100 + i);
             r.setText(choices[i][1]);
             r.setTextColor(Color.WHITE);
             r.setChecked(choices[i][0].equals(current));
+            r.setOnCheckedChangeListener((button, checked) -> {
+                if (checked) summaryUpdate[0].run();
+            });
             mods.addView(r);
         }
         root.addView(mods);
@@ -262,27 +321,25 @@ public class SetupActivity extends Activity {
         unlocks.setText("All weapons unlocked (every kit's second weapon, offline and LAN)");
         unlocks.setTextColor(Color.WHITE);
         unlocks.setChecked(Unlocks.enabled(game));   // on by default
-        root.addView(unlocks);
+        addInfoCheck(root, unlocks, "Unlock the second weapon for each kit in offline and LAN games. This has no meaningful battery or performance cost; leave it off for the standard weapon unlocks.");
+        root = panels[3];
         // internet play: the community service the game's GameSpy names are looked up under (Online.java)
-        choice(root, "Online play (Multiplayer > Join Internet; log in or create an account of the service in "
-                + "the game's login box; LAN games work with any choice)", Online.NAMES, Online.current(game),
+        choice(root, "Online service",
+                Online.NAMES, Online.current(game),
                 v -> Online.set(game, v));
         final CheckBox hostOnline = new CheckBox(this);
-        hostOnline.setText("Create Local makes internet games (listed under Join Internet by the service above; the "
-                + "router must forward UDP 16567 and 29900 to this phone, so Wi-Fi only, not mobile data)");
+        hostOnline.setText("Create Local makes internet games (requires Wi-Fi and router port forwarding)");
         hostOnline.setTextColor(Color.WHITE);
         hostOnline.setChecked(Online.hostOnInternet(game));
         hostOnline.setOnCheckedChangeListener((b, on) -> Online.setHostOnInternet(game, on));
-        root.addView(hostOnline);
-        // CD keys: BF2 answers each server with one; LAN games accept the random key the app makes
+        addInfoCheck(root, hostOnline, "Advertise locally hosted games online. This needs Wi-Fi and router port forwarding; it does not work over mobile data.");
+        TextView keyInfo = new TextView(this);
+        keyInfo.setTextColor(Color.WHITE);
+        keyInfo.setPadding(0, 16, 0, 0);
+        keyInfo.setText("CD keys");
+        addInfoText(root, keyInfo, "CD keys", "Enter your own 20-character key for servers that check keys. Empty fields use the random key generated for this app.");
         final File keyDir = CdKeys.dataDir(getFilesDir());
         CdKeys.ensure(keyDir);
-        TextView keysLabel = new TextView(this);
-        keysLabel.setTextColor(Color.WHITE);
-        keysLabel.setPadding(0, 16, 0, 0);
-        keysLabel.setText("CD keys (joining a game sends one; LAN games accept the random key this app made, servers "
-                + "that check keys need your own). Leave a field empty to use a random key.");
-        root.addView(keysLabel);
         final EditText[] keyFields = new EditText[CdKeys.PRODUCTS.length];
         for (int i = 0; i < keyFields.length; i++) {
             EditText field = new EditText(this);
@@ -297,18 +354,19 @@ public class SetupActivity extends Activity {
             root.addView(field);
             keyFields[i] = field;
         }
+        root = panels[0];
         final CheckBox intros = new CheckBox(this);
         intros.setText("Play the intro videos");
         intros.setTextColor(Color.WHITE);
         final File introMark = new File(game, ".play-intros");
-        intros.setChecked(introMark.exists());       // off by default
-        root.addView(intros);
+        intros.setChecked(introMark.exists());
+        addInfoCheck(root, intros, "Play the game's introduction videos at startup. They add startup time and a little battery use; turn them off to get to the game faster.");
+        root = panels[1];
         // graphics quality: texture size decides whether a large map fits in the phone's memory
         TextView graphicsLabel = new TextView(this);
         graphicsLabel.setTextColor(Color.WHITE);
-        graphicsLabel.setPadding(0, 16, 0, 0);
-        graphicsLabel.setText("Graphics (Medium loads textures at half size; High needs a lot of memory on big maps)");
-        root.addView(graphicsLabel);
+        graphicsLabel.setText("Graphics");
+        addInfoText(root, graphicsLabel, "Graphics", "Lower graphics quality uses smaller textures and less memory. Choose Medium for sharper textures if your phone has room.");
         final RadioGroup graphics = new RadioGroup(this);
         graphics.setOrientation(RadioGroup.HORIZONTAL);
         final int graphicsNow = Graphics.current(game);
@@ -321,20 +379,105 @@ public class SetupActivity extends Activity {
             graphics.addView(r);
         }
         root.addView(graphics);
+        final Runnable[] activePresetUpdate = {() -> {}};
         final int[] frameRateLimit = {frameRateLimit(this)};
-        choice(root, "Frame Rate Limit (FPS)",
-                new String[] {"30 (Battery Saver - default)", "45", "60", "Unlimited (0)"},
-                frameRateLimitIndex(frameRateLimit[0]), v -> frameRateLimit[0] = FRAME_RATE_LIMITS[v]);
-        final CheckBox lowPowerAudio = check(root, "Low-Power Audio (enabled by default)", lowPowerAudio(this));
-        final CheckBox batteryResolution = check(root, "1280x576 (576p Battery; default: 1600x720)", batteryResolution(this));
+        RadioGroup fpsOptions = choice(root, "Frame Rate Limit",
+                new String[] {"30", "45", "60", "Unlimited"}, frameRateLimitIndex(frameRateLimit[0]),
+                v -> {
+                    frameRateLimit[0] = FRAME_RATE_LIMITS[v];
+                    activePresetUpdate[0].run();
+                    summaryUpdate[0].run();
+                });
+        final CheckBox lowPowerAudio = check(root, "Low-Power Audio", lowPowerAudio(this));
+        final CheckBox batteryResolution = check(root, "1280x576 (576p Battery)", batteryResolution(this));
+        lowPowerAudio.setOnCheckedChangeListener((b, on) -> {
+            activePresetUpdate[0].run();
+            summaryUpdate[0].run();
+        });
+        batteryResolution.setOnCheckedChangeListener((b, on) -> {
+            activePresetUpdate[0].run();
+            summaryUpdate[0].run();
+        });
+        graphics.setOnCheckedChangeListener((g, id) -> {
+            activePresetUpdate[0].run();
+            summaryUpdate[0].run();
+        });
+        TextView presetLabel = new TextView(this);
+        presetLabel.setTextColor(Color.WHITE);
+        presetLabel.setText("Quick presets");
+        addInfoText(root, presetLabel, "Performance presets", "Presets update graphics, frame rate, audio mode, and resolution together. Change any setting to make a custom setup.");
+        LinearLayout presetRow = new LinearLayout(this);
+        presetRow.setOrientation(LinearLayout.HORIZONTAL);
+        root.addView(presetRow);
+        Button[] presetButtons = new Button[3];
+        int[] activePreset = {-1};
+        String[] presetNames = {"Battery Saver", "Balanced", "Performance"};
+        Runnable updateActivePreset = () -> {
+            int preset = graphics.getCheckedRadioButtonId() - 200;
+            boolean low = preset >= 0 && preset < Graphics.NAMES.length && "Low".equalsIgnoreCase(Graphics.NAMES[preset]);
+            boolean medium = preset >= 0 && preset < Graphics.NAMES.length && "Medium".equalsIgnoreCase(Graphics.NAMES[preset]);
+            int match = low && frameRateLimit[0] == 30 && lowPowerAudio.isChecked() && batteryResolution.isChecked() ? 0
+                    : low && frameRateLimit[0] == 30 && lowPowerAudio.isChecked() && !batteryResolution.isChecked() ? 1
+                    : medium && frameRateLimit[0] == 60 && !lowPowerAudio.isChecked() && !batteryResolution.isChecked() ? 2 : -1;
+            activePreset[0] = match;
+            for (int i = 0; i < presetButtons.length; i++) {
+                presetButtons[i].setText((i == match ? "✓ " : "") + presetNames[i]);
+                presetButtons[i].setTextColor(i == match ? Color.rgb(11, 14, 11) : Color.WHITE);
+                presetButtons[i].setBackground(i == match ? goldBackground() : cardBackground());
+            }
+        };
+        activePresetUpdate[0] = updateActivePreset;
+        Runnable updateActivePresetHook = () -> activePresetUpdate[0].run();
+        for (int i = 0; i < presetButtons.length; i++) {
+            final int preset = i;
+            Button button = new Button(this);
+            presetButtons[i] = button;
+            button.setText(presetNames[i]);
+            button.setTextSize(10);
+            button.setAllCaps(false);
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setPadding(dp(8), dp(8), dp(8), dp(8));
+            LinearLayout.LayoutParams presetParams = new LinearLayout.LayoutParams(0, -2, 1);
+            presetParams.setMargins(dp(2), 0, dp(2), 0);
+            presetRow.addView(button, presetParams);
+            button.setOnClickListener(v -> {
+                if (preset == 2) {
+                    graphics.check(200 + graphicsIndex("Medium"));
+                    fpsOptions.check(fpsOptions.getChildAt(2).getId());
+                    lowPowerAudio.setChecked(false);
+                    batteryResolution.setChecked(false);
+                } else {
+                    graphics.check(200 + graphicsIndex("Low"));
+                    fpsOptions.check(fpsOptions.getChildAt(0).getId());
+                    lowPowerAudio.setChecked(true);
+                    batteryResolution.setChecked(preset == 0);
+                }
+                updateActivePresetHook.run();
+                summaryUpdate[0].run();
+            });
+        }
+        updateActivePresetHook.run();
+        summaryUpdate[0] = () -> {
+            int modIndex = mods.getCheckedRadioButtonId() - 100;
+            String modName = modIndex >= 0 && modIndex < choices.length ? choices[modIndex][1] : "BF2";
+            int graphicsIndex = graphics.getCheckedRadioButtonId() - 200;
+            String graphicsName = graphicsIndex >= 0 && graphicsIndex < Graphics.NAMES.length ? Graphics.NAMES[graphicsIndex] : "Default";
+            String presetName = activePreset[0] < 0 ? "Custom" : presetNames[activePreset[0]];
+            summary.setText(modName + " · " + frameRateLimit[0] + " FPS · "
+                    + (batteryResolution.isChecked() ? "576p" : "720p") + " · "
+                    + graphicsName + " · " + values[0] + " bots · skill " + values[1] + "% · " + presetName);
+        };
+        summaryUpdate[0].run();
         // touch controls (FpsPad)
+        root = panels[2];
         final TouchSettings touch = TouchSettings.load(this);
         TextView touchLabel = new TextView(this);
         touchLabel.setTextColor(Color.rgb(200, 160, 64));
         touchLabel.setPadding(0, 24, 0, 0);
         touchLabel.setText("Touch controls (only the buttons that work right now are shown and MORE holds every other "
                 + "key; on the spawn and commander screens tap to click, R-CLICK gives orders)");
-        root.addView(touchLabel);
+        addInfoText(root, touchLabel, "Touch controls", "Configure how the on-screen controls look and behave. Changes are saved for your next game.");
         choice(root, "Touch controls (Auto hides them while a gamepad, mouse or keyboard is used; a touch shows them)",
                 new String[] {"Shown", "Auto", "Hidden"}, touch.touchMode, v -> touch.touchMode = v);
         // voice chat: the game records through SDL, which Android allows only with the microphone permission
@@ -347,7 +490,7 @@ public class SetupActivity extends Activity {
             touch.voice = on;
             if (on && !micAllowed()) requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, MIC_REQUEST);
         });
-        root.addView(voice);
+        addInfoCheck(root, voice, "Enable in-game voice chat. Android will ask for microphone permission. It has a small battery and network cost while used; disable it if you do not use voice.");
         voiceBox = voice;
         voiceSettings = touch;
         TextView padHelp = new TextView(this);
@@ -357,7 +500,7 @@ public class SetupActivity extends Activity {
                 + "click camera, d-pad prone / pick up kit / squad orders / map, Start menu, Select score. In menus "
                 + "and on the spawn screen the sticks move the pointer, A or RT clicks, B goes back, X is Enter. A "
                 + "mouse and a keyboard work as on a PC.");
-        root.addView(padHelp);
+        addInfoText(root, padHelp, "Gamepad guide", "A short guide to the standard gamepad bindings. A keyboard and mouse also work in menus and gameplay.");
         slider(root, "Look speed (%)", 25, 300, touch.look, v -> touch.look = v);
         slider(root, "Look speed while zoomed (% of look speed)", 30, 100, touch.zoomLook, v -> touch.zoomLook = v);
         choice(root, "AIM button", new String[] {"Toggle", "Hold", "Toggle + peek"}, touch.aimMode, v -> touch.aimMode = v);
@@ -403,7 +546,7 @@ public class SetupActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show());
-        root.addView(resetLayout);
+        addInfoAction(root, resetLayout, "Restore the default touch HUD layout. This does not reset the other touch settings.");
         Button play = new Button(this);
         play.setText("Play");
         play.setOnClickListener(v -> {
@@ -424,6 +567,7 @@ public class SetupActivity extends Activity {
                 if (!text.isEmpty() && key == null) {
                     Toast.makeText(this, CdKeys.PRODUCTS[i] + " CD key: 20 letters and digits (dashes are fine)",
                             Toast.LENGTH_LONG).show();
+                    showTab(panels, tabs, 3, scroll);
                     keyFields[i].requestFocus();
                     return;
                 }
@@ -449,18 +593,22 @@ public class SetupActivity extends Activity {
             }
             startGame();
         });
-        root.addView(play);
+        play.setTextSize(18);
+        play.setTextColor(Color.rgb(11, 14, 11));
+        play.setBackground(goldBackground());
+        footer.addView(play, new LinearLayout.LayoutParams(-1, -2));
         Button again = new Button(this);
         again.setText("Import the game files again");
         again.setOnClickListener(v -> {
             new File(game, ".copying").mkdirs();   // hasGame() is false until a new copy completes
             recreate();
         });
-        root.addView(again);
+        root = panels[3];
+        addInfoAction(root, again, "Re-import the game files from a folder you choose. This replaces the current game data.");
         Button maps = new Button(this);
         maps.setText(MAPS_LABEL);
         maps.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_MAPS));
-        root.addView(maps);
+        addInfoAction(root, maps, "Add map folders to your installed game. The launcher prepares bot navigation where possible.");
         Button modsAdd = new Button(this);
         modsAdd.setText(MODS_LABEL);
         modsAdd.setOnClickListener(v -> new android.app.AlertDialog.Builder(this)
@@ -477,7 +625,7 @@ public class SetupActivity extends Activity {
                     }
                 })
                 .show());
-        root.addView(modsAdd);
+        addInfoAction(root, modsAdd, "Import a mod from a folder or archive. Newly imported mods appear in the Play tab.");
         modsButton = modsAdd;
         // the original map files internet servers check (OnlineMaps): the bot layers stay for games the phone hosts
         Button onlineMaps = new Button(this);
@@ -488,7 +636,7 @@ public class SetupActivity extends Activity {
             pickFile.setType("*/*");
             startActivityForResult(pickFile, PICK_ONLINE_MAPS);
         });
-        root.addView(onlineMaps);
+        addInfoAction(root, onlineMaps, "Import original online map files from the OpenBF2 online-maps archive.");
         onlineMapsButton = onlineMaps;
         playButton = play;
         againButton = again;
@@ -507,11 +655,7 @@ public class SetupActivity extends Activity {
                 });
             }).start();
         }
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(Color.rgb(20, 24, 20));
-        scroll.addView(root);
-        setContentView(scroll);
+        setContentView(shell);
     }
 
     private interface IntSink { void set(int value); }
@@ -522,7 +666,7 @@ public class SetupActivity extends Activity {
         label.setTextColor(Color.WHITE);
         value = Math.max(min, Math.min(max, value));
         label.setText(name + ": " + value);
-        root.addView(label);
+        addInfoText(root, label, name, optionHelp(name));
         SeekBar bar = new SeekBar(this);
         bar.setMax(max - min);
         bar.setProgress(value - min);
@@ -540,11 +684,11 @@ public class SetupActivity extends Activity {
     private int choiceIds = 1000;
 
     /** A labelled row of 2-3 options; the sink gets the index of the chosen one. */
-    private void choice(LinearLayout root, String name, String[] options, int value, final IntSink sink) {
+    private RadioGroup choice(LinearLayout root, String name, String[] options, int value, final IntSink sink) {
         TextView label = new TextView(this);
         label.setTextColor(Color.WHITE);
         label.setText(name);
-        root.addView(label);
+        addInfoText(root, label, name, optionHelp(name));
         RadioGroup group = new RadioGroup(this);
         group.setOrientation(options.length > 3 ? RadioGroup.VERTICAL : RadioGroup.HORIZONTAL);
         final int base = choiceIds;
@@ -558,7 +702,10 @@ public class SetupActivity extends Activity {
         }
         group.check(base + Math.max(0, Math.min(options.length - 1, value)));
         group.setOnCheckedChangeListener((g, id) -> sink.set(id - base));
-        root.addView(group);
+        LinearLayout.LayoutParams groupParams = new LinearLayout.LayoutParams(-1, -2);
+        groupParams.bottomMargin = dp(8);
+        root.addView(group, groupParams);
+        return group;
     }
 
     private CheckBox check(LinearLayout root, String text, boolean checked) {
@@ -566,8 +713,171 @@ public class SetupActivity extends Activity {
         box.setText(text);
         box.setTextColor(Color.WHITE);
         box.setChecked(checked);
-        root.addView(box);
+        addInfoCheck(root, box, optionHelp(text));
         return box;
+    }
+
+    private void addInfoText(LinearLayout parent, TextView label, String title, String message) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        label.setTextColor(label.getCurrentTextColor() == Color.BLACK ? Color.WHITE : label.getCurrentTextColor());
+        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(infoButton(title, message));
+        addSpacedRow(parent, row);
+    }
+
+    private void addInfoCheck(LinearLayout parent, CheckBox box, String message) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(box, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(infoButton(box.getText().toString(), message));
+        addSpacedRow(parent, row);
+    }
+
+    private void addInfoAction(LinearLayout parent, Button action, String message) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(action, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(infoButton(action.getText().toString(), message));
+        addSpacedRow(parent, row);
+    }
+
+    private void addSpacedRow(LinearLayout parent, View row) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(6);
+        parent.addView(row, params);
+    }
+
+    private Button infoButton(String title, String message) {
+        Button info = new Button(this);
+        info.setText("ⓘ");
+        info.setTextSize(17);
+        info.setAllCaps(false);
+        info.setMinWidth(0);
+        info.setMinimumWidth(0);
+        info.setMinHeight(0);
+        info.setMinimumHeight(0);
+        info.setPadding(dp(10), dp(1), dp(10), dp(1));
+        info.setContentDescription("Information about " + title);
+        info.setTextColor(Color.rgb(200, 160, 64));
+        info.setBackground(cardBackground());
+        LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(dp(38), dp(38));
+        infoParams.leftMargin = dp(8);
+        info.setLayoutParams(infoParams);
+        info.setOnClickListener(v -> {
+            TextView dialogTitle = new TextView(this);
+            dialogTitle.setText(title);
+            dialogTitle.setTextSize(20);
+            dialogTitle.setTextColor(Color.rgb(200, 160, 64));
+            dialogTitle.setPadding(dp(24), dp(20), dp(24), dp(12));
+            android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                    .setCustomTitle(dialogTitle)
+                    .setMessage(message)
+                    .setPositiveButton("Got it", null)
+                    .create();
+            dialog.setOnShowListener(ignored -> {
+                dialog.getWindow().setBackgroundDrawable(cardBackground());
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setTextColor(Color.rgb(200, 160, 64));
+                TextView dialogMessage = dialog.findViewById(android.R.id.message);
+                if (dialogMessage != null) dialogMessage.setTextColor(Color.rgb(208, 214, 208));
+            });
+            dialog.show();
+        });
+        return info;
+    }
+
+    private String optionHelp(String name) {
+        String lower = name.toLowerCase();
+        if (lower.contains("bot skill"))
+            return "Set how capable the bots are. Higher skill makes opponents more challenging and can make matches busier; lower skill is easier.";
+        if (lower.contains("number of bots"))
+            return "Choose how many bots join a match. More bots make battles busier and can reduce performance or use more battery; use fewer for cooler, smoother play.";
+        if (lower.contains("fps") || lower.contains("frame rate"))
+            return "This limits how many frames the game draws each second. Lower limits use less battery and keep the phone cooler; raise it for smoother motion.";
+        if (lower.contains("audio"))
+            return "Low-power audio reduces audio processing and can save a little battery. Turn it off if you prefer the standard audio mode.";
+        if (lower.contains("576p") || lower.contains("resolution"))
+            return "The lower 576p resolution draws fewer pixels, helping battery life and performance. Turn it off for the normal 720p image.";
+        if (lower.contains("touch control"))
+            return "Shown keeps touch buttons visible, Auto hides them when another input device is used, and Hidden disables on-screen controls.";
+        if (lower.contains("button visibility") || lower.contains("opacity"))
+            return "Adjust how visible the touch buttons are. Lower visibility makes more of the game visible; raise it if buttons are hard to see.";
+        if (lower.contains("button size"))
+            return "Adjust touch button size. Larger controls are easier to tap but cover more of the screen.";
+        if (lower.contains("vibrate") || lower.contains("haptic"))
+            return "Vibration gives feedback when you press a button, but uses a little extra battery. Turn it off to avoid vibration.";
+        if (lower.contains("spread"))
+            return "Adjust the weapon spread for your shots. Lower values make your weapon more accurate; raise it toward 100 to keep the game's normal spread.";
+        if (lower.contains("wpn tap"))
+            return "Choose whether the weapon button switches to the previous or next weapon. Pick the direction that matches how you cycle weapons.";
+        if (lower.contains("vehicle") || lower.contains("aiming in tanks"))
+            return "Choose how you aim while using a vehicle. Stick mode uses the look stick; Drag lets you aim by dragging on the screen. Choose whichever feels easier.";
+        if (lower.contains("invert flight"))
+            return "Choose whether pushing the flight stick up raises or lowers the aircraft nose. Enable it if you prefer the opposite direction.";
+        if (lower.contains("flight"))
+            return "Adjust aircraft control response. Higher speed reacts more quickly but can be harder to steer; choose a lower value if control feels too sensitive.";
+        if (lower.contains("heli") || lower.contains("helicopter"))
+            return "Choose how helicopter controls tilt and level. Enable tilt if you prefer the right stick to lean the aircraft; disable it for direct turning.";
+        if (lower.contains("turret"))
+            return "Adjust how quickly a turret moves. Higher values turn faster; lower values can make precise aiming easier.";
+        if (lower.contains("aim button"))
+            return "Choose whether aiming stays active while you hold the button or toggles on and off. Toggle is convenient; Hold gives direct control.";
+        if (lower.contains("crouch"))
+            return "When enabled, one press crouches and another stands up. Disable it to crouch only while holding the button.";
+        if (lower.contains("zoom back"))
+            return "Automatically zoom in again after a bolt-action shot. Enable it if you want to stay aimed; disable it to choose when to zoom.";
+        if (lower.contains("reload"))
+            return "Automatically reload when a gun's magazine is empty. Enable it for convenience; disable it if you prefer to reload manually.";
+        if (lower.contains("forward lock"))
+            return "Lets you use the top part of the movement stick for continuous forward movement. Enable it if you want less thumb pressure while moving.";
+        if (lower.contains("pedal"))
+            return "Use dedicated on-screen pedals for vehicle or aircraft movement. Enable this for separate throttle, brake, climb, or rudder controls.";
+        if (lower.contains("left fire"))
+            return "Shows a left-side fire button in seats where movement controls are unavailable. Enable it if that makes firing easier.";
+        if (lower.contains("control hints"))
+            return "Shows control legends and one-time tips. Enable it while learning the controls; turn it off when you no longer need reminders.";
+        if (lower.contains("hold") || lower.contains("press"))
+            return "Adjust how long a button must be pressed before its action occurs. Longer timings help avoid accidental presses; shorter timings respond sooner.";
+        if (lower.contains("online"))
+            return "Choose the service used to find internet servers. Choose Off for LAN only; LAN play is available with any setting.";
+        if (lower.contains("aim") || lower.contains("look") || lower.contains("stick") || lower.contains("speed"))
+            return "Adjust this control to match your comfort and device. Higher sensitivity or speed responds faster but may be harder to control; it has no meaningful battery or performance effect.";
+        return "This changes " + name + ". It has little effect on battery life or performance. Enable it if you want this behavior; otherwise leave it off. You can change it later.";
+    }
+
+    private GradientDrawable cardBackground() {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(Color.rgb(20, 25, 20));
+        shape.setCornerRadius(12);
+        shape.setStroke(1, Color.rgb(42, 51, 42));
+        return shape;
+    }
+
+    private GradientDrawable goldBackground() {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(Color.rgb(200, 160, 64));
+        shape.setCornerRadius(10);
+        return shape;
+    }
+
+    private void showTab(LinearLayout[] panels, Button[] tabs, int selected, ScrollView scroll) {
+        scroll.scrollTo(0, 0);
+        for (int i = 0; i < panels.length; i++) {
+            panels[i].setVisibility(i == selected ? View.VISIBLE : View.GONE);
+            tabs[i].setTextColor(i == selected ? Color.rgb(200, 160, 64) : Color.rgb(208, 214, 208));
+            tabs[i].setBackground(i == selected ? cardBackground() : null);
+        }
+    }
+
+    private int dp(int value) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value,
+                getResources().getDisplayMetrics());
+    }
+
+    private int graphicsIndex(String name) {
+        for (int i = 0; i < Graphics.NAMES.length; i++)
+            if (Graphics.NAMES[i].equalsIgnoreCase(name)) return i;
+        return Graphics.DEFAULT;
     }
 
     /** "name value" lines of a BF2 .con file. */
