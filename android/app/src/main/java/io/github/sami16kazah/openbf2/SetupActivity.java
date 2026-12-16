@@ -20,8 +20,10 @@ import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.view.View;
+import android.widget.ArrayAdapter;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -43,6 +45,10 @@ public class SetupActivity extends Activity {
     private static final int PICK_MAPS = 2, PICK_MOD_FOLDER = 3, PICK_MOD_FILE = 4, PICK_ONLINE_MAPS = 5;
     private static final String PERFORMANCE_PREFS = "performance";
     private static final int[] FRAME_RATE_LIMITS = {30, 45, 60, 0};
+    private static final int[] RENDER_HEIGHTS = {720, 576, 540, 480, 360};
+    private static final String[] RENDER_RESOLUTIONS = {
+            "720p (Crisp - Default)", "576p (Battery)", "540p (Half-Native)", "480p (Low)", "360p (Extreme / Blurry)"
+    };
     private static final String MODS_LABEL = "Add mods (a mod's folder, a folder of mods, or a mod's .zip / self-extracting .exe)";
     private static final String MAPS_LABEL = "Add maps (a folder of map folders, e.g. a 64-player singleplayer pack)";
     /** What OpenBF2 reads from an installation: folders, then single files (optional ones may be missing). */
@@ -99,8 +105,16 @@ public class SetupActivity extends Activity {
         return context.getSharedPreferences(PERFORMANCE_PREFS, MODE_PRIVATE).getBoolean("low_power_audio", true);
     }
 
-    static boolean batteryResolution(android.content.Context context) {
-        return context.getSharedPreferences(PERFORMANCE_PREFS, MODE_PRIVATE).getBoolean("battery_resolution", false);
+    static int renderHeight(android.content.Context context) {
+        android.content.SharedPreferences prefs = context.getSharedPreferences(PERFORMANCE_PREFS, MODE_PRIVATE);
+        if (prefs.contains("render_height")) {
+            int height = prefs.getInt("render_height", 720);
+            for (int supported : RENDER_HEIGHTS) if (supported == height) return height;
+            return 720;
+        }
+        int height = prefs.getBoolean("battery_resolution", false) ? 576 : 720;
+        prefs.edit().putInt("render_height", height).apply();
+        return height;
     }
 
     static boolean performanceOverlay(android.content.Context context) {
@@ -191,7 +205,7 @@ public class SetupActivity extends Activity {
         Intent launch = new Intent(this, GameActivity.class);
         launch.putExtra(GameActivity.EXTRA_MAX_FPS, frameRateLimit(this));
         launch.putExtra(GameActivity.EXTRA_LOW_POWER_AUDIO, lowPowerAudio(this));
-        launch.putExtra(GameActivity.EXTRA_BATTERY_RESOLUTION, batteryResolution(this));
+        launch.putExtra(GameActivity.EXTRA_RENDER_HEIGHT, renderHeight(this));
         launch.putExtra(GameActivity.EXTRA_PERFORMANCE_OVERLAY, performanceOverlay(this));
         startActivity(launch);
     }
@@ -410,7 +424,39 @@ public class SetupActivity extends Activity {
                     summaryUpdate[0].run();
                 });
         final CheckBox lowPowerAudio = check(root, "Low-Power Audio", lowPowerAudio(this));
-        final CheckBox batteryResolution = check(root, "1280x576 (576p Battery)", batteryResolution(this));
+        TextView resolutionLabel = new TextView(this);
+        resolutionLabel.setTextColor(Color.WHITE);
+        resolutionLabel.setText("Render Resolution");
+        addInfoText(root, resolutionLabel, "Render Resolution", optionHelp("Render Resolution"));
+        Spinner renderResolution = new Spinner(this);
+        ArrayAdapter<String> resolutionAdapter = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item,
+                RENDER_RESOLUTIONS) {
+            private TextView style(TextView item) {
+                item.setTextColor(Color.WHITE);
+                item.setPadding(dp(12), dp(10), dp(12), dp(10));
+                item.setBackground(cardBackground());
+                return item;
+            }
+
+            @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                TextView item = style(convertView instanceof TextView ? (TextView) convertView : new TextView(SetupActivity.this));
+                item.setText(getItem(position));
+                return item;
+            }
+
+            @Override public View getDropDownView(int position, View convertView, android.view.ViewGroup parent) {
+                TextView item = style(convertView instanceof TextView ? (TextView) convertView : new TextView(SetupActivity.this));
+                item.setText(getItem(position));
+                return item;
+            }
+        };
+        renderResolution.setAdapter(resolutionAdapter);
+        int selectedHeight = renderHeight(this);
+        for (int i = 0; i < RENDER_HEIGHTS.length; i++)
+            if (RENDER_HEIGHTS[i] == selectedHeight) renderResolution.setSelection(i);
+        renderResolution.setBackground(cardBackground());
+        renderResolution.setPopupBackgroundDrawable(cardBackground());
+        root.addView(renderResolution);
         final CheckBox performanceOverlay = new CheckBox(this);
         performanceOverlay.setText("Performance Overlay (FPS / Frame Time / Temp / RAM)");
         performanceOverlay.setTextColor(Color.WHITE);
@@ -421,13 +467,16 @@ public class SetupActivity extends Activity {
             activePresetUpdate[0].run();
             summaryUpdate[0].run();
         });
-        batteryResolution.setOnCheckedChangeListener((b, on) -> {
-            activePresetUpdate[0].run();
-            summaryUpdate[0].run();
-        });
         graphics.setOnCheckedChangeListener((g, id) -> {
             activePresetUpdate[0].run();
             summaryUpdate[0].run();
+        });
+        renderResolution.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                activePresetUpdate[0].run();
+                summaryUpdate[0].run();
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
         TextView presetLabel = new TextView(this);
         presetLabel.setTextColor(Color.WHITE);
@@ -443,9 +492,10 @@ public class SetupActivity extends Activity {
             int preset = graphics.getCheckedRadioButtonId() - 200;
             boolean low = preset >= 0 && preset < Graphics.NAMES.length && "Low".equalsIgnoreCase(Graphics.NAMES[preset]);
             boolean medium = preset >= 0 && preset < Graphics.NAMES.length && "Medium".equalsIgnoreCase(Graphics.NAMES[preset]);
-            int match = low && frameRateLimit[0] == 30 && lowPowerAudio.isChecked() && batteryResolution.isChecked() ? 0
-                    : low && frameRateLimit[0] == 30 && lowPowerAudio.isChecked() && !batteryResolution.isChecked() ? 1
-                    : medium && frameRateLimit[0] == 60 && !lowPowerAudio.isChecked() && !batteryResolution.isChecked() ? 2 : -1;
+            int height = RENDER_HEIGHTS[renderResolution.getSelectedItemPosition()];
+            int match = low && frameRateLimit[0] == 30 && lowPowerAudio.isChecked() && height == 576 ? 0
+                    : low && frameRateLimit[0] == 30 && lowPowerAudio.isChecked() && height == 720 ? 1
+                    : medium && frameRateLimit[0] == 60 && !lowPowerAudio.isChecked() && height == 720 ? 2 : -1;
             activePreset[0] = match;
             for (int i = 0; i < presetButtons.length; i++) {
                 presetButtons[i].setText((i == match ? "✓ " : "") + presetNames[i]);
@@ -473,12 +523,12 @@ public class SetupActivity extends Activity {
                     graphics.check(200 + graphicsIndex("Medium"));
                     fpsOptions.check(fpsOptions.getChildAt(2).getId());
                     lowPowerAudio.setChecked(false);
-                    batteryResolution.setChecked(false);
+                    renderResolution.setSelection(0);
                 } else {
                     graphics.check(200 + graphicsIndex("Low"));
                     fpsOptions.check(fpsOptions.getChildAt(0).getId());
                     lowPowerAudio.setChecked(true);
-                    batteryResolution.setChecked(preset == 0);
+                    renderResolution.setSelection(preset == 0 ? 1 : 0);
                 }
                 updateActivePresetHook.run();
                 summaryUpdate[0].run();
@@ -492,7 +542,7 @@ public class SetupActivity extends Activity {
             String graphicsName = graphicsIndex >= 0 && graphicsIndex < Graphics.NAMES.length ? Graphics.NAMES[graphicsIndex] : "Default";
             String presetName = activePreset[0] < 0 ? "Custom" : presetNames[activePreset[0]];
             summary.setText(modName + " · " + frameRateLimit[0] + " FPS · "
-                    + (batteryResolution.isChecked() ? "576p" : "720p") + " · "
+                    + RENDER_HEIGHTS[renderResolution.getSelectedItemPosition()] + "p · "
                     + graphicsName + " · " + values[0] + " bots · skill " + values[1] + "% · " + presetName
                     + (performanceOverlay.isChecked() ? " · Overlay" : ""));
         };
@@ -610,7 +660,7 @@ public class SetupActivity extends Activity {
             getSharedPreferences(PERFORMANCE_PREFS, MODE_PRIVATE).edit()
                     .putInt("max_fps", frameRateLimit[0])
                     .putBoolean("low_power_audio", lowPowerAudio.isChecked())
-                    .putBoolean("battery_resolution", batteryResolution.isChecked())
+                    .putInt("render_height", RENDER_HEIGHTS[renderResolution.getSelectedItemPosition()])
                     .putBoolean("performance_overlay", performanceOverlay.isChecked())
                     .commit();
             int picked = mods.getCheckedRadioButtonId() - 100;
@@ -825,8 +875,8 @@ public class SetupActivity extends Activity {
             return "This limits how many frames the game draws each second. Lower limits use less battery and keep the phone cooler; raise it for smoother motion.";
         if (lower.contains("audio"))
             return "Low-power audio reduces audio processing and can save a little battery. Turn it off if you prefer the standard audio mode.";
-        if (lower.contains("576p") || lower.contains("resolution"))
-            return "The lower 576p resolution draws fewer pixels, helping battery life and performance. Turn it off for the normal 720p image.";
+        if (lower.contains("resolution"))
+            return "Choose the fullscreen render height. Lower resolutions draw fewer pixels and can improve battery life and performance; higher resolutions look sharper.";
         if (lower.contains("touch control"))
             return "Shown keeps touch buttons visible, Auto hides them when another input device is used, and Hidden disables on-screen controls.";
         if (lower.contains("button visibility") || lower.contains("opacity"))
