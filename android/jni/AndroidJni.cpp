@@ -8,6 +8,7 @@
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <unwind.h>
@@ -64,9 +65,30 @@ void crashReports()
     for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}) sigaction(sig, &action, nullptr);
 }
 
+int residentMemoryMb()
+{
+    const int fd = open("/proc/self/statm", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    char contents[64];
+    const ssize_t count = read(fd, contents, sizeof(contents) - 1);
+    close(fd);
+    if (count <= 0) return 0;
+    contents[count] = '\0';
+    char* end = nullptr;
+    strtoull(contents, &end, 10);
+    if (end == contents || *end != ' ') return 0;
+    while (*end == ' ') ++end;
+    const unsigned long long residentPages = strtoull(end, &end, 10);
+    const long pageSize = sysconf(_SC_PAGESIZE);
+    if (pageSize <= 0 || residentPages == 0) return 0;
+    const unsigned long long bytes = residentPages * static_cast<unsigned long long>(pageSize);
+    return bytes > 20 ? static_cast<int>(bytes >> 20) : 0;
+}
+
 } // namespace
 
 extern "C" void bf2GlesSetAppPaused(bool paused);
+extern "C" void bf2GlesGetPerfStats(int* fpsX10, int* frameMsX10);
 
 extern "C" {
 
@@ -91,6 +113,15 @@ JNIEXPORT jboolean JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativ
 JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativeSetAppPaused(JNIEnv*, jclass, jboolean paused)
 {
     bf2GlesSetAppPaused(paused == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL Java_io_github_sami16kazah_openbf2_GameActivity_nativePerfStats(JNIEnv* env, jclass, jintArray out)
+{
+    if (!out || env->GetArrayLength(out) < 3) return;
+    int fpsX10 = 0, frameMsX10 = 0;
+    bf2GlesGetPerfStats(&fpsX10, &frameMsX10);
+    const jint values[3] = {fpsX10, frameMsX10, residentMemoryMb()};
+    env->SetIntArrayRegion(out, 0, 3, values);
 }
 
 // 1 while the game holds the mouse (relative mode: on foot or in a vehicle), 0 in menus and maps.

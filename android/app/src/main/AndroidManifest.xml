@@ -24,6 +24,10 @@
         android:largeHeap="true"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
 
+        <meta-data
+            android:name="openbf2.build_profile"
+            android:value="${openbf2BuildProfile}" />
+
         <activity
             android:name=".SetupActivity"
             android:exported="true"

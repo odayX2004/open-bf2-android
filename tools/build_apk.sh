@@ -69,7 +69,8 @@ BUILD_CODE=$(( ($(date -u +%s) - $(date -u -d 2026-01-01 +%s)) / 60 ))
     cp "$lib" $S/; $STRIP --strip-unneeded -o $L/$(basename "$lib") "$lib"
   done
   ls -la $L
-  gradle -p /w/android assembleRelease --no-daemon -q -PbuildName="$BUILD_NAME" -PbuildCode="$BUILD_CODE" 2>&1 | grep -v "^$" | tail -20
+  gradle -p /w/android assembleRelease --no-daemon -q -PbuildName="$BUILD_NAME" -PbuildCode="$BUILD_CODE" \
+      -Pbf2Armv82="$BF2_ARMV82" 2>&1 | grep -v "^$" | tail -20
   cp /w/android/app/build/outputs/apk/release/app-release.apk /w/out/android/OpenBF2.apk'
 [ "${1:-}" = native ] && exit 0
 ls -la out/android/OpenBF2.apk

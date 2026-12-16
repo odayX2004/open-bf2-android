@@ -1,19 +1,28 @@
 package io.github.sami16kazah.openbf2;
 
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.system.Os;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLSurface;
 
 import java.io.File;
+import java.util.Locale;
 
 /**
  * Runs OpenBF2 (libbf2_client.so, its entry point is plain main) through SDL3. In the menus touch acts as
@@ -25,9 +34,11 @@ public class GameActivity extends SDLActivity {
     static final String EXTRA_MAX_FPS = "openbf2.max_fps";
     static final String EXTRA_LOW_POWER_AUDIO = "openbf2.low_power_audio";
     static final String EXTRA_BATTERY_RESOLUTION = "openbf2.battery_resolution";
+    static final String EXTRA_PERFORMANCE_OVERLAY = "openbf2.performance_overlay";
     /** Working directory = the game folder; the engine's output goes to the log file (crash backtraces too). */
     private static native boolean nativeSetGameDir(String dir, String log);
     private static native void nativeSetAppPaused(boolean paused);
+    private static native void nativePerfStats(int[] out);
     /** 1 while the game holds the mouse (playing), 0 in menus. */
     private static native int nativeInGame();
     /** The player control map: 0 on foot, 1 land vehicle, 2 jet, 3 helicopter, 4 boat. */
@@ -129,6 +140,12 @@ public class GameActivity extends SDLActivity {
 
     private void setAppPaused(boolean paused) {
         activityPaused = paused;
+        if (paused) {
+            ui.removeCallbacks(perfOverlayPoll);
+        } else if (perfOverlay != null) {
+            ui.removeCallbacks(perfOverlayPoll);
+            ui.post(perfOverlayPoll);
+        }
         try {
             nativeSetAppPaused(paused);
         } catch (UnsatisfiedLinkError ignored) {
@@ -158,6 +175,8 @@ public class GameActivity extends SDLActivity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean nativeReady;
     private boolean activityPaused;
+    private TextView perfOverlay;
+    private final int[] perfStats = new int[3];
 
     private int selectedFrameRate() {
         return getIntent().getIntExtra(EXTRA_MAX_FPS, SetupActivity.frameRateLimit(this));
@@ -169,6 +188,10 @@ public class GameActivity extends SDLActivity {
 
     private boolean batteryResolutionSelected() {
         return getIntent().getBooleanExtra(EXTRA_BATTERY_RESOLUTION, SetupActivity.batteryResolution(this));
+    }
+
+    private boolean performanceOverlaySelected() {
+        return getIntent().getBooleanExtra(EXTRA_PERFORMANCE_OVERLAY, SetupActivity.performanceOverlay(this));
     }
 
     @Override
@@ -303,8 +326,54 @@ public class GameActivity extends SDLActivity {
         pad = new FpsPad(this);
         mLayout.addView(pad, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (performanceOverlaySelected()) {
+            perfOverlay = new TextView(this);
+            perfOverlay.setTextColor(Color.WHITE);
+            perfOverlay.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            perfOverlay.setTypeface(Typeface.MONOSPACE);
+            perfOverlay.setBackgroundColor(Color.argb(136, 0, 0, 0));
+            perfOverlay.setPadding(dp(8), dp(4), dp(8), dp(4));
+            perfOverlay.setClickable(false);
+            perfOverlay.setFocusable(false);
+            FrameLayout.LayoutParams overlayParams = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            overlayParams.topMargin = dp(40);
+            overlayParams.leftMargin = dp(32);
+            overlayParams.rightMargin = dp(32);
+            mLayout.addView(perfOverlay, overlayParams);
+            if (!activityPaused) ui.post(perfOverlayPoll);
+        }
         ui.post(poll);
     }
+
+    private int dp(int value) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value,
+                getResources().getDisplayMetrics());
+    }
+
+    private final Runnable perfOverlayPoll = new Runnable() {
+        @Override public void run() {
+            if (activityPaused || perfOverlay == null) return;
+            String temperature = "--";
+            try {
+                Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                if (battery != null && battery.hasExtra(android.os.BatteryManager.EXTRA_TEMPERATURE)) {
+                    temperature = String.format(Locale.ROOT, "%.1f",
+                            battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0f);
+                }
+            } catch (Exception ignored) {
+            }
+            try {
+                nativePerfStats(perfStats);
+            } catch (UnsatisfiedLinkError ignored) {
+                java.util.Arrays.fill(perfStats, 0);
+            }
+            perfOverlay.setText(String.format(Locale.ROOT, "%.1f FPS | %.1f ms | %s°C | %d MB",
+                    perfStats[0] / 10.0f, perfStats[1] / 10.0f, temperature, perfStats[2]));
+            ui.postDelayed(this, 1000);
+        }
+    };
 
     private final int[] states = new int[6];
     /** 20 times a second: the touch controls follow what the player is doing (the engine updates it every
@@ -338,6 +407,7 @@ public class GameActivity extends SDLActivity {
     @Override
     protected void onDestroy() {
         ui.removeCallbacks(poll);
+        ui.removeCallbacks(perfOverlayPoll);
         if (lan != null && lan.isHeld()) lan.release();
         super.onDestroy();
     }

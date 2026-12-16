@@ -10,6 +10,10 @@ android {
         applicationId 'io.github.sami16kazah.openbf2'
         minSdk 28
         targetSdk 34
+        def armv82 = project.findProperty('bf2Armv82') ?: '1'
+        manifestPlaceholders = [openbf2BuildProfile: armv82 == '1'
+                ? 'ARMv8.2-A + FP16 · Galaxy A32'
+                : 'ARMv8.0-A · Baseline (Redmi 15)']
         // tools/build_apk.sh: minutes since 2026 (each build installs over the last) and "date commit"
         versionCode((project.findProperty('buildCode') ?: '1') as int)
         versionName(project.findProperty('buildName') ?: 'dev')
