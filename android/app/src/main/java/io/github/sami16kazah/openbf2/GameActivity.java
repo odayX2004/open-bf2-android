@@ -33,7 +33,7 @@ import java.util.Locale;
 public class GameActivity extends SDLActivity {
     static final String EXTRA_MAX_FPS = "openbf2.max_fps";
     static final String EXTRA_LOW_POWER_AUDIO = "openbf2.low_power_audio";
-    static final String EXTRA_BATTERY_RESOLUTION = "openbf2.battery_resolution";
+    static final String EXTRA_RENDER_HEIGHT = "openbf2.render_height";
     static final String EXTRA_PERFORMANCE_OVERLAY = "openbf2.performance_overlay";
     /** Working directory = the game folder; the engine's output goes to the log file (crash backtraces too). */
     private static native boolean nativeSetGameDir(String dir, String log);
@@ -154,12 +154,14 @@ public class GameActivity extends SDLActivity {
 
     @Override
     protected void onPause() {
+        ui.removeCallbacks(poll);
         setAppPaused(true);
         super.onPause();
     }
 
     @Override
     protected void onStop() {
+        ui.removeCallbacks(poll);
         setAppPaused(true);
         super.onStop();
     }
@@ -168,6 +170,10 @@ public class GameActivity extends SDLActivity {
     protected void onResume() {
         super.onResume();
         setAppPaused(false);
+        if (nativeReady) {
+            ui.removeCallbacks(poll);
+            ui.post(poll);
+        }
     }
 
     private FpsPad pad;
@@ -186,8 +192,8 @@ public class GameActivity extends SDLActivity {
         return getIntent().getBooleanExtra(EXTRA_LOW_POWER_AUDIO, SetupActivity.lowPowerAudio(this));
     }
 
-    private boolean batteryResolutionSelected() {
-        return getIntent().getBooleanExtra(EXTRA_BATTERY_RESOLUTION, SetupActivity.batteryResolution(this));
+    private int selectedRenderHeight() {
+        return getIntent().getIntExtra(EXTRA_RENDER_HEIGHT, SetupActivity.renderHeight(this));
     }
 
     private boolean performanceOverlaySelected() {
@@ -204,13 +210,13 @@ public class GameActivity extends SDLActivity {
         return "main";
     }
 
-    /** The render size: the screen's aspect at 720 lines (the back buffer is scaled to the screen). */
+    /** The render size: the screen's aspect at the selected height (the back buffer is scaled to the screen). */
     @Override
     protected String[] getArguments() {
         DisplayMetrics m = new DisplayMetrics();
         getWindowManager().getDefaultDisplay().getRealMetrics(m);
         int w = Math.max(m.widthPixels, m.heightPixels), h = Math.min(m.widthPixels, m.heightPixels);
-        int height = Math.min(h, batteryResolutionSelected() ? 576 : 720);
+        int height = Math.min(h, selectedRenderHeight());
         int width = Math.round(height * (float) w / h) & ~1;
         String[] screen = {"+fullscreen", "1", "+szx", Integer.toString(width), "+szy", Integer.toString(height)};
         java.util.List<String> restart = takeRestart(this);
@@ -280,6 +286,22 @@ public class GameActivity extends SDLActivity {
     protected void onCreate(Bundle state) {
         File files = getFilesDir();
         try {
+            try {
+                if (lowPowerAudioSelected()) {
+                    File config = new File(files, "alsoft.conf");
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(config)) {
+                        out.write(("[general]\n"
+                                + "resampler = linear\n"
+                                + "hrtf = false\n"
+                                + "period_size = 1024\n"
+                                + "periods = 3\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                    Os.setenv("ALSOFT_CONF", config.getAbsolutePath(), true);
+                } else {
+                    Os.unsetenv("ALSOFT_CONF");
+                }
+            } catch (Exception ignored) {
+            }
             // profiles (XDG_DATA_HOME/OpenBF2/Profiles) and the shader cache stay private to the app
             Os.setenv("HOME", files.getAbsolutePath(), true);
             Os.setenv("XDG_DATA_HOME", new File(files, "state").getAbsolutePath(), true);
@@ -323,7 +345,7 @@ public class GameActivity extends SDLActivity {
         }
         nativeReady = true;
         setAppPaused(activityPaused);
-        pad = new FpsPad(this);
+        pad = new FpsPad(this, selectedFrameRate());
         mLayout.addView(pad, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (performanceOverlaySelected()) {
@@ -344,7 +366,6 @@ public class GameActivity extends SDLActivity {
             mLayout.addView(perfOverlay, overlayParams);
             if (!activityPaused) ui.post(perfOverlayPoll);
         }
-        ui.post(poll);
     }
 
     private int dp(int value) {

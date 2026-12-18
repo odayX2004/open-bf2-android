@@ -245,6 +245,9 @@ public class FpsPad extends View {
     private static final long HUD_LONG_MS = 500;
     private static final float HUD_AIM_OFFSET = 0.08f;
     private boolean serviceQueued;
+    private final int frameRateLimit;
+    private long lastVisualState;
+    private boolean visualStateKnown;
     private String tipText;
     private long tipUntil;
 
@@ -330,8 +333,9 @@ public class FpsPad extends View {
     private LayoutEditor editor;                   // EDIT HUD while it is open
     private boolean backToEditor;                  // the Back press that is down went to the editor
 
-    public FpsPad(Context c) {
+    public FpsPad(Context c, int frameRateLimit) {
         super(c);
+        this.frameRateLimit = frameRateLimit;
         settings = TouchSettings.load(c);
         density = c.getResources().getDisplayMetrics().density;
         scale = settings.size / 100f;
@@ -586,7 +590,52 @@ public class FpsPad extends View {
         }
         lastPoll = now;
         service();
-        invalidate();
+        if (hidden()) {
+            visualStateKnown = false;
+            return;
+        }
+        long visualState = visualState();
+        if (!visualStateKnown || visualState != lastVisualState || tracks.size() != 0)
+            invalidate();
+        lastVisualState = visualState;
+        visualStateKnown = true;
+    }
+
+    private long visualState() {
+        long state = mode;
+        state = state * 31 + sit;
+        state = state * 31 + hudMode;
+        state = state * 31 + controlMap;
+        state = state * 31 + pw;
+        state = state * 31 + ww;
+        state = state * 31 + sw;
+        state = state * 31 + cw;
+        state = state * 31 + (inGame ? 1 : 0);
+        state = state * 31 + (zoomed ? 1 : 0);
+        state = state * 31 + (aimWish ? 1 : 0);
+        state = state * 31 + chuteState;
+        state = state * 31 + (drawerOpen ? 1 : 0);
+        state = state * 31 + (roseOpen ? 1 : 0);
+        state = state * 31 + (roseOverlay ? 1 : 0);
+        state = state * 31 + (questionShown ? 1 : 0);
+        state = state * 31 + (scoreLatched ? 1 : 0);
+        state = state * 31 + lock;
+        state = state * 31 + (tipText != null && now < tipUntil ? tipText.hashCode() : 0);
+        state = state * 31 + (now < ghostUntil ? 1 : 0);
+        state = state * 31 + Float.floatToIntBits(restX);
+        state = state * 31 + Float.floatToIntBits(restY);
+        for (Btn b : all) {
+            state = state * 31 + b.act;
+            state = state * 31 + b.key;
+            state = state * 31 + b.fingers;
+            state = state * 31 + (b.on ? 1 : 0);
+            state = state * 31 + (b.off ? 1 : 0);
+            state = state * 31 + Float.floatToIntBits(b.x);
+            state = state * 31 + Float.floatToIntBits(b.y);
+            state = state * 31 + Float.floatToIntBits(b.r);
+            state = state * 31 + (b.label == null ? 0 : b.label.hashCode());
+        }
+        return state;
     }
 
     /** A new situation: whatever no finger holds goes up and every pending wish is dropped. */
@@ -3248,7 +3297,15 @@ public class FpsPad extends View {
                 || altHeld || padDeflected(padRX, padRY) || padDeflected(padLX, padLY);
         if (busy && !serviceQueued) {
             serviceQueued = true;
-            postOnAnimation(serviceRun);
+            boolean continuous = stick != null || fanTrack != null || chipsTrack != null || hudTrack != null
+                    || (sit == HELI && mode == MODE_PLAY && heliTilt())
+                    || padDeflected(padRX, padRY) || padDeflected(padLX, padLY);
+            for (int i = 0; !continuous && i < tracks.size(); i++)
+                continuous = tracks.valueAt(i).drag != D_NONE;
+            if (continuous && frameRateLimit != 30 && frameRateLimit != 45 && frameRateLimit != 60)
+                postOnAnimation(serviceRun);
+            else
+                postDelayed(serviceRun, frameRateLimit > 0 ? Math.max(16, 1000 / frameRateLimit) : 16);
         }
     }
 
@@ -3462,6 +3519,7 @@ public class FpsPad extends View {
 
     // drawing
     private boolean animating;
+    private boolean pulseAnimating;
 
     private int alpha(int a) { return alphaAt(a, settings.opacity); }
 
@@ -3476,6 +3534,7 @@ public class FpsPad extends View {
         if (hidden()) return;
         long t = SystemClock.uptimeMillis();
         animating = false;
+        pulseAnimating = false;
         if (mode == MODE_PLAY) {
             drawGhost(c, t);
             drawSticks(c);
@@ -3491,6 +3550,7 @@ public class FpsPad extends View {
             if (tipText != null && t < tipUntil) drawTip(c);
         }
         if (animating) postInvalidateOnAnimation();
+        else if (pulseAnimating) postInvalidateDelayed(66);
     }
 
     private void drawButton(Canvas c, Btn b, long t) {
@@ -3522,7 +3582,7 @@ public class FpsPad extends View {
             float p = (t % 900) / 900f;
             ring.setColor(Color.argb(alpha((int) (200 * (1f - p))), 255, 210, 100));
             c.drawCircle(b.x, b.y, b.r * (1f + 0.25f * p), ring);
-            animating = true;
+            pulseAnimating = true;
         }
         if (spin) {
             // the zoom asked for has not arrived yet

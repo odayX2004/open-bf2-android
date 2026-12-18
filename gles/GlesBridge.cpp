@@ -456,6 +456,16 @@ struct Frame {
     std::map<ProgramKey, Linked> programs;
     std::set<Program*> shaderPrograms;
     std::unordered_map<SamplerKey, GLuint, SamplerKeyHash> samplers;
+    FboKey lastFboKey = {};
+    bool lastFboKeyKnown = false;
+    GLuint currentFbo = 0;
+    bool currentFboKnown = false;
+    GLuint samplerBindings[32] = {};
+    GLint viewport[4] = {};
+    GLfloat depthRange[2] = {};
+    bool viewportKnown = false, depthRangeKnown = false;
+    std::uint16_t enabledAttribsMask = 0;
+    bool enabledAttribsKnown = false;
     ProgramKey recentProgramKey = {};
     Linked* recentProgram = nullptr;
     Occlusion* counting = nullptr;
@@ -495,9 +505,64 @@ struct Frame {
     std::uint64_t fenceSerial = 0, fenceDone = 0;
 };
 static Frame* gFrame = nullptr; // the one device frame; textures and programs carry no frame pointer
+static void invalidateFramebufferState(Frame* f)
+{
+    if (!f) return;
+    f->currentFboKnown = false;
+    f->lastFboKeyKnown = false;
+}
+static void bindFramebuffer(Frame* f, GLenum target, GLuint id)
+{
+    if (target == GL_FRAMEBUFFER && f && f->currentFboKnown && f->currentFbo == id) return;
+    glBindFramebuffer(target, id);
+    if (target == GL_FRAMEBUFFER && f) {
+        f->currentFbo = id;
+        f->currentFboKnown = true;
+        f->lastFboKeyKnown = false;
+    } else invalidateFramebufferState(f);
+}
+static void bindSampler(Frame* f, GLuint unit, GLuint id)
+{
+    if (f && unit < 32 && f->samplerBindings[unit] == id) return;
+    glBindSampler(unit, id);
+    if (f && unit < 32) f->samplerBindings[unit] = id;
+}
+static void viewportState(Frame* f, GLint x, GLint y, GLsizei width, GLsizei height)
+{
+    if (f && f->viewportKnown && f->viewport[0] == x && f->viewport[1] == y
+            && f->viewport[2] == width && f->viewport[3] == height) return;
+    glViewport(x, y, width, height);
+    if (f) {
+        f->viewport[0] = x; f->viewport[1] = y; f->viewport[2] = width; f->viewport[3] = height;
+        f->viewportKnown = true;
+    }
+}
+static void depthRangeState(Frame* f, GLfloat nearValue, GLfloat farValue)
+{
+    if (f && f->depthRangeKnown && f->depthRange[0] == nearValue && f->depthRange[1] == farValue) return;
+    glDepthRangef(nearValue, farValue);
+    if (f) {
+        f->depthRange[0] = nearValue; f->depthRange[1] = farValue;
+        f->depthRangeKnown = true;
+    }
+}
+static void vertexAttribEnabled(Frame* f, unsigned index, bool enabled)
+{
+    if (index >= 16) return;
+    const std::uint16_t bit = std::uint16_t(1u << index);
+    const bool wasEnabled = (f->enabledAttribsMask & bit) != 0;
+    if (f->enabledAttribsKnown && wasEnabled == enabled) return;
+    if (enabled) glEnableVertexAttribArray(index); else glDisableVertexAttribArray(index);
+    if (enabled) f->enabledAttribsMask |= bit; else f->enabledAttribsMask &= std::uint16_t(~bit);
+}
 static void invalidateGlState(Frame* f)
 {
     if (!f) return;
+    invalidateFramebufferState(f);
+    std::fill(f->samplerBindings, f->samplerBindings + 32, kUnknownTexture);
+    f->viewportKnown = f->depthRangeKnown = false;
+    f->enabledAttribsMask = 0;
+    f->enabledAttribsKnown = false;
     f->programKnown = false;
     f->recentProgram = nullptr;
     f->vaoKnown = false;
@@ -711,11 +776,17 @@ static void attach(GLenum point, const Texture* t, unsigned level, unsigned slic
 static GLuint framebuffer(Frame* f, const Texture* color, unsigned cl, unsigned cs, const Texture* depth, unsigned dl, unsigned ds)
 {
     const FboKey key{color ? color->id : 0u, cl, cs, depth ? depth->id : 0u, dl, ds};
+    if (f->lastFboKeyKnown && f->currentFboKnown && f->lastFboKey == key) return f->currentFbo;
     auto it = f->fbos.find(key);
-    if (it != f->fbos.end()) { glBindFramebuffer(GL_FRAMEBUFFER, it->second); return it->second; }
+    if (it != f->fbos.end()) {
+        bindFramebuffer(f, GL_FRAMEBUFFER, it->second);
+        f->lastFboKey = key;
+        f->lastFboKeyKnown = true;
+        return it->second;
+    }
     GLuint fbo = 0;
     glGenFramebuffers(1, &fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    bindFramebuffer(f, GL_FRAMEBUFFER, fbo);
     attach(GL_COLOR_ATTACHMENT0, color, cl, cs);
     if (depth) attach(depth->gl.stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, depth, dl, ds);
     const GLenum buffer = color ? GL_COLOR_ATTACHMENT0 : GL_NONE;
@@ -727,6 +798,8 @@ static GLuint framebuffer(Frame* f, const Texture* color, unsigned cl, unsigned 
                 unsigned(status), color ? color->format : 0u, color ? color->width : 0u, color ? color->height : 0u, color ? color->kind : 0u,
                 color ? color->levels : 0u, cl, cs, depth ? depth->format : 0u, depth ? depth->width : 0u, depth ? depth->height : 0u);
     f->fbos[key] = fbo;
+    f->lastFboKey = key;
+    f->lastFboKeyKnown = true;
     return fbo;
 }
 // A deleted texture's name may be reused: framebuffers that named it are dropped.
@@ -734,6 +807,7 @@ static void forgetTexture(Frame* f, GLuint id)
 {
     if (!f || !id) return;
     for (GLuint& bound : f->textureBindings) if (bound == id) bound = kUnknownTexture;
+    invalidateFramebufferState(f);
     for (auto it = f->fbos.begin(); it != f->fbos.end();) {
         if (std::get<0>(it->first) == id || std::get<3>(it->first) == id) {
             glDeleteFramebuffers(1, &it->second);
@@ -882,6 +956,7 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
     // D3D9 starts with D3DRS_DITHERENABLE off and the device never turns it on; OpenGL ES starts with
     // dithering on, which some drivers apply to 8-bit targets as a shimmering noise.
     glDisable(GL_DITHER);
+    glFrontFace(GL_CCW);
     {
         GLint size = 0, units = 0, vertexUnits = 0, combined = 0, vsVectors = 0, fsVectors = 0, varyings = 0, attribs = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &size);
@@ -927,6 +1002,7 @@ bool reset(Frame* f, unsigned width, unsigned height, bool vsync, bool depth, un
     SDL_GL_SetSwapInterval(vsync ? 1 : 0);
     f->fpsSwapIntervalSet = false;
     f->frameDeadlineKnown = false;
+    glFrontFace(GL_CCW);
     backTargets(f);
     invalidateGlState(f);
     return true;
@@ -1004,7 +1080,7 @@ PresentResult present(Frame* f, void* window, bool)
             const long long delta = (perfNow.tv_sec - previous.tv_sec) * 1000000000LL
                     + perfNow.tv_nsec - previous.tv_nsec;
             previous = perfNow;
-            if (delta > 0 && delta <= 2000000000LL) {
+            if (delta > 0 && delta <= 300000000LL) {
                 elapsedNs += delta;
                 frameNs += delta;
                 ++frames;
@@ -1039,17 +1115,21 @@ PresentResult present(Frame* f, void* window, bool)
         glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &attachment);
     }
     const GLuint from = framebuffer(f, &f->color, 0, 0, nullptr, 0, 0);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    bindFramebuffer(f, GL_READ_FRAMEBUFFER, from);
+    bindFramebuffer(f, GL_DRAW_FRAMEBUFFER, 0);
     scissorEnabled(f, false);
     colorMask(f, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     // The back buffer keeps its aspect inside the window (black bars).
     const double scale = std::min(double(w) / f->width, double(h) / f->height);
-    const int dw = int(f->width * scale + 0.5), dh = int(f->height * scale + 0.5), dx = (w - dw) / 2, dy = (h - dh) / 2;
+    int dw = int(f->width * scale + 0.5), dh = int(f->height * scale + 0.5), dx = (w - dw) / 2, dy = (h - dh) / 2;
+    if (std::abs(w - dw) <= 4 && std::abs(h - dh) <= 4) {
+        dw = w; dh = h; dx = 0; dy = 0;
+    }
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     glBlitFramebuffer(0, 0, GLint(f->width), GLint(f->height), dx, dy + dh, dx + dw, dy, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     SDL_GL_SwapWindow(target);
+    invalidateFramebufferState(f);
     if (fps > 0) {
         struct timespec now{};
         if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
@@ -1116,7 +1196,7 @@ static bool readback(Frame* f, Texture* t, unsigned level, unsigned slice, unsig
     const unsigned d = t->target == GL_TEXTURE_3D ? levelSize(t->depth, level) : 1;
     const bool floats = t->gl.kind == GlFormat::Half || t->gl.kind == GlFormat::Float;
     const unsigned px = floats ? 16 : 4;
-    glBindFramebuffer(GL_FRAMEBUFFER, f->readFbo);
+    bindFramebuffer(f, GL_FRAMEBUFFER, f->readFbo);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     std::vector<unsigned char> rgba(std::size_t(w) * h * px);
     for (unsigned k = 0; k < d; ++k) {
@@ -1127,6 +1207,7 @@ static bool readback(Frame* f, Texture* t, unsigned level, unsigned slice, unsig
     }
     attach(GL_COLOR_ATTACHMENT0, nullptr, 0, 0);
     glCheck("readback");
+    invalidateFramebufferState(f);
     return true;
 }
 bool transfer(Frame* f, Texture* t, unsigned level, unsigned slice, void* bytes, unsigned pitch, unsigned image, bool upload)
@@ -1168,15 +1249,17 @@ bool copyTextureRegion(Frame* f, Texture* s, unsigned sl, unsigned ss, unsigned 
                        unsigned dx, unsigned dy, unsigned width, unsigned height)
 {
     if (!s || !d) return false;
+    invalidateFramebufferState(f);
     if (s->gl.depth || d->gl.depth) {
         if (s->gl.internal != d->gl.internal) return false;
         const GLuint from = framebuffer(f, nullptr, 0, 0, s, sl, ss);
         const GLuint to = framebuffer(f, nullptr, 0, 0, d, dl, ds);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
+        bindFramebuffer(f, GL_READ_FRAMEBUFFER, from);
+        bindFramebuffer(f, GL_DRAW_FRAMEBUFFER, to);
         scissorEnabled(f, false);
         glBlitFramebuffer(GLint(x), GLint(y), GLint(x + width), GLint(y + height), GLint(dx), GLint(dy), GLint(dx + width), GLint(dy + height),
                           GL_DEPTH_BUFFER_BIT | (s->gl.stencil ? GL_STENCIL_BUFFER_BIT : 0), GL_NEAREST);
+        invalidateFramebufferState(f);
         return true;
     }
     if (formatBlock(s->format) > 1 || formatBlock(d->format) > 1) {
@@ -1186,7 +1269,7 @@ bool copyTextureRegion(Frame* f, Texture* s, unsigned sl, unsigned ss, unsigned 
         const unsigned pitch = ((levelSize(s->width, sl) + 3) / 4) * formatBytes(s->format);
         return transfer(f, d, dl, ds, it->second.data(), pitch, 0, true);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, f->readFbo);
+    bindFramebuffer(f, GL_FRAMEBUFFER, f->readFbo);
     attach(GL_COLOR_ATTACHMENT0, s, sl, ss);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     bindTexture(f, d->target, d->id);
@@ -1195,6 +1278,7 @@ bool copyTextureRegion(Frame* f, Texture* s, unsigned sl, unsigned ss, unsigned 
     else glCopyTexSubImage2D(faceTarget(d, ds), GLint(dl), GLint(dx), GLint(dy), GLint(x), GLint(y), GLsizei(width), GLsizei(height));
     attach(GL_COLOR_ATTACHMENT0, nullptr, 0, 0);
     glCheck("copyTextureRegion");
+    invalidateFramebufferState(f);
     return true;
 }
 bool copyColor(Frame* f, Texture* source, unsigned sx, unsigned sy, Texture* destination, unsigned destLevel, unsigned destSlice, unsigned dx,
@@ -1204,14 +1288,14 @@ bool copyColor(Frame* f, Texture* source, unsigned sx, unsigned sy, Texture* des
     if (formatBlock(source->format) > 1 || formatBlock(destination->format) > 1) return false;
     const GLuint from = framebuffer(f, source, 0, 0, nullptr, 0, 0);
     const GLuint to = framebuffer(f, destination, destLevel, destSlice, nullptr, 0, 0);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
+    bindFramebuffer(f, GL_READ_FRAMEBUFFER, from);
+    bindFramebuffer(f, GL_DRAW_FRAMEBUFFER, to);
     scissorEnabled(f, false);
     colorMask(f, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBlitFramebuffer(GLint(sx), GLint(sy), GLint(sx + width), GLint(sy + height), GLint(dx), GLint(dy), GLint(dx + width), GLint(dy + height),
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
     if (opaque) {
-        glBindFramebuffer(GL_FRAMEBUFFER, to);
+        bindFramebuffer(f, GL_FRAMEBUFFER, to);
         scissorEnabled(f, true);
         scissorRect(f, GLint(dx), GLint(dy), GLsizei(width), GLsizei(height));
         colorMask(f, GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
@@ -1220,6 +1304,7 @@ bool copyColor(Frame* f, Texture* source, unsigned sx, unsigned sy, Texture* des
         colorMask(f, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
     glCheck("copyColor");
+    invalidateFramebufferState(f);
     return true;
 }
 bool resample(unsigned f, const void* src, unsigned sw, unsigned sh, unsigned sp, void* dst, unsigned dw, unsigned dh, unsigned dp, bool linear)
@@ -1758,9 +1843,8 @@ static void bindTextures(Frame* f, const DrawCall& c, const Program* p)
         const bool fits = t && t->target == target;
         activeTexture(f, GL_TEXTURE0 + unit);
         bindTexture(f, target, fits ? t->id : f->unbound[s.kind == 1 ? 1 : s.kind == 2 ? 2 : 0]);
-        glBindSampler(unit, sampler(f, c.state.sampler[index], fits && t->levels > 1));
+        bindSampler(f, unit, sampler(f, c.state.sampler[index], fits && t->levels > 1));
     }
-    activeTexture(f, GL_TEXTURE0);
 }
 static bool attribute(unsigned type, GLint& size, GLenum& gltype, GLboolean& normalized)
 {
@@ -1819,10 +1903,7 @@ int occlusionResult(Frame* f, Occlusion* o, bool flush, std::uint64_t& samples)
     for (GLuint q : o->queries) {
         GLuint ready = 0;
         glGetQueryObjectuiv(q, GL_QUERY_RESULT_AVAILABLE, &ready);
-        if (!ready) {
-            if (flush) glFlush();
-            return 0;
-        }
+        if (!ready) return 0;
     }
     for (GLuint q : o->queries) {
         GLuint any = 0;
@@ -1858,8 +1939,8 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
     }
 
     framebuffer(f, c.color, c.colorLevel, c.colorSlice, c.depth, c.depthLevel, c.depthSlice);
-    glViewport(GLint(c.viewport[0]), GLint(c.viewport[1]), GLsizei(c.viewport[2]), GLsizei(c.viewport[3]));
-    glDepthRangef(float(c.viewport[4]), float(c.viewport[5]));
+    viewportState(f, GLint(c.viewport[0]), GLint(c.viewport[1]), GLsizei(c.viewport[2]), GLsizei(c.viewport[3]));
+    depthRangeState(f, float(c.viewport[4]), float(c.viewport[5]));
     scissorEnabled(f, true);
     scissorRect(f, GLint(c.scissor[0]), GLint(c.scissor[1]), GLsizei(c.scissor[2]), GLsizei(c.scissor[3]));
     colorMask(f, (s.colorMask & 8) != 0, (s.colorMask & 4) != 0, (s.colorMask & 2) != 0, (s.colorMask & 1) != 0);
@@ -1883,7 +1964,6 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
         stencilOperation(f, GL_BACK, s.back.fail, s.back.depthFail, s.back.pass);
         stencilWriteMask(f, s.stencilWriteMask);
     } else stencilEnabled(f, false);
-    glFrontFace(GL_CCW);
     cullState(f, s.cull);
     polygonOffset(f, s.depthBias != 0 || s.slopeBias != 0, s.slopeBias, s.depthBias * c.depthBiasUnits);
 
@@ -1915,7 +1995,6 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
         GLboolean normalized = GL_FALSE;
         const DrawStream* st = e ? &c.streams[e->stream] : nullptr;
         if (!e || !attribute(e->type, size, type, normalized) || (!st->buffer && !st->bytes)) {
-            glDisableVertexAttribArray(in.reg);
             glVertexAttrib4f(in.reg, 0, 0, 0, 1);
             continue;
         }
@@ -1928,13 +2007,14 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
             if (!uploaded[e->stream]) glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(st->length), st->bytes, GL_STREAM_DRAW);
             uploaded[e->stream] = true;
         }
-        glEnableVertexAttribArray(in.reg);
+        vertexAttribEnabled(f, in.reg, true);
         glVertexAttribPointer(in.reg, size, type, normalized, GLsizei(st->stride), reinterpret_cast<const void*>(offset));
         if (e->type == 4) bgra |= GLint(1) << in.reg;
         enabled |= 1u << in.reg;
     }
     for (unsigned r = 0; r < 16; ++r)
-        if (!(enabled & (1u << r))) glDisableVertexAttribArray(r);
+        if (!(enabled & (1u << r))) vertexAttribEnabled(f, r, false);
+    f->enabledAttribsKnown = true;
     if (l->bgra >= 0) glUniform1i(l->bgra, bgra);
 
     static const GLenum modes[] = {GL_POINTS, GL_POINTS, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP};
