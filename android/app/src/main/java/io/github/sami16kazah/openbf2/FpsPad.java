@@ -3267,8 +3267,8 @@ public class FpsPad extends View {
         @Override public void run() {
             if (serviceContinuousQueued) {
                 long elapsed = SystemClock.uptimeMillis() - serviceLastRunAt;
-                if (elapsed < 16) {
-                    postDelayed(this, 16 - elapsed);
+                if (elapsed < 17) {
+                    postDelayed(this, 17 - elapsed);
                     return;
                 }
                 serviceLastRunAt = SystemClock.uptimeMillis();

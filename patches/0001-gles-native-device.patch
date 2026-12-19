@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index a74642ee..871a684b 100644
+index a74642eee29b06a6909e5de6f8309fce861ad2b5..871a684ba12590255188f26e8ba97d9c2d35753e 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -8,14 +8,28 @@ if(POLICY CMP0141)
@@ -111,7 +111,7 @@ index a74642ee..871a684b 100644
      add_subdirectory(Code/Tests/native_host)
      add_subdirectory(Code/Tests/linux_audio)
 diff --git a/Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp b/Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp
-index 99f829c2..e0b3e649 100644
+index 99f829c22693789e3a5d66ba560672bab67dd446..e0b3e64927c61d4b5501e3c38bab77c617fb14c8 100644
 --- a/Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp
 +++ b/Code/BF2/AI/AIDLL/AI/AIBot/BotNavigation.cpp
 @@ -306,6 +306,9 @@ bool BotNavigation::initPathfinding(const Vec3& to, float arriveDistance, float
@@ -379,7 +379,7 @@ index 99f829c2..e0b3e649 100644
      const IPIMobile::ValidPos& valid = info->getMobile()->getLastValidPosition();
      if (valid.polygon == 0xFFFFFFFFu)
 diff --git a/Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp b/Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp
-index 7e24568d..06ff8c14 100644
+index 7e24568dba777675f4b78eeea264b2948419a46a..06ff8c14741d0d3dedd15cbbe093c41dafecf4ab 100644
 --- a/Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp
 +++ b/Code/BF2/AI/AIDLL/AI/AIBot/SquadCoordinator.cpp
 @@ -863,7 +863,7 @@ bool SquadCoordinator::isValidPosition(SquadMember* member, const Vec3& position
@@ -406,7 +406,7 @@ index 7e24568d..06ff8c14 100644
      return IAIPathfinding::instance->isValidPosition(
          mobile->getVehicleNumber(), soldier->getUnit()->getEquipmentType(), position, last.island, true);
 diff --git a/Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPAMoveToObjectFinding.cpp b/Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPAMoveToObjectFinding.cpp
-index 50859d44..6a4188fb 100644
+index 50859d443763ffe72ae35f3d2025d06a88ffec23..6a4188fb295991c0d72efa72c5472a0e0d100e00 100644
 --- a/Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPAMoveToObjectFinding.cpp
 +++ b/Code/BF2/AI/AIDLL/AI/AIBotActionPlan/BAPAMoveToObjectFinding.cpp
 @@ -136,16 +136,11 @@ int BAPAMoveToObjectFinding::update(Vec2& point, bool& reached, bool& done, floa
@@ -546,7 +546,7 @@ index 50859d44..6a4188fb 100644
      }
  
 diff --git a/Code/BF2/AI/AIDLL/AI/AIPathFinding/Cluster/ClusterNodeManager.cpp b/Code/BF2/AI/AIDLL/AI/AIPathFinding/Cluster/ClusterNodeManager.cpp
-index c6ba4d6a..2558410a 100644
+index c6ba4d6ac3606604287d1533fc1964230b690074..2558410a15b58d9cabb6b45298c2786bf9779027 100644
 --- a/Code/BF2/AI/AIDLL/AI/AIPathFinding/Cluster/ClusterNodeManager.cpp
 +++ b/Code/BF2/AI/AIDLL/AI/AIPathFinding/Cluster/ClusterNodeManager.cpp
 @@ -445,6 +445,14 @@ float ClusterNodeManager::findBestPortalAndCost(unsigned short& bestPortal,
@@ -565,7 +565,7 @@ index c6ba4d6a..2558410a 100644
          m_clusterGraph->getClusterPortal(cluster, costType, portal)->m_neighbourCluster;
      if (neighbour >= m_clusterGraph->m_numberOfClusters ||
 diff --git a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp b/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
-index 31dc5cbf..b9a018bf 100644
+index 31dc5cbf722ca4cc26b35f2d894f0bd88911df43..b9a018bfb59d3056675e0fe47eeb51ea1070bfab 100644
 --- a/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
 +++ b/Code/BF2/AI/AIDLL/AI/AIStrategicEntity/AIStrategicObjectManager.cpp
 @@ -264,8 +264,21 @@ void AIStrategicObjectManager::postLoadInitAreas()
@@ -591,7 +591,7 @@ index 31dc5cbf..b9a018bf 100644
          if (AIRenderUtil::m_instance)
          {
 diff --git a/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp b/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
-index 1daf04d8..daff4bbb 100644
+index 1daf04d88999c5a48c7861949735ace4addaf4fd..daff4bbbc0cdb607e89163509635299a0314c882 100644
 --- a/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
 +++ b/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
 @@ -8,6 +8,7 @@
@@ -651,7 +651,7 @@ index 1daf04d8..daff4bbb 100644
      const bool found = m_quadTreeManager->getIsland(island)->findPolygon(
          position, polygon, materials, m_properties->m_allowedHeightDiff);
 diff --git a/Code/BF2/AI/AIDLL/AI/Main/StrategyManager.cpp b/Code/BF2/AI/AIDLL/AI/Main/StrategyManager.cpp
-index cb14c3a5..14f7bcf4 100644
+index cb14c3a533220578069d76b0181129a7d5829ff6..14f7bcf4ad01179c6437384e68c5be66022c1903 100644
 --- a/Code/BF2/AI/AIDLL/AI/Main/StrategyManager.cpp
 +++ b/Code/BF2/AI/AIDLL/AI/Main/StrategyManager.cpp
 @@ -1,5 +1,8 @@
@@ -726,7 +726,7 @@ index cb14c3a5..14f7bcf4 100644
      }
      return m_activeStrategy->addProhibitedPrecedingStrategy(getStrategy(name));
 diff --git a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplate.cpp b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplate.cpp
-index e0cfdd9f..936a5980 100644
+index e0cfdd9f135660cab4c77aecb9694b2c952b610d..936a598090c5ab75944f52a1603add8463ba6eb2 100644
 --- a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplate.cpp
 +++ b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplate.cpp
 @@ -17,6 +17,10 @@
@@ -773,7 +773,7 @@ index e0cfdd9f..936a5980 100644
      }
      return aiObject;
 diff --git a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplateManager.cpp b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplateManager.cpp
-index f0be5bbd..acc5f130 100644
+index f0be5bbd4cef4325d7e50e8d22a23424e3c5de42..acc5f1302c76b08faef0bfe1db3846139d18afc9 100644
 --- a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplateManager.cpp
 +++ b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplateManager.cpp
 @@ -7,6 +7,7 @@
@@ -809,7 +809,7 @@ index f0be5bbd..acc5f130 100644
          return "Error: Template '" + name + "' already exists";
      }
 diff --git a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplatePlugInManager.cpp b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplatePlugInManager.cpp
-index bc2e7974..7e311856 100644
+index bc2e7974f0643fbbbaf71a01f524fafdc3abef0f..7e311856b536a2c3c78ae38d6db0c5182322af3f 100644
 --- a/Code/BF2/AI/AIInterface/BFKnowledge/AITemplatePlugInManager.cpp
 +++ b/Code/BF2/AI/AIInterface/BFKnowledge/AITemplatePlugInManager.cpp
 @@ -12,6 +12,7 @@
@@ -844,7 +844,7 @@ index bc2e7974..7e311856 100644
          return "Error: TemplatePlugIn '" + name + "' already exists";
      }
 diff --git a/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c b/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c
-index 7a036638..1d1854a0 100644
+index 7a0366389bb8ee8f7220bea5843277ce68241b47..1d1854a07921c9b4782d9242d5d759752c41ba68 100644
 --- a/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c
 +++ b/Code/BF2/External/GameSpy/Voice2/gvSDLAudio.c
 @@ -306,6 +306,16 @@ GVDevice gviHardwareNewDevice(GVDeviceID id, GVDeviceType type)
@@ -865,7 +865,7 @@ index 7a036638..1d1854a0 100644
      if(!device)
          return NULL;
 diff --git a/Code/BF2/External/GameSpy/common/linux/gsThreadLinux.c b/Code/BF2/External/GameSpy/common/linux/gsThreadLinux.c
-index d5656dcf..fff3d344 100644
+index d5656dcf860103d06aa31d57072468e2c6efd598..fff3d344cb7adf88c4927be341fdf1f68494f769 100644
 --- a/Code/BF2/External/GameSpy/common/linux/gsThreadLinux.c
 +++ b/Code/BF2/External/GameSpy/common/linux/gsThreadLinux.c
 @@ -53,7 +53,12 @@ void gsiCancelThread(GSIThreadID id)
@@ -882,7 +882,7 @@ index d5656dcf..fff3d344 100644
  		gsDebugFormat(GSIDebugCat_Common, GSIDebugType_Misc, GSIDebugLevel_WarmError,
  			"Failed to cancel thread\r\n");
 diff --git a/Code/BF2/External/GameSpy/serverbrowsing/sb_serverlist.c b/Code/BF2/External/GameSpy/serverbrowsing/sb_serverlist.c
-index b2a3cfff..838f346e 100644
+index b2a3cfffcf932523deac1c950cc60db1f88feaf0..838f346e34571e0e7dae007dc43e5ec50f88a779 100644
 --- a/Code/BF2/External/GameSpy/serverbrowsing/sb_serverlist.c
 +++ b/Code/BF2/External/GameSpy/serverbrowsing/sb_serverlist.c
 @@ -1853,6 +1853,11 @@ static SBError ProcessLanData(SBServerList *slist)
@@ -898,7 +898,7 @@ index b2a3cfff..838f346e 100644
  		SBServerListAppendServer(slist, server);
  	}
 diff --git a/Code/BF2/External/gameswf/SwiffPlayer/SwiffPlayer.cpp b/Code/BF2/External/gameswf/SwiffPlayer/SwiffPlayer.cpp
-index d8b5475f..548fc067 100644
+index d8b5475f83eff7890e8e44f5ce13715394c269b4..548fc0672b9062f1423f1a624228384577708d0b 100644
 --- a/Code/BF2/External/gameswf/SwiffPlayer/SwiffPlayer.cpp
 +++ b/Code/BF2/External/gameswf/SwiffPlayer/SwiffPlayer.cpp
 @@ -7973,6 +7973,9 @@ void as_multiplay_joinServer(const gameswf::fn_call& fn)
@@ -928,7 +928,7 @@ index d8b5475f..548fc067 100644
          fn.result->set_bool(false);
      }
 diff --git a/Code/BF2/External/python-embedded/linux/CMakeLists.txt b/Code/BF2/External/python-embedded/linux/CMakeLists.txt
-index dfa5812e..0fa52cf9 100644
+index dfa5812e171fde607bd6dc6977ad3cc91d280a2c..0fa52cf9f990c347d5cac6d264aac4ced86ca28c 100644
 --- a/Code/BF2/External/python-embedded/linux/CMakeLists.txt
 +++ b/Code/BF2/External/python-embedded/linux/CMakeLists.txt
 @@ -31,10 +31,14 @@ endif()
@@ -949,7 +949,7 @@ index dfa5812e..0fa52cf9 100644
              "dice_py/linux: pyconfig.h here is configure's output for Linux x86-64 (LP64, "
              "little-endian, 16-byte fpos_t); this is ${CMAKE_SYSTEM_PROCESSOR} with "
 diff --git a/Code/BF2/Game/GameClient/GameClient.cpp b/Code/BF2/Game/GameClient/GameClient.cpp
-index faaebc68..0f07c3d0 100644
+index faaebc68b1de092fd44f5450964001cd116b9a94..0f07c3d0728c86c9310214b243dbadfbb5eb2773 100644
 --- a/Code/BF2/Game/GameClient/GameClient.cpp
 +++ b/Code/BF2/Game/GameClient/GameClient.cpp
 @@ -915,11 +915,18 @@ bool GameClient::receive(float dt)
@@ -984,7 +984,7 @@ index faaebc68..0f07c3d0 100644
          hudManager->showDisconnectMessage(
              hudManager->getLocalizedString(std::string("GAME_MESSAGE_DISCONNECTED")));
 diff --git a/Code/BF2/Game/GameLogic/GameLogic.cpp b/Code/BF2/Game/GameLogic/GameLogic.cpp
-index ecc8820c..8c67f9b4 100644
+index ecc8820c3649ff53a759e3f3632ef2d6d505d9e6..8c67f9b48259a045da4dfe182e0ee02f454adec6 100644
 --- a/Code/BF2/Game/GameLogic/GameLogic.cpp
 +++ b/Code/BF2/Game/GameLogic/GameLogic.cpp
 @@ -444,6 +444,64 @@ bool runScriptArg1(const std::string& file, const std::string& arg1)
@@ -1079,7 +1079,7 @@ index ecc8820c..8c67f9b4 100644
  
      // stats, sun, and the first scripted phase (0x80CEC4A-0x80CEE12)
 diff --git a/Code/BF2/Game/GameLogic/ServerGameLogic.cpp b/Code/BF2/Game/GameLogic/ServerGameLogic.cpp
-index 88923cef..32f0c301 100644
+index 88923cef567129a7dd4967a03081858f3c43be1c..32f0c301ba43bdf2519800644e4901685cf33d95 100644
 --- a/Code/BF2/Game/GameLogic/ServerGameLogic.cpp
 +++ b/Code/BF2/Game/GameLogic/ServerGameLogic.cpp
 @@ -147,6 +147,343 @@ static_assert(sizeof(AiPlayerExitPayload) == 8, "retail AI exit payload");
@@ -1533,7 +1533,7 @@ index 88923cef..32f0c301 100644
      // and the kit at its feet
      const int kitKey2 = player->getKit() + (player->getTeam() << 8);
 diff --git a/Code/BF2/Game/GameServer/GameServer.cpp b/Code/BF2/Game/GameServer/GameServer.cpp
-index 1c703d3a..05c1470f 100644
+index 1c703d3aca573805ca352e52bcb3f80243324ccf..05c1470f9fcbd565ab18b9c42a83eb3715b5adcd 100644
 --- a/Code/BF2/Game/GameServer/GameServer.cpp
 +++ b/Code/BF2/Game/GameServer/GameServer.cpp
 @@ -313,6 +313,12 @@ bool GameServer::init()
@@ -1595,7 +1595,7 @@ index 1c703d3a..05c1470f 100644
      world::IPlayer* const player = world::playerManager->getPlayerFromId(connectionId);
      if (valid)
 diff --git a/Code/BF2/Game/LocalProfileManagerSelection.cpp b/Code/BF2/Game/LocalProfileManagerSelection.cpp
-index 3173ad9f..3bf2ba12 100644
+index 3173ad9f4207e2aa5a770dc2cfd095729a1521ca..3bf2ba1217743fa9e38e65d245d9cb48fe845796 100644
 --- a/Code/BF2/Game/LocalProfileManagerSelection.cpp
 +++ b/Code/BF2/Game/LocalProfileManagerSelection.cpp
 @@ -1,5 +1,6 @@
@@ -1617,7 +1617,7 @@ index 3173ad9f..3bf2ba12 100644
          if (activeName != "")
              maps->setActive(maps->getControlMap(activeName));                        // PE +1C, then +2C
 diff --git a/Code/BF2/Game/Main/BF2.cpp b/Code/BF2/Game/Main/BF2.cpp
-index e0a89056..ab4fb70c 100644
+index e0a89056a1d2d2c618e3a42df450a0726a58c629..ab4fb70cb71951aa9f5ca31ad32190d001409834 100644
 --- a/Code/BF2/Game/Main/BF2.cpp
 +++ b/Code/BF2/Game/Main/BF2.cpp
 @@ -1017,6 +1017,11 @@ int main(int argc, char** argv)
@@ -1633,7 +1633,7 @@ index e0a89056..ab4fb70c 100644
  {
      void* frames[64];
 diff --git a/Code/BF2/Game/Main/BF2Engine.cpp b/Code/BF2/Game/Main/BF2Engine.cpp
-index 2dfdc7c5..8c6c0413 100644
+index 2dfdc7c51330b7705a98ae5f1a66a626e8068db7..8c6c0413a59a374f1ae13719bb20aea94643f09d 100644
 --- a/Code/BF2/Game/Main/BF2Engine.cpp
 +++ b/Code/BF2/Game/Main/BF2Engine.cpp
 @@ -1785,6 +1785,10 @@ bool BF2Engine::startGame(bool noAutoJoin, bool startFromMenu)   // 2nd bool fro
@@ -1663,7 +1663,7 @@ index 2dfdc7c5..8c6c0413 100644
      deactivateMenu();
      settings->boolSet("GSIsServer", false);                 // vptr+0x54
 diff --git a/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.cpp b/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.cpp
-index d3c5fcf8..5b08a3b7 100644
+index d3c5fcf8575ec35f98df338d8419a1f3580c3a1b..5b08a3b7f430a3f627de3b02ba3613df4e9516ef 100644
 --- a/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.cpp
 +++ b/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.cpp
 @@ -4,6 +4,7 @@
@@ -1706,7 +1706,7 @@ index d3c5fcf8..5b08a3b7 100644
  } // namespace hfe
  } // namespace dice
 diff --git a/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.h b/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.h
-index 0d880045..1ab6ea9d 100644
+index 0d880045df6298e4e5a3753734de0222523f1d4c..1ab6ea9d22b21ab7e3c622a0d6266ff35b31a1ce 100644
 --- a/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.h
 +++ b/Code/BF2/Game/Objects/Weapons/DeviationComponents/DeviationComp.h
 @@ -79,6 +79,10 @@ protected:
@@ -1721,7 +1721,7 @@ index 0d880045..1ab6ea9d 100644
  } // namespace hfe
  } // namespace dice
 diff --git a/Code/BF2/Game/Objects/Weapons/DeviationComponents/SimpleDeviationComp.cpp b/Code/BF2/Game/Objects/Weapons/DeviationComponents/SimpleDeviationComp.cpp
-index eaa7f56b..4f949fd2 100644
+index eaa7f56b316b17f3613cf8af8f461bcc63c87264..4f949fd2c63ab8a1eebd64be98684678487e2132 100644
 --- a/Code/BF2/Game/Objects/Weapons/DeviationComponents/SimpleDeviationComp.cpp
 +++ b/Code/BF2/Game/Objects/Weapons/DeviationComponents/SimpleDeviationComp.cpp
 @@ -80,6 +80,8 @@ void SimpleDeviationComp::updateDeviation(io::PlayerInput, bool, bool firing)
@@ -1734,7 +1734,7 @@ index eaa7f56b..4f949fd2 100644
  }
  
 diff --git a/Code/BF2/Game/Objects/Weapons/DeviationComponents/SoldierDeviationComp.cpp b/Code/BF2/Game/Objects/Weapons/DeviationComponents/SoldierDeviationComp.cpp
-index 35859179..c46a6011 100644
+index 35859179c0544cc05b5408471a9f36fb56fb5749..c46a601178f56c802d441f99d06bcc64179e4566 100644
 --- a/Code/BF2/Game/Objects/Weapons/DeviationComponents/SoldierDeviationComp.cpp
 +++ b/Code/BF2/Game/Objects/Weapons/DeviationComponents/SoldierDeviationComp.cpp
 @@ -223,6 +223,8 @@ void SoldierDeviationComp::updateDeviation(io::PlayerInput input,
@@ -1747,7 +1747,7 @@ index 35859179..c46a6011 100644
  }
  
 diff --git a/Code/BF2/Game/VideoSettings.cpp b/Code/BF2/Game/VideoSettings.cpp
-index d63539f7..f6499eb4 100644
+index d63539f761729ed98072eea5df775b6e10d0ac80..f6499eb439cc09ca92f0604e253b5b9b41b3224b 100644
 --- a/Code/BF2/Game/VideoSettings.cpp
 +++ b/Code/BF2/Game/VideoSettings.cpp
 @@ -11,6 +11,7 @@
@@ -1775,7 +1775,7 @@ index d63539f7..f6499eb4 100644
                           "autodetect %d, answering High (2)\n", detected);
      return 2;
 diff --git a/Code/BF2/IO/Input/InputManager.cpp b/Code/BF2/IO/Input/InputManager.cpp
-index ecbda348..e8e8cc00 100644
+index ecbda348dd5bd31e7d09b45c45de86ce63a5afca..e8e8cc007c2460349237d44512f67c04bd04c358 100644
 --- a/Code/BF2/IO/Input/InputManager.cpp
 +++ b/Code/BF2/IO/Input/InputManager.cpp
 @@ -6,6 +6,8 @@
@@ -1813,7 +1813,7 @@ index ecbda348..e8e8cc00 100644
      m_playerControlMap = map;
      mapManager()->setActive(map);                           // 0x84A05B6, slot +0x30 - see above
 diff --git a/Code/BF2/IO/Input/NativeMouseDevice.cpp b/Code/BF2/IO/Input/NativeMouseDevice.cpp
-index 9f33f387..9742fa35 100644
+index 9f33f38767770e18395b4b6a61b43893e50e6c07..9742fa35935001e820db6701e233b63c7f5965f9 100644
 --- a/Code/BF2/IO/Input/NativeMouseDevice.cpp
 +++ b/Code/BF2/IO/Input/NativeMouseDevice.cpp
 @@ -7,6 +7,7 @@
@@ -1840,7 +1840,7 @@ index 9f33f387..9742fa35 100644
          return;
      push(kOffsetButton0 + static_cast<unsigned int>(event.button), event.down ? 0x80u : 0u,
 diff --git a/Code/BF2/Menu/BF2HudManagerInput.cpp b/Code/BF2/Menu/BF2HudManagerInput.cpp
-index bdfe0de1..bf9493a7 100644
+index bdfe0de1cb6ccc05394cf8ee3dfb2b99576bc849..bf9493a77fb581b2776cdbe316aaac4e132a16f0 100644
 --- a/Code/BF2/Menu/BF2HudManagerInput.cpp
 +++ b/Code/BF2/Menu/BF2HudManagerInput.cpp
 @@ -10,7 +10,37 @@
@@ -1930,7 +1930,7 @@ index bdfe0de1..bf9493a7 100644
  } } }
  #endif
 diff --git a/Code/BF2/Menu/BF2HudManagerUpdate.cpp b/Code/BF2/Menu/BF2HudManagerUpdate.cpp
-index 960be141..b209f3f6 100644
+index 960be141aba57ea77c3be10e756b9af4d869a776..b209f3f62db27d7bb86d4a62bff28b40c0dea606 100644
 --- a/Code/BF2/Menu/BF2HudManagerUpdate.cpp
 +++ b/Code/BF2/Menu/BF2HudManagerUpdate.cpp
 @@ -33,14 +33,58 @@
@@ -2174,7 +2174,7 @@ index 960be141..b209f3f6 100644
      // [CHOSEN, not recovered] Issue #33: map/crosshair updates see the current projection.
      if (ref2System) ref2System->refreshHudLayout();
 diff --git a/Code/BF2/Menu/Bf2MenuMapNode.cpp b/Code/BF2/Menu/Bf2MenuMapNode.cpp
-index 19fdbab9..c85f34bc 100644
+index 19fdbab995006378c98d73043c4cd71049838be0..c85f34bc5d770db895a0277a827409c36892a526 100644
 --- a/Code/BF2/Menu/Bf2MenuMapNode.cpp
 +++ b/Code/BF2/Menu/Bf2MenuMapNode.cpp
 @@ -5112,6 +5112,36 @@ bool Bf2MenuMapNode::pickSpawnGroup(float scale, hfe::Vec2 position, float maxDi
@@ -2258,7 +2258,7 @@ index 19fdbab9..c85f34bc 100644
                  return false;
              hfe::hudManager->toggleSquadCommander();                  // +0x348
 diff --git a/Code/BF2/Menu/ServerBrowser.cpp b/Code/BF2/Menu/ServerBrowser.cpp
-index d7e04f1f..32c541d7 100644
+index d7e04f1fb364bd69e90161b7957e6e44fa81b727..32c541d7c81d12a8d2f3741d4c0a3e7f0011a015 100644
 --- a/Code/BF2/Menu/ServerBrowser.cpp
 +++ b/Code/BF2/Menu/ServerBrowser.cpp
 @@ -20,6 +20,19 @@
@@ -2340,7 +2340,7 @@ index d7e04f1f..32c541d7 100644
      {
          ++m_results.revision;
 diff --git a/Code/BF2/Menu/SwiffHost.cpp b/Code/BF2/Menu/SwiffHost.cpp
-index 6502805b..3c6f18bf 100644
+index 6502805b60df32bfdd89b7a367ab274f589376e8..3c6f18bf45259dd9873a4ff7e2fd55b09a7b2a2f 100644
 --- a/Code/BF2/Menu/SwiffHost.cpp
 +++ b/Code/BF2/Menu/SwiffHost.cpp
 @@ -740,7 +740,11 @@ bool SwiffHost::moveServerEntry(unsigned int index, bool up)
@@ -2365,7 +2365,7 @@ index 6502805b..3c6f18bf 100644
          postMessage(message);
          return false;
 diff --git a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp b/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp
-index a7260387..1683c1c1 100644
+index a7260387efeeaa9eefb68bc772b313f07faa7171..1683c1c1b5748250c1c147a1cff1c7d5dbffeb92 100644
 --- a/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp
 +++ b/Code/BF2/Platform/Gfx/D3D9Forward/Native/D3DXResources.cpp
 @@ -1,6 +1,7 @@
@@ -2378,7 +2378,7 @@ index a7260387..1683c1c1 100644
  #include <cstring>
  
 diff --git a/Code/BF2/Platform/Gfx/Effect/CMakeLists.txt b/Code/BF2/Platform/Gfx/Effect/CMakeLists.txt
-index b7e46c9e..d36ac007 100644
+index b7e46c9e8fce345d6a59f4400a8559bbf6492bd3..d36ac0072bc50dd32ddbe73446567543a5488c65 100644
 --- a/Code/BF2/Platform/Gfx/Effect/CMakeLists.txt
 +++ b/Code/BF2/Platform/Gfx/Effect/CMakeLists.txt
 @@ -15,13 +15,13 @@ target_compile_features(bf2_fx_native PUBLIC cxx_std_17)
@@ -2454,7 +2454,7 @@ index b7e46c9e..d36ac007 100644
      endif()
      # [CHOSEN, not recovered] Headless check of a wait for a build with a caller service (Native.h,
 diff --git a/Code/BF2/Platform/Gfx/Effect/NativeMojo.cpp b/Code/BF2/Platform/Gfx/Effect/NativeMojo.cpp
-index 88a6e90e..ffdabcb9 100644
+index 88a6e90e9fe080b19ad7548e9f89cfbdc9dfd786..ffdabcb934b21e7b963dd1e8f399ed56e38187de 100644
 --- a/Code/BF2/Platform/Gfx/Effect/NativeMojo.cpp
 +++ b/Code/BF2/Platform/Gfx/Effect/NativeMojo.cpp
 @@ -44,8 +44,14 @@ bool reflect(Shader& s, const std::vector<SamplerSlot>&, std::string& error) {
@@ -2475,7 +2475,7 @@ index 88a6e90e..ffdabcb9 100644
      if (!msl || msl->error_count) { error = msl ? safe(msl->errors[0].error) : "translate failed"; return false; }
      if (!msl->output || msl->output_len <= 0) { error = "Empty MSL"; return false; }
 diff --git a/Code/BF2/Platform/Gfx/Metal/D3DXLine.cpp b/Code/BF2/Platform/Gfx/Metal/D3DXLine.cpp
-index e42386f1..5ae87243 100644
+index e42386f1285deb4ba54a15e5a200f2902c502074..5ae872431706aaf0f1cb82341033a1ba747a9e05 100644
 --- a/Code/BF2/Platform/Gfx/Metal/D3DXLine.cpp
 +++ b/Code/BF2/Platform/Gfx/Metal/D3DXLine.cpp
 @@ -2,7 +2,7 @@
@@ -2510,7 +2510,7 @@ index e42386f1..5ae87243 100644
          bf2metal::reftrace::Owned owned;
  #endif
 diff --git a/Code/BF2/Platform/Gfx/Metal/D3DXMesh.cpp b/Code/BF2/Platform/Gfx/Metal/D3DXMesh.cpp
-index 2db4ec66..285195e2 100644
+index 2db4ec66bb5cf2c0d8805d424597d2b4474990f0..285195e2857f617c20427b7e1e4ade573e1f3ba2 100644
 --- a/Code/BF2/Platform/Gfx/Metal/D3DXMesh.cpp
 +++ b/Code/BF2/Platform/Gfx/Metal/D3DXMesh.cpp
 @@ -2,7 +2,7 @@
@@ -2540,7 +2540,7 @@ index 2db4ec66..285195e2 100644
  #endif
          device->Release(); }
 diff --git a/Code/BF2/Platform/Gfx/Metal/D3DXTextures.cpp b/Code/BF2/Platform/Gfx/Metal/D3DXTextures.cpp
-index d26a20c3..d0b916be 100644
+index d26a20c372c523a06f72ad89b52d50d9eb0ace01..d0b916be0165a1cd2c4530bd7497f0c4eae9ba37 100644
 --- a/Code/BF2/Platform/Gfx/Metal/D3DXTextures.cpp
 +++ b/Code/BF2/Platform/Gfx/Metal/D3DXTextures.cpp
 @@ -1,7 +1,7 @@
@@ -2570,7 +2570,7 @@ index d26a20c3..d0b916be 100644
  #endif
          device->Release(); }
 diff --git a/Code/BF2/Platform/Gfx/Metal/Device.cpp b/Code/BF2/Platform/Gfx/Metal/Device.cpp
-index e4f8bb58..10d02444 100644
+index e4f8bb585fe0cfb25bed81ccdee3e62e42aef26e..6d11149f7529b5ce28a57c33597ccd9eaa3bf3b0 100644
 --- a/Code/BF2/Platform/Gfx/Metal/Device.cpp
 +++ b/Code/BF2/Platform/Gfx/Metal/Device.cpp
 @@ -1,6 +1,6 @@
@@ -2581,8 +2581,17 @@ index e4f8bb58..10d02444 100644
  #include "../D3D9Subset.h"
  #include "../../Host/ClientHost.h"
  #include "MetalBridge.h"
+@@ -281,6 +281,8 @@ public:
+     unsigned int focusLosses = 0;
+     bool focusLost = false;
+     StateCache state;
++    VertexShaderObject* boundVertexShader = nullptr;
++    PixelShaderObject* boundPixelShader = nullptr;
+     Binding<IDirect3DSurface9> colorTarget, depthTarget;
+     Device(Direct3D* p, bf2metal::Frame* f, const D3DPRESENT_PARAMETERS& params,
+            HWND focus, DWORD flags) : parent(p), native(f), pp(params) {
 diff --git a/Code/BF2/Platform/Gfx/Metal/DeviceDraw.inc b/Code/BF2/Platform/Gfx/Metal/DeviceDraw.inc
-index 96e0ddcd..8df1e09e 100644
+index 96e0ddcd219690205c5773e271ddffcd393271a8..d96f23f5dbbabd6d5f233cd1baf13d7c3664d828 100644
 --- a/Code/BF2/Platform/Gfx/Metal/DeviceDraw.inc
 +++ b/Code/BF2/Platform/Gfx/Metal/DeviceDraw.inc
 @@ -19,9 +19,13 @@
@@ -2601,19 +2610,75 @@ index 96e0ddcd..8df1e09e 100644
          }
          for(const auto& s:record->samplers) desc.samplers.push_back({s.index,s.kind});
          auto* object=new Object(this,native,vertex,record);
-@@ -130,7 +134,11 @@
+@@ -80,18 +84,14 @@
+         while(out.size()%alignment) out.push_back(0);
+         return true;
+     }
+-    static bf2metal::Texture* nativeTexture(IDirect3DBaseTexture9* t) {
+-        std::shared_ptr<Image> image;
+-        if(auto* x=dynamic_cast<Texture2D*>(t)) image=x->image;
+-        else if(auto* x=dynamic_cast<CubeTexture*>(t)) image=x->image;
+-        else if(auto* x=dynamic_cast<VolumeTexture*>(t)) image=x->image;
+-        return image?image->native:nullptr;
++    bf2metal::Texture* nativeTexture(unsigned slot) const {
++        return state.textureImages[slot]?state.textureImages[slot]->native:nullptr;
+     }
+     // D3D9 ignores fixed-function vertex/pixel states while shaders run. These states are reset to
+     // their defaults for the mapping only; StateCache::map keeps refusing every other change.
+     const char* programmableState(bf2metal::StateMapping& m,const bf2fx::Shader* ps,bool points) {
+-        auto& r=state.raw.render; const auto& d=state.defaults.render;
+-        bf2metal::RawState saved=state.raw;
++        bf2metal::RawState mapped=state.raw;
++        auto& r=mapped.render; const auto& d=state.defaults.render;
+         for(unsigned i:{26u,29u,48u,136u,137u,139u,140u,141u,142u,143u,145u,146u,147u,148u,151u,
+                         162u,163u,165u,167u,170u,172u,173u,178u,179u,180u,181u,182u,183u,184u}) r[i]=d[i];
+         // Fog (FOGENABLE/COLOR/START/END/DENSITY/TABLEMODE) is a fragment variant (fogFor); with a
+@@ -101,12 +101,12 @@
+         if(ps) r[60]=d[60];
+         const char* why=nullptr;
+         for(unsigned i=0;i<8 && !why;++i)
+-            if(ps && ps->major==1 && ps->minor<4 && (state.raw.stage[i][24]&256))
++            if(ps && ps->major==1 && ps->minor<4 && (mapped.stage[i][24]&256))
+                 why="IDirect3DDevice9::Draw state D3DTTFF_PROJECTED with ps_1_1..1_3";
+-        std::memcpy(state.raw.stage,state.defaults.stage,sizeof(state.raw.stage));
+-        if(!why) why=state.map(m);
+-        state.raw=saved;
+-        return why;
++        std::memcpy(mapped.stage,state.defaults.stage,sizeof(mapped.stage));
++        if(why) return why;
++        const unsigned pixelVersion=ps?(ps->major<<8)|ps->minor:0;
++        return state.map(mapped,m,points,pixelVersion,true);
+     }
+     // [CHOSEN, not recovered] Fixed-function pixel stages behind a vertex shader, for the ops,
+     // arguments and modifiers BF2's effects use. Unsupported stage features stop by name.
+@@ -119,7 +119,7 @@
+     // D3D9 fog with a vertex shader: FOGTABLEMODE NONE uses the
+     // vertex shader's oFog (FOGVERTEXMODE is ignored); EXP/EXP2/LINEAR table fog uses the pixel's
+     // depth. ps_3_0 has no fixed-function fog. Fills the fog constants for buffer(3).
+-    unsigned fogFor(const std::string& vsMsl,const bf2fx::Shader* ps,float constants[8]) const {
++    unsigned fogFor(bool writesFog,const bf2fx::Shader* ps,float constants[8]) const {
+         const auto& r=state.raw.render;
+         if(!r[28] || (ps && ps->major>=3)) return 0;
+         const DWORD c=r[34];
+@@ -130,7 +130,7 @@
              if(r[35]>3) frontier("IDirect3DDevice9::Draw state D3DRS_FOGTABLEMODE value");
              return 3;
          }
-+#if defined(BF2_GFX_GLES)
-+        return glslpatch::writes(vsMsl,"fog")?1:2; // Android port: GLSL varyings (gles/GlslPatch.inc)
-+#else
-         return vsMsl.find("[[user(fog)]]")!=std::string::npos?1:2;
-+#endif
+-        return vsMsl.find("[[user(fog)]]")!=std::string::npos?1:2;
++        return writesFog?1:2;
      }
      // The fragment program for this draw: the shader's own, or a variant for fog and for ps_1_x
      // samplers bound to cube/volume textures (FragmentVariant, Shaders.inc).
-@@ -160,15 +168,28 @@
+@@ -139,7 +139,7 @@
+         for(const auto& s:ps.record->samplers) {
+             if(s.index<16 && m.sampler[s.index].lodBias!=0) v.bias.push_back({s.index,m.sampler[s.index].lodBias});
+             if(ps.record->major==1 && s.kind==0 && s.index<16) if(auto* t=state.textures[s.index].ptr) {
+-                const unsigned bound=dynamic_cast<CubeTexture*>(t)?1:dynamic_cast<VolumeTexture*>(t)?2:0;
++                const unsigned bound=state.textureKinds[s.index];
+                 if(bound) v.samplers.push_back({s.index,bound});
+             }
+         }
+@@ -160,15 +160,28 @@
      bf2metal::Program* fixedFunctionPixel(const std::string& vsMsl,float factor[4],unsigned fog,const bf2metal::StateMapping& m,bool ffVertex=false) {
          const auto& st=state.raw.stage; const auto& r=state.raw.render;
          if(r[29]) frontier("IDirect3DDevice9::Draw fixed-function pixel pipeline D3DRS_SPECULARENABLE");
@@ -2645,9 +2710,12 @@ index 96e0ddcd..8df1e09e 100644
          body+="\tfloat4 current = diffuse, tex;\n";
          std::vector<bf2metal::ProgramSampler> samplers;
          auto arg=[&](DWORD a,bool alpha)->std::string {
-@@ -208,17 +229,23 @@
+@@ -206,19 +219,25 @@
+             body+="\ttex = float4(1.0);\n";
+             if(usesTexture && state.textures[i].ptr) {
                  auto* t=state.textures[i].ptr;
-                 const unsigned kind=dynamic_cast<CubeTexture*>(t)?1:dynamic_cast<VolumeTexture*>(t)?2:0;
+-                const unsigned kind=dynamic_cast<CubeTexture*>(t)?1:dynamic_cast<VolumeTexture*>(t)?2:0;
++                const unsigned kind=state.textureKinds[i];
                  const std::string user="texcoord"+std::to_string(ffVertex?i:(s[11]&0xffff)), n=std::to_string(i);
 -                std::string coord=declare(user)?"in.v_"+user:"float4(0.0)";
 +                std::string coord=declare(user)?inputName(user):"float4(0.0)";
@@ -2670,7 +2738,7 @@ index 96e0ddcd..8df1e09e 100644
                  samplers.push_back({i,kind});
              }
              // D3D9 with no texture on the stage: an operation that reads D3DTA_TEXTURE as an
-@@ -239,6 +266,14 @@
+@@ -239,6 +258,14 @@
          }
          const DWORD tf=r[60];
          factor[0]=((tf>>16)&255)/255.0f; factor[1]=((tf>>8)&255)/255.0f; factor[2]=(tf&255)/255.0f; factor[3]=(tf>>24)/255.0f;
@@ -2685,7 +2753,7 @@ index 96e0ddcd..8df1e09e 100644
          std::string msl="#include <metal_stdlib>\nusing namespace metal;\nstruct bf2_ffp_in {\n"+
              (inputs.empty()?std::string("\tfloat4 bf2_unused [[position]];\n"):inputs)+"};\n"
              "struct bf2_ffp_out { float4 color [[color(0)]]; };\n"
-@@ -246,6 +281,7 @@
+@@ -246,6 +273,7 @@
              "\tconstant float4 &tfactor [[buffer(2)]]"+args+"\n) {\n"+body+
              "\tbf2_ffp_out output; output.color = current;\n"
              "\treturn output;\n}\n";
@@ -2693,8 +2761,300 @@ index 96e0ddcd..8df1e09e 100644
          // The alpha test (and its bf2_alpha argument) is patched exactly as for translated shaders.
          FragmentVariant variant; variant.fog=fog; variant.flat=r[9]==1; // D3DRS_SHADEMODE = D3DSHADE_FLAT
          std::string patched, error;
+@@ -280,15 +308,24 @@
+         if(++seen[why]==1) std::fprintf(stderr,"[metal] BF2_METAL_SKIP_REFUSED_DRAWS: dropping draws: %s\n",why);
+         return true;
+     }
++    bf2metal::DrawCall cachedDrawCall;
++    FFDraw cachedFFDraw;
++    std::vector<std::uint32_t> cachedFan;
++    std::string cachedDrawError;
+     HRESULT drawSharedImpl(const DrawSource& src,const char* method) {
+         drawOutcome="drawn";
+         mainThread(method);
++        cachedDrawCall.reset();
++        cachedFan.clear();
++        cachedDrawError.clear();
++        auto& call=cachedDrawCall;
++        FFDraw& ff=cachedFFDraw;
++        ff.program=nullptr; ff.msl.clear(); ff.constants.clear(); ff.writesFog=false;
+         const UINT count=primitiveVertices(src.type,src.primitives);
+         if(!scene || !count) { drawOutcome="outside BeginScene or no vertices"; return D3DERR_INVALIDCALL; }
+-        auto* vs=dynamic_cast<VertexShaderObject*>(state.vs.ptr);
+-        auto* ps=dynamic_cast<PixelShaderObject*>(state.ps.ptr);
+-        auto* decl=dynamic_cast<Declaration*>(state.declaration.ptr);
+-        bf2metal::DrawCall call;
++        auto* vs=boundVertexShader;
++        auto* ps=boundPixelShader;
++        auto* decl=state.declarationObject;
+         if(const char* why=programmableState(call.state,ps?ps->record.get():nullptr,src.type==D3DPT_POINTLIST)) { drawOutcome="refused state (skipped)"; skipRefused(why); return D3D_OK; }
+         if(!decl) { drawOutcome="no vertex declaration or FVF"; return D3DERR_INVALIDCALL; } // D3D9: a draw needs one
+         // [CHOSEN, not recovered] D3D9 emulation seam: an X8 colour target has no alpha; D3D9 reads
+@@ -300,7 +337,6 @@
+             if(target->desc.Format==D3DFMT_X8R8G8B8 || target->desc.Format==D3DFMT_X8B8G8R8)
+                 call.state.colorMask&=~1u;   // MTLColorWriteMaskAlpha (StateMapping.inc packs the Metal mask)
+         // [CHOSEN, not recovered] No vertex shader: fixed-function vertex processing (FFVertex.h).
+-        FFDraw ff;
+         if(!vs) { if(const char* why=fixedFunctionVertex(*decl,ff)) { drawOutcome="refused state (skipped)"; skipRefused(why); return D3D_OK; } }
+         const auto& r=state.raw.render;
+         call.aliased=r[161]==0; // D3DRS_MULTISAMPLEANTIALIAS FALSE (DrawBridge.inc passFor)
+@@ -314,7 +350,7 @@
+         }
+         const std::string& vsMsl=vs?vs->record->msl:ff.msl;
+         call.vertex=vs?vs->program:ff.program; call.layout=decl->native;
+-        const unsigned fog=fogFor(vsMsl,ps?ps->record.get():nullptr,call.fragmentFog);
++        const unsigned fog=fogFor(vs?vs->writesFog:ff.writesFog,ps?ps->record.get():nullptr,call.fragmentFog);
+         if(ps) call.fragment=fragmentProgram(*ps,call.state.colorMask?fog:0,call.state);
+         else if(call.state.colorMask) call.fragment=fixedFunctionPixel(vsMsl,call.fragmentFactor,fog,call.state,!vs);
+         if(activeQuery) call.occlusion=activeQuery->occlusion;
+@@ -347,28 +383,27 @@
+         call.scissor[0]=unsigned(sx0); call.scissor[1]=unsigned(sy0);
+         call.scissor[2]=unsigned(sx1-sx0); call.scissor[3]=unsigned(sy1-sy0);
+         call.fragmentAlpha[0]=call.state.alphaTest?float(r[25]):0.0f; call.fragmentAlpha[1]=float(r[24]&255);
+-        if(!vs) call.vertexConstants=std::move(ff.constants);
++        if(!vs) call.vertexConstants=ff.constants;
+         if((vs && !packUniforms(*vs->record,state.vf,state.vi,state.vb,call.vertexConstants)) ||
+             (ps && !packUniforms(*ps->record,state.pf,state.pi,state.pb,call.fragmentConstants)))
+             frontier("IDirect3DDevice9::Draw shader constant register beyond the device constant file");
+         for(unsigned i=0;i<21;++i) if(auto* t=state.textures[i].ptr) {
+-            call.textures[i]=nativeTexture(t);
++            call.textures[i]=nativeTexture(i);
+             if(!call.textures[i]) { drawOutcome="SYSTEMMEM texture bound"; return D3DERR_INVALIDCALL; } // SYSTEMMEM textures cannot be sampled
+         }
+         for(unsigned i=0;i<16;++i) {
+             call.streams[i].stride=state.strides[i];
+-            if(auto* b=dynamic_cast<VertexBuffer*>(state.streams[i].ptr)) { call.streams[i].buffer=b->native; call.streams[i].offset=state.offsets[i]; }
++            if(auto* b=state.streamBuffers[i]) { call.streams[i].buffer=b->native; call.streams[i].offset=state.offsets[i]; }
+         }
+         if(src.upVertices) {
+             call.streams[0]={nullptr,src.upVertices,(src.indexed?src.minIndex+src.vertices:src.first+count)*src.upStride,0,src.upStride};
+         }
+         call.primitive=src.type; call.count=count; call.first=src.first; call.baseVertex=src.baseVertex;
+-        std::vector<std::uint32_t> fan;
+         if(src.indexed) {
+             if(src.upIndices) {
+                 call.indexSize=src.upFormat==D3DFMT_INDEX32?4:2; call.indexBytes=src.upIndices; call.indexLength=count*call.indexSize;
+             } else {
+-                auto* ib=dynamic_cast<IndexBuffer*>(state.indices.ptr);
++                auto* ib=state.indexBuffer;
+                 if(!ib) { drawOutcome="no index buffer"; return D3DERR_INVALIDCALL; }
+                 call.indexSize=ib->desc.Format==D3DFMT_INDEX32?4:2; call.indexBuffer=ib->native;
+                 call.indexOffset=src.startIndex*call.indexSize;
+@@ -380,18 +415,17 @@
+             auto index=[&](UINT i)->std::uint32_t {
+                 if(!src.indexed) return src.first+i;
+                 const auto* base=call.indexBytes?static_cast<const std::uint8_t*>(call.indexBytes):
+-                    static_cast<const std::uint8_t*>(bf2metal::bufferBytes(call.indexBuffer))+call.indexOffset;
++                    static_cast<const std::uint8_t*>(bf2metal::bufferBytesReadOnly(call.indexBuffer))+call.indexOffset;
+                 if(call.indexSize==4) { std::uint32_t v; std::memcpy(&v,base+i*4,4); return v; }
+                 std::uint16_t v; std::memcpy(&v,base+i*2,2); return v;
+             };
+-            for(UINT p=0;p<src.primitives;++p) { fan.push_back(index(0)); fan.push_back(index(p+1)); fan.push_back(index(p+2)); }
+-            call.primitive=D3DPT_TRIANGLELIST; call.count=UINT(fan.size()); call.indexSize=4;
+-            call.indexBuffer=nullptr; call.indexBytes=fan.data(); call.indexLength=UINT(fan.size()*4); call.indexOffset=0;
++            for(UINT p=0;p<src.primitives;++p) { cachedFan.push_back(index(0)); cachedFan.push_back(index(p+1)); cachedFan.push_back(index(p+2)); }
++            call.primitive=D3DPT_TRIANGLELIST; call.count=UINT(cachedFan.size()); call.indexSize=4;
++            call.indexBuffer=nullptr; call.indexBytes=cachedFan.data(); call.indexLength=UINT(cachedFan.size()*4); call.indexOffset=0;
+             if(!src.indexed) call.baseVertex=0;
+         }
+-        std::string error;
+-        if(!bf2metal::draw(native,call,error)) {
+-            drawOutcome="bridge draw failed (skipped)"; const std::string name=std::string(method)+" ("+error+")"; skipRefused(name.c_str());
++        if(!bf2metal::draw(native,call,cachedDrawError)) {
++            drawOutcome="bridge draw failed (skipped)"; const std::string name=std::string(method)+" ("+cachedDrawError+")"; skipRefused(name.c_str());
+         }
+         return D3D_OK;
+     }
+@@ -426,7 +460,7 @@
+         if(!data || !stride) return D3DERR_INVALIDCALL;
+         DrawSource s{t,n}; s.upVertices=data; s.upStride=stride;
+         const HRESULT hr=drawShared(s,"IDirect3DDevice9::DrawPrimitiveUP");
+-        if(SUCCEEDED(hr)) { state.streams[0].set(nullptr); state.offsets[0]=state.strides[0]=0; }
++        if(SUCCEEDED(hr)) { state.streams[0].set(nullptr); state.streamBuffers[0]=nullptr; state.offsets[0]=state.strides[0]=0; }
+         return hr;
+     }
+     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE t,UINT minIndex,UINT vertices,UINT n,const void* indices,
+@@ -435,6 +469,9 @@
+         DrawSource s{t,n}; s.indexed=true; s.minIndex=minIndex; s.vertices=vertices; s.upVertices=data; s.upStride=stride;
+         s.upIndices=indices; s.upFormat=format;
+         const HRESULT hr=drawShared(s,"IDirect3DDevice9::DrawIndexedPrimitiveUP");
+-        if(SUCCEEDED(hr)) { state.streams[0].set(nullptr); state.offsets[0]=state.strides[0]=0; state.indices.set(nullptr); }
++        if(SUCCEEDED(hr)) {
++            state.streams[0].set(nullptr); state.streamBuffers[0]=nullptr; state.offsets[0]=state.strides[0]=0;
++            state.indices.set(nullptr); state.indexBuffer=nullptr;
++        }
+         return hr;
+     }
+diff --git a/Code/BF2/Platform/Gfx/Metal/DeviceState.inc b/Code/BF2/Platform/Gfx/Metal/DeviceState.inc
+index d5af0a4483a755f21847358ffa9ca58adf3341af..a693df4f57fd73a33580e755c7ea5ef43f47d463 100644
+--- a/Code/BF2/Platform/Gfx/Metal/DeviceState.inc
++++ b/Code/BF2/Platform/Gfx/Metal/DeviceState.inc
+@@ -2,7 +2,13 @@
+     HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE n,DWORD v) override {
+         mainThread("IDirect3DDevice9::SetRenderState");
+         if(!unsigned(n)) return D3DERR_INVALIDCALL; // StateManager's pre-vendor-probe zero ID.
+-        if(StateCache::renderID(n)) state.raw.render[n]=v; else state.extraRender[n]=v; return D3D_OK;
++        if(StateCache::renderID(n)) {
++            if(state.raw.render[n]!=v) { state.raw.render[n]=v; state.invalidateMapping(); }
++        } else {
++            auto it=state.extraRender.find(n);
++            if(it==state.extraRender.end() || it->second!=v) { state.extraRender[n]=v; state.invalidateMapping(); }
++        }
++        return D3D_OK;
+     }
+     HRESULT STDMETHODCALLTYPE GetRenderState(D3DRENDERSTATETYPE n,DWORD* out) override {
+         if(!out || !unsigned(n)) return D3DERR_INVALIDCALL;
+@@ -13,7 +19,15 @@
+     HRESULT STDMETHODCALLTYPE SetSamplerState(DWORD s,D3DSAMPLERSTATETYPE n,DWORD v) override {
+         mainThread("IDirect3DDevice9::SetSamplerState"); const int i=StateCache::samplerIndex(s);
+         if(i<0) return D3DERR_INVALIDCALL;
+-        if(unsigned(n)>=1 && unsigned(n)<14) state.raw.sampler[i][n]=v; else state.extraSampler[{s,n}]=v; return D3D_OK;
++        if(unsigned(n)>=1 && unsigned(n)<14) {
++            const bool changed=state.raw.sampler[i][n]!=v;
++            state.raw.sampler[i][n]=v;
++            if(changed) state.invalidateMapping();
++        } else {
++            auto it=state.extraSampler.find({s,n});
++            if(it==state.extraSampler.end() || it->second!=v) { state.extraSampler[{s,n}]=v; state.invalidateMapping(); }
++        }
++        return D3D_OK;
+     }
+     HRESULT STDMETHODCALLTYPE GetSamplerState(DWORD s,D3DSAMPLERSTATETYPE n,DWORD* out) override {
+         const int i=StateCache::samplerIndex(s); if(i<0 || !out) return D3DERR_INVALIDCALL;
+@@ -23,7 +37,13 @@
+     }
+     HRESULT STDMETHODCALLTYPE SetTextureStageState(DWORD s,D3DTEXTURESTAGESTATETYPE n,DWORD v) override {
+         mainThread("IDirect3DDevice9::SetTextureStageState"); if(s>=8) return D3DERR_INVALIDCALL;
+-        if(StateCache::stageID(n)) state.raw.stage[s][n]=v; else state.extraStage[{s,n}]=v; return D3D_OK;
++        if(StateCache::stageID(n)) {
++            if(state.raw.stage[s][n]!=v) { state.raw.stage[s][n]=v; state.invalidateMapping(); }
++        } else {
++            auto it=state.extraStage.find({s,n});
++            if(it==state.extraStage.end() || it->second!=v) { state.extraStage[{s,n}]=v; state.invalidateMapping(); }
++        }
++        return D3D_OK;
+     }
+     HRESULT STDMETHODCALLTYPE GetTextureStageState(DWORD s,D3DTEXTURESTAGESTATETYPE n,DWORD* out) override {
+         if(s>=8 || !out) return D3DERR_INVALIDCALL;
+@@ -33,8 +53,18 @@
+     }
+     HRESULT STDMETHODCALLTYPE SetTexture(DWORD s,IDirect3DBaseTexture9* t) override {
+         mainThread("IDirect3DDevice9::SetTexture"); const int i=StateCache::samplerIndex(s); if(i<0) return D3DERR_INVALIDCALL;
+-        auto* life=dynamic_cast<Life*>(t); if(t && (!life || life->owner!=this)) return D3DERR_INVALIDCALL;
+-        state.textures[i].set(t); return D3D_OK;
++        std::shared_ptr<Image> image;
++        unsigned kind=0;
++        if(t) {
++            if(auto* x=dynamic_cast<Texture2D*>(t)) { if(x->owner!=this) return D3DERR_INVALIDCALL; image=x->image; }
++            else if(auto* x=dynamic_cast<CubeTexture*>(t)) { if(x->owner!=this) return D3DERR_INVALIDCALL; image=x->image; kind=1; }
++            else if(auto* x=dynamic_cast<VolumeTexture*>(t)) { if(x->owner!=this) return D3DERR_INVALIDCALL; image=x->image; kind=2; }
++            else return D3DERR_INVALIDCALL;
++        }
++        state.textures[i].set(t);
++        state.textureImages[i]=std::move(image);
++        state.textureKinds[i]=kind;
++        return D3D_OK;
+     }
+     HRESULT STDMETHODCALLTYPE GetTexture(DWORD s,IDirect3DBaseTexture9** out) override {
+         const int i=StateCache::samplerIndex(s); return i<0?D3DERR_INVALIDCALL:state.textures[i].get(out);
+@@ -42,34 +72,44 @@
+     HRESULT STDMETHODCALLTYPE SetStreamSource(UINT n,IDirect3DVertexBuffer9* p,UINT offset,UINT stride) override {
+         mainThread("IDirect3DDevice9::SetStreamSource"); if(n>=16) return D3DERR_INVALIDCALL;
+         auto* b=dynamic_cast<VertexBuffer*>(p); if(p && (!b || b->owner!=this || offset>=b->desc.Size || stride>255)) return D3DERR_INVALIDCALL;
+-        state.streams[n].set(p); state.offsets[n]=offset; state.strides[n]=stride; return D3D_OK;
++        state.streams[n].set(p); state.streamBuffers[n]=b; state.offsets[n]=offset; state.strides[n]=stride; return D3D_OK;
+     }
+     HRESULT STDMETHODCALLTYPE GetStreamSource(UINT n,IDirect3DVertexBuffer9** p,UINT* offset,UINT* stride) override {
+         if(n>=16 || !offset || !stride || !p) return D3DERR_INVALIDCALL;
+         *offset=state.offsets[n]; *stride=state.strides[n]; return state.streams[n].get(p);
+     }
+     HRESULT STDMETHODCALLTYPE SetStreamSourceFreq(UINT n,UINT f) override {
+-        if(n>=16 || !f) return D3DERR_INVALIDCALL; state.frequencies[n]=f; return D3D_OK;
++        if(n>=16 || !f) return D3DERR_INVALIDCALL;
++        if(state.frequencies[n]!=f) { state.frequencies[n]=f; state.invalidateMapping(); }
++        return D3D_OK;
+     }
+     HRESULT STDMETHODCALLTYPE GetStreamSourceFreq(UINT n,UINT* f) override {
+         if(n>=16 || !f) return D3DERR_INVALIDCALL; *f=state.frequencies[n]; return D3D_OK;
+     }
+     HRESULT STDMETHODCALLTYPE SetIndices(IDirect3DIndexBuffer9* p) override {
+         mainThread("IDirect3DDevice9::SetIndices"); auto* b=dynamic_cast<IndexBuffer*>(p);
+-        if(p && (!b || b->owner!=this)) return D3DERR_INVALIDCALL; state.indices.set(p); return D3D_OK;
++        if(p && (!b || b->owner!=this)) return D3DERR_INVALIDCALL;
++        state.indices.set(p); state.indexBuffer=b; return D3D_OK;
+     }
+     HRESULT STDMETHODCALLTYPE GetIndices(IDirect3DIndexBuffer9** out) override { return state.indices.get(out); }
+     HRESULT STDMETHODCALLTYPE SetVertexDeclaration(IDirect3DVertexDeclaration9* p) override {
+         mainThread("IDirect3DDevice9::SetVertexDeclaration"); auto* d=dynamic_cast<Declaration*>(p);
+-        if(p && (!d || d->owner!=this)) return D3DERR_INVALIDCALL; state.declaration.set(p); fvf=0; return D3D_OK; // GetFVF: 0 after a declaration
++        if(p && (!d || d->owner!=this)) return D3DERR_INVALIDCALL;
++        state.declaration.set(p); state.declarationObject=d; fvf=0; return D3D_OK; // GetFVF: 0 after a declaration
+     }
+     HRESULT STDMETHODCALLTYPE GetVertexDeclaration(IDirect3DVertexDeclaration9** out) override { return state.declaration.get(out); }
+     HRESULT STDMETHODCALLTYPE SetVertexShader(IDirect3DVertexShader9* p) override {
+-        mainThread("IDirect3DDevice9::SetVertexShader"); state.vs.set(p); return D3D_OK;
++        mainThread("IDirect3DDevice9::SetVertexShader");
++        auto* shader=dynamic_cast<VertexShaderObject*>(p);
++        if(p && (!shader || shader->owner!=this)) return D3DERR_INVALIDCALL;
++        state.vs.set(p); boundVertexShader=shader; return D3D_OK;
+     }
+     HRESULT STDMETHODCALLTYPE GetVertexShader(IDirect3DVertexShader9** out) override { return state.vs.get(out); }
+     HRESULT STDMETHODCALLTYPE SetPixelShader(IDirect3DPixelShader9* p) override {
+-        mainThread("IDirect3DDevice9::SetPixelShader"); state.ps.set(p); return D3D_OK;
++        mainThread("IDirect3DDevice9::SetPixelShader");
++        auto* shader=dynamic_cast<PixelShaderObject*>(p);
++        if(p && (!shader || shader->owner!=this)) return D3DERR_INVALIDCALL;
++        state.ps.set(p); boundPixelShader=shader; return D3D_OK;
+     }
+     HRESULT STDMETHODCALLTYPE GetPixelShader(IDirect3DPixelShader9** out) override { return state.ps.get(out); }
+     template<class T,unsigned N,unsigned Width> HRESULT constants(T (&data)[N][Width],UINT start,const T* values,UINT count) {
+diff --git a/Code/BF2/Platform/Gfx/Metal/DrawBridge.h b/Code/BF2/Platform/Gfx/Metal/DrawBridge.h
+index f1a06522d653a50a8f855b6065f1602eb4849bac..90c7da4598fa8b630865e419293bbab3db155d7e 100644
+--- a/Code/BF2/Platform/Gfx/Metal/DrawBridge.h
++++ b/Code/BF2/Platform/Gfx/Metal/DrawBridge.h
+@@ -3,6 +3,7 @@
+ #ifndef BF2_METAL_DRAWBRIDGE_H
+ #define BF2_METAL_DRAWBRIDGE_H
+ #include "MetalBridge.h"
++#include <algorithm>
+ #include <cstdint>
+ #include <string>
+ #include <vector>
+@@ -60,6 +61,32 @@ struct DrawCall {
+     int baseVertex = 0;
+     unsigned indexSize = 0; // 0 for non-indexed draws, otherwise 2 or 4
+     Buffer* indexBuffer = nullptr; const void* indexBytes = nullptr; unsigned indexLength = 0, indexOffset = 0;
++    void reset() {
++        vertex = fragment = nullptr;
++        layout = nullptr;
++        state = {};
++        color = depth = nullptr;
++        colorLevel = colorSlice = depthLevel = depthSlice = 0;
++        depthBiasUnits = 0;
++        std::fill_n(viewport, 6, 0.0);
++        std::fill_n(scissor, 4, 0u);
++        for (auto& stream : streams) stream = {};
++        for (auto& texture : textures) texture = nullptr;
++        vertexConstants.clear();
++        fragmentConstants.clear();
++        std::fill_n(vertexFixup, 4, 0.0f);
++        std::fill_n(fragmentAlpha, 4, 0.0f);
++        std::fill_n(fragmentFactor, 4, 0.0f);
++        std::fill_n(fragmentFog, 8, 0.0f);
++        occlusion = nullptr;
++        aliased = false;
++        primitive = count = first = 0;
++        baseVertex = 0;
++        indexSize = 0;
++        indexBuffer = nullptr;
++        indexBytes = nullptr;
++        indexLength = indexOffset = 0;
++    }
+ };
+ // Encodes one draw into the frame's current render pass. Returns false with a diagnostic for
+ // translation/pipeline failures; command failures surface at the next submission.
 diff --git a/Code/BF2/Platform/Gfx/Metal/Effect.cpp b/Code/BF2/Platform/Gfx/Metal/Effect.cpp
-index 5e479cbe..e6c66bd5 100644
+index 5e479cbea9d9f627c57cac0e0e0a9050a8a7c8cf..e6c66bd5ee3b8efa5fcc6172f764d9ccaba1cf85 100644
 --- a/Code/BF2/Platform/Gfx/Metal/Effect.cpp
 +++ b/Code/BF2/Platform/Gfx/Metal/Effect.cpp
 @@ -10,9 +10,11 @@
@@ -2774,7 +3134,7 @@ index 5e479cbe..e6c66bd5 100644
  void createFinishedEffectShaders()
  {
 diff --git a/Code/BF2/Platform/Gfx/Metal/FFVertex.cpp b/Code/BF2/Platform/Gfx/Metal/FFVertex.cpp
-index 409f8e0d..b51adb5b 100644
+index 409f8e0d93b40109f0ec47313cc4649aed4a6ae8..b51adb5b81a12bab369f94880f110ecd026d3f91 100644
 --- a/Code/BF2/Platform/Gfx/Metal/FFVertex.cpp
 +++ b/Code/BF2/Platform/Gfx/Metal/FFVertex.cpp
 @@ -4,7 +4,7 @@
@@ -2846,7 +3206,7 @@ index 409f8e0d..b51adb5b 100644
  } // namespace bf2ff
  #endif
 diff --git a/Code/BF2/Platform/Gfx/Metal/FFVertex.h b/Code/BF2/Platform/Gfx/Metal/FFVertex.h
-index 328b322c..c81650f6 100644
+index 328b322cc53311fe851c2f71ff32e25206090380..c81650f6f67d53cd5e44cdd27b1c960147cc9b69 100644
 --- a/Code/BF2/Platform/Gfx/Metal/FFVertex.h
 +++ b/Code/BF2/Platform/Gfx/Metal/FFVertex.h
 @@ -88,6 +88,13 @@ struct Input { unsigned reg, usage, index; };
@@ -2864,10 +3224,21 @@ index 328b322c..c81650f6 100644
  void pack(const Key& k, const Constants& c, std::vector<std::uint8_t>& out);
  // CPU model of the same program.
 diff --git a/Code/BF2/Platform/Gfx/Metal/FixedFunctionDraw.inc b/Code/BF2/Platform/Gfx/Metal/FixedFunctionDraw.inc
-index a437d19b..571c7a45 100644
+index a437d19b03b94163c22d986f3cbec1aa98160bac..c56463ded0271b7f8fea48da015de5ef2b096a6c 100644
 --- a/Code/BF2/Platform/Gfx/Metal/FixedFunctionDraw.inc
 +++ b/Code/BF2/Platform/Gfx/Metal/FixedFunctionDraw.inc
-@@ -97,8 +97,13 @@
+@@ -5,8 +5,9 @@
+         bf2metal::Program* program=nullptr;
+         std::string msl;
+         std::vector<std::uint8_t> constants;
++        bool writesFog=false;
+     };
+-    struct FFProgram { bf2metal::Program* program=nullptr; std::string msl; };
++    struct FFProgram { bf2metal::Program* program=nullptr; std::string msl; bool writesFog=false; };
+     struct FFProgramCache {
+         std::map<std::string,FFProgram> programs;
+         ~FFProgramCache() { for(auto& p:programs) bf2metal::destroyProgram(p.second.program); }
+@@ -97,12 +98,18 @@
          if(!cached.program) {
              bf2metal::ProgramDesc desc; desc.vertex=true;
              std::vector<bf2ff::Input> inputs;
@@ -2880,9 +3251,66 @@ index a437d19b..571c7a45 100644
 +#endif
              for(const auto& i:inputs) desc.inputs.push_back({i.reg,i.usage,i.index});
              cached.program=bf2metal::createProgram(native,desc);
++            cached.writesFog=shaderWritesFog(cached.msl);
          }
+-        out.program=cached.program; out.msl=cached.msl;
++        out.program=cached.program; out.msl=cached.msl; out.writesFog=cached.writesFog;
+         bf2ff::pack(k,c,out.constants);
+         return nullptr;
+     }
+@@ -155,7 +162,7 @@
+             if(!fvfElements(f,e) || FAILED(CreateVertexDeclaration(e.data(),&made)) || !made) { fvfDeclarations.erase(f); return D3DERR_INVALIDCALL; }
+             d=static_cast<Declaration*>(made); d->keep(); made->Release();
+         }
+-        state.declaration.set(d);
++        state.declaration.set(d); state.declarationObject=d;
+         fvf=f;
+         return D3D_OK;
+     }
+@@ -198,7 +205,7 @@
+     HRESULT processVertices(UINT srcStart,UINT destIndex,UINT count,IDirect3DVertexBuffer9* destBuffer,
+                             IDirect3DVertexDeclaration9* destDecl,DWORD flags) {
+         auto* dest=dynamic_cast<VertexBuffer*>(destBuffer);
+-        auto* decl=static_cast<Declaration*>(state.declaration.ptr);
++        auto* decl=state.declarationObject;
+         if(!dest || dest->owner!=this || !decl || (flags&~1u)) return D3DERR_INVALIDCALL;   // D3DPV_DONOTCOPYDATA = 1
+         if(state.vs.ptr) {
+             bf2gfx::unsupported("IDirect3DDevice9::ProcessVertices with a vertex shader (software vertex shader processing)");
+@@ -236,14 +243,15 @@
+         struct Src { const unsigned char* base; UINT stride; unsigned type, usage, index; };
+         std::vector<Src> src;
+         for(const auto& e:decl->mapped) {
+-            auto* vb=static_cast<VertexBuffer*>(state.streams[e.stream].ptr);
++            auto* vb=state.streamBuffers[e.stream];
+             if(!vb) return D3DERR_INVALIDCALL;
+             const UINT s=state.strides[e.stream];
+             if(std::uint64_t(state.offsets[e.stream])+std::uint64_t(srcStart+count-1)*s+e.offset+4>vb->desc.Size) return D3DERR_INVALIDCALL;
+-            src.push_back({static_cast<const unsigned char*>(bf2metal::bufferBytes(vb->native))+state.offsets[e.stream]+e.offset,s,e.type,e.usage,e.index});
++            src.push_back({static_cast<const unsigned char*>(bf2metal::bufferBytesReadOnly(vb->native))+state.offsets[e.stream]+e.offset,s,e.type,e.usage,e.index});
+         }
+         if(!bf2metal::waitIdle(native)) return D3DERR_DEVICELOST;
+-        unsigned char* dst=static_cast<unsigned char*>(bf2metal::bufferBytes(dest->native))+std::uint64_t(destIndex)*stride;
++        unsigned char* dst=static_cast<unsigned char*>(bf2metal::bufferBytes(
++            dest->native,UINT(std::uint64_t(destIndex)*stride),count*stride));
+         for(UINT i=0;i<count;++i) {
+             bf2ff::VertexIn in;
+             for(const auto& sEl:src) {
+diff --git a/Code/BF2/Platform/Gfx/Metal/MetalBridge.h b/Code/BF2/Platform/Gfx/Metal/MetalBridge.h
+index e1cdcd0d4206a7313c59bf42e96f5361e0a705e0..ac656410d776ce2d672cd2dca9305a6a7a09d582 100644
+--- a/Code/BF2/Platform/Gfx/Metal/MetalBridge.h
++++ b/Code/BF2/Platform/Gfx/Metal/MetalBridge.h
+@@ -104,6 +104,9 @@ bool clearTargets(Frame*, Texture* color, unsigned colorLevel, unsigned colorSli
+ Buffer* createBuffer(Frame*, unsigned length);
+ void destroyBuffer(Buffer*);
+ void* bufferBytes(Buffer*);
++void* bufferBytes(Buffer*, unsigned offset, unsigned length);
++const void* bufferBytesReadOnly(Buffer*);
++void discardBuffer(Buffer*);
+ bool waitIdle(Frame*);
+ // [CHOSEN, not recovered] D3D9 event queries: Issue(D3DISSUE_END) submits the work recorded so far
+ // without waiting and returns a fence; GetData polls whether the GPU has completed it.
 diff --git a/Code/BF2/Platform/Gfx/Metal/RefTrace.inc b/Code/BF2/Platform/Gfx/Metal/RefTrace.inc
-index 391d237d..6da25759 100644
+index 391d237d9e4ea0e3e0b1037a6702d87c52f85325..6da25759e3f38925472e811d6e1284f13d59458f 100644
 --- a/Code/BF2/Platform/Gfx/Metal/RefTrace.inc
 +++ b/Code/BF2/Platform/Gfx/Metal/RefTrace.inc
 @@ -1,7 +1,17 @@
@@ -2924,8 +3352,26 @@ index 391d237d..6da25759 100644
      struct Group { const char* kind; Stack stack; unsigned long refs; unsigned long objects; };
      std::map<std::pair<std::string, Stack>, Group> groups;
      unsigned long held = 0, objects = 0;
+diff --git a/Code/BF2/Platform/Gfx/Metal/ResourceBridge.inc b/Code/BF2/Platform/Gfx/Metal/ResourceBridge.inc
+index 2d6d33f79e8538ca841b11023bb873c47193c8be..5236aa8490215d103c48fb5cd1d548bc401ecb28 100644
+--- a/Code/BF2/Platform/Gfx/Metal/ResourceBridge.inc
++++ b/Code/BF2/Platform/Gfx/Metal/ResourceBridge.inc
+@@ -110,6 +110,13 @@ Buffer* createBuffer(Frame* f,unsigned bytes) {
+ }
+ void destroyBuffer(Buffer* b) { mainThread("IDirect3DResource9::Release"); delete b; }
+ void* bufferBytes(Buffer* b) { mainThread("bf2metal::bufferBytes"); return b->object.contents; }
++void* bufferBytes(Buffer* b,unsigned offset,unsigned) {
++    mainThread("bf2metal::bufferBytes"); return static_cast<unsigned char*>(b->object.contents)+offset;
++}
++const void* bufferBytesReadOnly(Buffer* b) {
++    mainThread("bf2metal::bufferBytes"); return b->object.contents;
++}
++void discardBuffer(Buffer* b) { std::memset(b->object.contents,0,b->object.length); }
+ 
+ // Converted legacy formats retain D3D packing in CPU locks and use renderable RGBA storage.
+ static unsigned expand(unsigned v,unsigned max) { return (v*255+max/2)/max; }
 diff --git a/Code/BF2/Platform/Gfx/Metal/Resources.inc b/Code/BF2/Platform/Gfx/Metal/Resources.inc
-index 1c6a414c..0effcc95 100644
+index 1c6a414c3ba7a74a24945338e28a135fdf84ec50..64aae8780b65c94a18e13b7873ac3d5913f34cc1 100644
 --- a/Code/BF2/Platform/Gfx/Metal/Resources.inc
 +++ b/Code/BF2/Platform/Gfx/Metal/Resources.inc
 @@ -144,8 +144,16 @@ struct Plane {
@@ -2957,8 +3403,35 @@ index 1c6a414c..0effcc95 100644
      }
  };
  
+@@ -317,6 +326,9 @@ public:
+         if(flags&D3DLOCK_NOOVERWRITE) flags&=~D3DLOCK_DISCARD;
+         if(locks && (flags&D3DLOCK_DISCARD)) return D3DERR_INVALIDCALL;
+         if(flags&D3DLOCK_DISCARD) {
++#if defined(BF2_GFX_GLES)
++            bf2metal::discardBuffer(native);
++#else
+             auto* fresh=bf2metal::createBuffer(this->frame,desc.Size);
+             if(!fresh) return E_OUTOFMEMORY;
+             // [CHOSEN, not recovered] DISCARD renames without waiting, as D3D9 drivers do. Each
+@@ -327,8 +339,15 @@ public:
+             // (each font run and Swiff shape), so a loading-screen repaint cost ~43 ms and the
+             // level load, which repaints on each file open, never finished.
+             bf2metal::destroyBuffer(native); native=fresh;
++#endif
+         } else if(!(flags&D3DLOCK_NOOVERWRITE) && !bf2metal::waitIdle(this->frame)) return D3DERR_DEVICELOST;
+-        ++locks; *out=static_cast<unsigned char*>(bf2metal::bufferBytes(native))+offset; return D3D_OK;
++        ++locks;
++        const unsigned length=size?size:desc.Size-offset;
++        if(flags&D3DLOCK_READONLY)
++            *out=const_cast<void*>(static_cast<const unsigned char*>(bf2metal::bufferBytesReadOnly(native))+offset);
++        else
++            *out=bf2metal::bufferBytes(native,offset,length);
++        return D3D_OK;
+     }
+     HRESULT STDMETHODCALLTYPE Unlock() override { if(!locks) return D3DERR_INVALIDCALL; --locks; return D3D_OK; }
+ };
 diff --git a/Code/BF2/Platform/Gfx/Metal/Shaders.inc b/Code/BF2/Platform/Gfx/Metal/Shaders.inc
-index 216c2150..d19b0ef5 100644
+index 216c215098fe084a59e6cf981eed9c91116e441a..998f156849c43ada78dc827e975f2ff210b6ccfc 100644
 --- a/Code/BF2/Platform/Gfx/Metal/Shaders.inc
 +++ b/Code/BF2/Platform/Gfx/Metal/Shaders.inc
 @@ -104,6 +104,7 @@ static bool retypeSampler(std::string& msl,unsigned slot,unsigned kind,std::stri
@@ -2969,7 +3442,7 @@ index 216c2150..d19b0ef5 100644
  static bool patchMsl(const std::string& source,bool vertex,std::string& out,std::string& error,
                       const FragmentVariant* variant=nullptr,bool clampColors=false) {
      std::string msl=source;
-@@ -200,6 +201,10 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
+@@ -200,17 +201,25 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
      }
      return true;
  }
@@ -2980,8 +3453,143 @@ index 216c2150..d19b0ef5 100644
  static bool patchMsl(const bf2fx::Shader& s,bool vertex,std::string& out,std::string& error) {
      return patchMsl(s.msl,vertex,out,error,nullptr,vertex && s.major<3);
  }
++static bool shaderWritesFog(const std::string& source);
+ template<class I> class ShaderObject final : public I, public Life {
+ public:
+     std::shared_ptr<const bf2fx::Shader> record;
+     bf2metal::Program* program=nullptr;
+     std::map<std::string,bf2metal::Program*> variants; // fragment variants by FragmentVariant::key
+     const bool vertex;
++    bool writesFog=false;
+     ShaderObject(IDirect3DDevice9* d,bf2metal::Frame* f,bool v,std::shared_ptr<const bf2fx::Shader> r)
+-        : Life(d,f,v?"IDirect3DVertexShader9":"IDirect3DPixelShader9"),record(std::move(r)),vertex(v) {}
++        : Life(d,f,v?"IDirect3DVertexShader9":"IDirect3DPixelShader9"),record(std::move(r)),vertex(v) {
++        writesFog=vertex && shaderWritesFog(record->msl);
++    }
+     ~ShaderObject() override {
+         if(program) bf2metal::destroyProgram(program);
+         for(auto& v:variants) bf2metal::destroyProgram(v.second);
+@@ -233,6 +242,13 @@ public:
+ };
+ using VertexShaderObject=ShaderObject<IDirect3DVertexShader9>;
+ using PixelShaderObject=ShaderObject<IDirect3DPixelShader9>;
++static bool shaderWritesFog(const std::string& source) {
++#if defined(BF2_GFX_GLES)
++    return glslpatch::writes(source,"fog");
++#else
++    return source.find("[[user(fog)]]")!=std::string::npos;
++#endif
++}
+ } // namespace
+ 
+ namespace bf2metal {
+diff --git a/Code/BF2/Platform/Gfx/Metal/StateCache.inc b/Code/BF2/Platform/Gfx/Metal/StateCache.inc
+index 8cf4952940e27846f846fbbf08589fed235f5257..5c262381123b0cd08d956ecc13c6bf948460ca67 100644
+--- a/Code/BF2/Platform/Gfx/Metal/StateCache.inc
++++ b/Code/BF2/Platform/Gfx/Metal/StateCache.inc
+@@ -10,11 +10,25 @@ struct StateCache {
+     Binding<IDirect3DVertexDeclaration9> declaration;
+     Binding<IDirect3DVertexShader9> vs;
+     Binding<IDirect3DPixelShader9> ps;
++    VertexBuffer* streamBuffers[16]={};
++    IndexBuffer* indexBuffer=nullptr;
++    Declaration* declarationObject=nullptr;
++    std::shared_ptr<Image> textureImages[21];
++    unsigned textureKinds[21]={};
+     float vf[256][4]={}, pf[224][4]={};
+     int vi[16][4]={}, pi[16][4]={};
+     BOOL vb[16]={}, pb[16]={};
+     float clip[6][4]={};
+     RECT scissor={};
++    mutable bool mappingValid=false, mappingSupported=false;
++    mutable bool mappingPoints=false, mappingProgrammable=false;
++    mutable unsigned mappingPixelVersion=~0u;
++    mutable bf2metal::StateMapping cachedMapping={};
++    mutable const char* mappingError=nullptr;
++    void invalidateMapping() {
++        mappingValid=false;
++        mappingError=nullptr;
++    }
+     static int samplerIndex(unsigned n) {
+         return n<16?int(n):n>=256 && n<=260?int(n-240):-1;
+     }
+@@ -51,15 +65,34 @@ struct StateCache {
+         for(auto& t:textures) t.set(nullptr);
+         for(unsigned i=0;i<16;++i) { streams[i].set(nullptr); offsets[i]=strides[i]=0; frequencies[i]=1; }
+         indices.set(nullptr); declaration.set(nullptr); vs.set(nullptr); ps.set(nullptr);
++        std::fill_n(streamBuffers,16,nullptr);
++        indexBuffer=nullptr; declarationObject=nullptr;
++        std::fill_n(textureImages,21,std::shared_ptr<Image>());
++        std::fill_n(textureKinds,21,0u);
+         std::memset(vf,0,sizeof(vf)); std::memset(pf,0,sizeof(pf));
+         std::memset(vi,0,sizeof(vi)); std::memset(pi,0,sizeof(pi));
+         std::memset(vb,0,sizeof(vb)); std::memset(pb,0,sizeof(pb)); std::memset(clip,0,sizeof(clip));
+         scissor={0,0,LONG(w),LONG(h)};
++        invalidateMapping();
+     }
+-    const char* map(bf2metal::StateMapping& m) const {
+-        if(!extraRender.empty()) return "IDirect3DDevice9::Draw state unmapped render-state ID";
+-        if(!extraStage.empty()) return "IDirect3DDevice9::Draw state unmapped texture-stage ID";
+-        if(!extraSampler.empty()) return "IDirect3DDevice9::Draw state unmapped sampler-state ID";
++    const char* map(const bf2metal::RawState& value,bf2metal::StateMapping& m,bool points,unsigned pixelVersion,bool programmable) const {
++        if(mappingValid && mappingPoints==points && mappingPixelVersion==pixelVersion && mappingProgrammable==programmable) {
++            m=cachedMapping;
++            return mappingSupported?nullptr:mappingError;
++        }
++        mappingValid=true;
++        mappingPoints=points;
++        mappingPixelVersion=pixelVersion;
++        mappingProgrammable=programmable;
++        mappingError=nullptr;
++        auto refuse=[this](const char* reason) {
++            mappingSupported=false;
++            mappingError=reason;
++            return mappingError;
++        };
++        if(!extraRender.empty()) return refuse("IDirect3DDevice9::Draw state unmapped render-state ID");
++        if(!extraStage.empty()) return refuse("IDirect3DDevice9::Draw state unmapped texture-stage ID");
++        if(!extraSampler.empty()) return refuse("IDirect3DDevice9::Draw state unmapped sampler-state ID");
+         for(unsigned i=0;i<256;++i) {
+             switch(i) {
+             case 7:case 8:case 9:case 14:case 15: // 9 SHADEMODE: flat is a fragment variant (FragmentVariant::flat)
+@@ -73,21 +106,27 @@ struct StateCache {
+             case 168:case 171:case 174:case 175:case 185:case 186:case 187:case 188:case 189:
+             case 190:case 191:case 192:case 193:case 194:case 195:case 206:case 207:case 208:case 209: break;
+             default:
+-                if(raw.render[i]!=defaults.render[i]) {
++                if(value.render[i]!=defaults.render[i]) {
+                     // [CHOSEN, not recovered] name the state in the stop (D3DRENDERSTATETYPE).
+                     std::fprintf(stderr,"[metal] unmapped render state %u = 0x%08x (D3D9 default 0x%08x)\n",
+-                                 i,unsigned(raw.render[i]),unsigned(defaults.render[i]));
+-                    return "IDirect3DDevice9::Draw state unmapped render-state value";
++                                 i,unsigned(value.render[i]),unsigned(defaults.render[i]));
++                    return refuse("IDirect3DDevice9::Draw state unmapped render-state value");
+                 }
+             }
+         }
+         for(unsigned i=0;i<8;++i) for(unsigned j=0;j<33;++j)
+-            if(raw.stage[i][j]!=defaults.stage[i][j]) {
++            if(value.stage[i][j]!=defaults.stage[i][j]) {
+                 std::fprintf(stderr,"[metal] texture stage %u state %u = 0x%08x (D3D9 default 0x%08x)\n",
+-                             i,j,unsigned(raw.stage[i][j]),unsigned(defaults.stage[i][j]));
+-                return "IDirect3DDevice9::Draw state texture-stage operation/transform";
++                             i,j,unsigned(value.stage[i][j]),unsigned(defaults.stage[i][j]));
++                return refuse("IDirect3DDevice9::Draw state texture-stage operation/transform");
+             }
+-        for(unsigned f:frequencies) if(f!=1) return "IDirect3DDevice9::Draw state stream frequency";
+-        return bf2metal::mapState(raw,m);
++        for(unsigned f:frequencies) if(f!=1) return refuse("IDirect3DDevice9::Draw state stream frequency");
++        const char* reason=bf2metal::mapState(value,m);
++        if(reason) return refuse(reason);
++        mappingSupported=true;
++        mappingError=nullptr;
++        cachedMapping=m;
++        return nullptr;
+     }
++    const char* map(bf2metal::StateMapping& m) const { return map(raw,m,false,0,false); }
+ };
 diff --git a/Code/BF2/Platform/InputScript.cpp b/Code/BF2/Platform/InputScript.cpp
-index f323b5ce..4e31ebf8 100644
+index f323b5ce13bfe7e4c7e90f35b17ee1de86f1fc35..4e31ebf84603bca744c26b6c826aa16e1942f73a 100644
 --- a/Code/BF2/Platform/InputScript.cpp
 +++ b/Code/BF2/Platform/InputScript.cpp
 @@ -22,6 +22,9 @@
@@ -3029,7 +3637,7 @@ index f323b5ce..4e31ebf8 100644
          case OpCapture:
              requestCapture(s.text);
 diff --git a/Code/BF2/Platform/InputScript.h b/Code/BF2/Platform/InputScript.h
-index d3c0e500..38febd67 100644
+index d3c0e5006bfa753f5b24c53e8104317ad23782e4..38febd67c778f8074da1efc06f230bd614377a5e 100644
 --- a/Code/BF2/Platform/InputScript.h
 +++ b/Code/BF2/Platform/InputScript.h
 @@ -70,7 +70,7 @@ private:
@@ -3042,7 +3650,7 @@ index d3c0e500..38febd67 100644
      struct Step
      {
 diff --git a/Code/BF2/Platform/Linux/FrameCapture.cpp b/Code/BF2/Platform/Linux/FrameCapture.cpp
-index 74e472ca..6e2a0959 100644
+index 74e472caae75684d5b7e79b6405c4a37cfb6cb1e..6e2a095977476d0445075dc1ad455b9599ed11a8 100644
 --- a/Code/BF2/Platform/Linux/FrameCapture.cpp
 +++ b/Code/BF2/Platform/Linux/FrameCapture.cpp
 @@ -45,6 +45,19 @@ void bf2LinuxCaptureBeforePresent(IDirect3DSwapChain9* chain)
@@ -3066,7 +3674,7 @@ index 74e472ca..6e2a0959 100644
          result = D3DXSaveSurfaceToFileA(path.c_str(), D3DXIFF_PNG, opaque, nullptr, nullptr);
      if (opaque) opaque->Release();
 diff --git a/Code/BF2/Platform/Linux/SDLHost.cpp b/Code/BF2/Platform/Linux/SDLHost.cpp
-index 66fce7d8..92f028c9 100644
+index 66fce7d84ade14b738c4ad47eb660053343c812b..92f028c960b67bd814a3ec0894bd52e7d9d3bba0 100644
 --- a/Code/BF2/Platform/Linux/SDLHost.cpp
 +++ b/Code/BF2/Platform/Linux/SDLHost.cpp
 @@ -22,6 +22,22 @@
@@ -3145,7 +3753,7 @@ index 66fce7d8..92f028c9 100644
      while (SDL_PollEvent(&event)) m_impl->event(event);
      m_impl->flushMotion();
 diff --git a/Code/BF2/Platform/macOS/MacSystem.cpp b/Code/BF2/Platform/macOS/MacSystem.cpp
-index 0792bd68..e6155fc1 100644
+index 0792bd68b720242f7475c49d43deeab610955dbd..e6155fc19ebdeb73e124215931b0ef7e57ebee47 100644
 --- a/Code/BF2/Platform/macOS/MacSystem.cpp
 +++ b/Code/BF2/Platform/macOS/MacSystem.cpp
 @@ -65,6 +65,23 @@ std::vector<std::string> splitCommandLine(const std::string& commandLine)
@@ -3173,7 +3781,7 @@ index 0792bd68..e6155fc1 100644
      std::uint32_t size = 0;
      _NSGetExecutablePath(0, &size);
 diff --git a/Code/BF2/RendDX9/RendererConsole.cpp b/Code/BF2/RendDX9/RendererConsole.cpp
-index c68095c8..f1144c2e 100644
+index c68095c849c7b0db89572456bfceb1d65d0089f2..f1144c2e2c9a6a699314f5be9f7d65f172a8f371 100644
 --- a/Code/BF2/RendDX9/RendererConsole.cpp
 +++ b/Code/BF2/RendDX9/RendererConsole.cpp
 @@ -337,6 +337,10 @@ std::string consoleFloatToString(float value)
@@ -3188,7 +3796,7 @@ index c68095c8..f1144c2e 100644
      // [CHOSEN, not recovered] The native CRT spells the same conversion gcvt.
      return std::string(::gcvt(static_cast<double>(value), 12, buffer));
 diff --git a/Code/BF2/RendDX9/ShaderManager.cpp b/Code/BF2/RendDX9/ShaderManager.cpp
-index e4626da1..822923f1 100644
+index e4626da1a91266ffc1309eec16ff9823a182b4be..822923f146c1cc87ce36f8ccdebe23243fdf59eb 100644
 --- a/Code/BF2/RendDX9/ShaderManager.cpp
 +++ b/Code/BF2/RendDX9/ShaderManager.cpp
 @@ -579,10 +579,14 @@ inline ShaderManager* smFromListener(void* listener)
@@ -3218,7 +3826,7 @@ index e4626da1..822923f1 100644
      for (std::map<std::string, DiceEffect*>::iterator node = sm->map48.begin();
           node != sm->map48.end(); ++node)
 diff --git a/Code/BF2/RendDX9/VideoOptions.cpp b/Code/BF2/RendDX9/VideoOptions.cpp
-index 9e7a3155..16cd6af4 100644
+index 9e7a315586e3a9094674a916a0d9965da98979cb..16cd6af4e574b12c0752b22783f4b18c9300f2b4 100644
 --- a/Code/BF2/RendDX9/VideoOptions.cpp
 +++ b/Code/BF2/RendDX9/VideoOptions.cpp
 @@ -1961,6 +1961,11 @@ void videoOptionsInitialize(void* base)
@@ -3234,7 +3842,7 @@ index 9e7a3155..16cd6af4 100644
  
      // The five rows, written in the body's own interleaved order but laid out here by row because
 diff --git a/Code/BF2/Sound/SoundEngine/Win32System.cpp b/Code/BF2/Sound/SoundEngine/Win32System.cpp
-index e544dca9..29c2a316 100644
+index e544dca97c5317e3eaf39059fbff13786588f890..29c2a3165f5f8cfd84bd62b6675ac3a77834e1e0 100644
 --- a/Code/BF2/Sound/SoundEngine/Win32System.cpp
 +++ b/Code/BF2/Sound/SoundEngine/Win32System.cpp
 @@ -151,6 +151,10 @@ const char* mapLibraryName(const char* fileName)
@@ -3249,7 +3857,7 @@ index e544dca9..29c2a316 100644
      // [CHOSEN, not recovered] Native Linux OpenAL Soft, issue #36.
      if (fileName && (::strcasecmp(fileName, "OpenAL32.dll") == 0 || ::strcasecmp(fileName, "BF2OpenAL.dll") == 0))
 diff --git a/Code/Tests/linux_audio/CMakeLists.txt b/Code/Tests/linux_audio/CMakeLists.txt
-index 318e49c4..5aaa4b2e 100644
+index 318e49c41651880ad387bfe6e9de5c3b232513a5..5aaa4b2e814f9c93b4cd2c6aac9f8b04c78d6d3b 100644
 --- a/Code/Tests/linux_audio/CMakeLists.txt
 +++ b/Code/Tests/linux_audio/CMakeLists.txt
 @@ -4,7 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -3262,7 +3870,7 @@ index 318e49c4..5aaa4b2e 100644
  endif()
  find_package(SDL3 3.2 REQUIRED CONFIG)
 diff --git a/Code/Tests/linux_d3dx/CMakeLists.txt b/Code/Tests/linux_d3dx/CMakeLists.txt
-index 9c60d214..4f6054f0 100644
+index 9c60d214a01a3aef4fb6e220018c47f8af9aa425..4f6054f0da7085321e27864b330f9ebea138beb7 100644
 --- a/Code/Tests/linux_d3dx/CMakeLists.txt
 +++ b/Code/Tests/linux_d3dx/CMakeLists.txt
 @@ -4,7 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -3275,7 +3883,7 @@ index 9c60d214..4f6054f0 100644
  endif()
  get_filename_component(BF2_D3DX_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../BF2" ABSOLUTE)
 diff --git a/Code/Tests/linux_fx/CMakeLists.txt b/Code/Tests/linux_fx/CMakeLists.txt
-index dd9c53d6..4aae1452 100644
+index dd9c53d6929539a1c4e8234f68fd640cc295a13a..4aae14529693ca0d3a4c074ae8da9fac0a5b3271 100644
 --- a/Code/Tests/linux_fx/CMakeLists.txt
 +++ b/Code/Tests/linux_fx/CMakeLists.txt
 @@ -4,7 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -3288,7 +3896,7 @@ index dd9c53d6..4aae1452 100644
  endif()
  get_filename_component(BF2_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../BF2" ABSOLUTE)
 diff --git a/Code/Tests/linux_paths/CMakeLists.txt b/Code/Tests/linux_paths/CMakeLists.txt
-index 307cd58d..83b4c4e1 100644
+index 307cd58d57efb1adace34c497a304550d17cd19f..83b4c4e194f590051aa653a8d36d95bd0dce2981 100644
 --- a/Code/Tests/linux_paths/CMakeLists.txt
 +++ b/Code/Tests/linux_paths/CMakeLists.txt
 @@ -4,7 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -3301,7 +3909,7 @@ index 307cd58d..83b4c4e1 100644
  endif()
  get_filename_component(BF2_PATH_TEST_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../BF2" ABSOLUTE)
 diff --git a/Code/Tests/linux_plugins/CMakeLists.txt b/Code/Tests/linux_plugins/CMakeLists.txt
-index de5a2e1a..250ab281 100644
+index de5a2e1a97aee9845f36dfb6f0dfb6016356f3bc..250ab281156b708e5819c9b1b7bc9eb92cb0b66e 100644
 --- a/Code/Tests/linux_plugins/CMakeLists.txt
 +++ b/Code/Tests/linux_plugins/CMakeLists.txt
 @@ -4,7 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -3314,7 +3922,7 @@ index de5a2e1a..250ab281 100644
  endif()
  find_package(Python3 REQUIRED COMPONENTS Interpreter)
 diff --git a/Code/Tests/linux_profiles/CMakeLists.txt b/Code/Tests/linux_profiles/CMakeLists.txt
-index 1bf59f7a..b3a668e2 100644
+index 1bf59f7ae450f7622ee83050774a19e7197d5b33..b3a668e277a030e749917355051531ba2ba8d4c3 100644
 --- a/Code/Tests/linux_profiles/CMakeLists.txt
 +++ b/Code/Tests/linux_profiles/CMakeLists.txt
 @@ -4,7 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -3327,7 +3935,7 @@ index 1bf59f7a..b3a668e2 100644
  endif()
  get_filename_component(BF2_PROFILE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../BF2" ABSOLUTE)
 diff --git a/Code/Tests/linux_vulkan/CMakeLists.txt b/Code/Tests/linux_vulkan/CMakeLists.txt
-index ad73a1d1..45689ef9 100644
+index ad73a1d1ea6d72d6166332992f22397ff1fac3fb..45689ef9dfad1fa736c72c81ae0a46a54f30f2ea 100644
 --- a/Code/Tests/linux_vulkan/CMakeLists.txt
 +++ b/Code/Tests/linux_vulkan/CMakeLists.txt
 @@ -5,9 +5,14 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -3347,7 +3955,7 @@ index ad73a1d1..45689ef9 100644
  set(BF2_GFX "${BF2_SOURCE_ROOT}/Code/BF2/Platform/Gfx")
  set(BF2_DXVK_ROOT "" CACHE PATH "DXVK Native prefix containing include/dxvk and lib")
 diff --git a/tools/linux/build-nativefx.py b/tools/linux/build-nativefx.py
-index 37f259df..c0e70d68 100644
+index 37f259df40e5b78aa74291a3f690cf101872933e..c0e70d68c47d494b20a50d2e4f7e760bb1b4aa3f 100644
 --- a/tools/linux/build-nativefx.py
 +++ b/tools/linux/build-nativefx.py
 @@ -32,8 +32,13 @@ def main():
@@ -3406,7 +4014,7 @@ index 37f259df..c0e70d68 100644
      print(f"BF2_FX_NATIVE_DEPS={out}", flush=True)
  
 diff --git a/tools/linux/client.py b/tools/linux/client.py
-index 3ab68688..9f3352e8 100644
+index 3ab68688b2eb6fab06b4b535e918d6cee57e35db..9f3352e8919f95685f0e71d2d39c5e5560b65a9d 100644
 --- a/tools/linux/client.py
 +++ b/tools/linux/client.py
 @@ -104,6 +104,10 @@ def main():
