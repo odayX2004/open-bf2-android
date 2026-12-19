@@ -35,6 +35,7 @@
 namespace bf2metal {
 
 std::atomic<bool> g_appPaused{false};
+static bool g_occlusionAllowStaleZero = false;
 static std::atomic<int> g_perfFpsX10{0};
 static std::atomic<int> g_perfFrameMsX10{0};
 static std::atomic<bool> g_perfReset{false};
@@ -1977,7 +1978,7 @@ int occlusionResult(Frame* f, Occlusion* o, bool flush, std::uint64_t& samples)
         glGetQueryObjectuiv(q, GL_QUERY_RESULT, &any);
         if (any) samples += 4096;
     }
-    if (stale && !samples) samples = 4096;
+    if (stale && !samples && !g_occlusionAllowStaleZero) samples = 4096;
     return 1;
 }
 
@@ -2117,4 +2118,9 @@ extern "C" void bf2GlesSetAppPaused(bool paused)
 {
     bf2metal::g_appPaused.store(paused, std::memory_order_relaxed);
     bf2metal::g_perfReset.store(true, std::memory_order_relaxed);
+}
+
+extern "C" void bf2GlesSetOcclusionAllowStaleZero(bool allow)
+{
+    bf2metal::g_occlusionAllowStaleZero = allow;
 }

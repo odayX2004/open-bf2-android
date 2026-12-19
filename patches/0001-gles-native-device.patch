@@ -4038,3 +4038,38 @@ index 3ab68688b2eb6fab06b4b535e918d6cee57e35db..9f3352e8919f95685f0e71d2d39c5e55
                      saved_video_start=video_snapshot(state), power_start=power_snapshot(),
                      cache_start=cache_snapshot(cache), graphics_overrides=graphics_overrides(env, content),
                      cache=str(cache), cache_state="reused; contents not verified" if args.warm_cache else "new",
+
+diff --git a/Code/BF2/Geom/SkyDome.cpp b/Code/BF2/Geom/SkyDome.cpp
+index 06786b4..b6a0e5e 100644
+--- a/Code/BF2/Geom/SkyDome.cpp
++++ b/Code/BF2/Geom/SkyDome.cpp
+@@ -30,6 +30,10 @@
+ #include <new>
+ #include <vector>
+ 
++#if defined(BF2_GFX_GLES)
++extern "C" void bf2GlesSetOcclusionAllowStaleZero(bool allow);
++#endif
++
+ namespace dice {
+ namespace hfe {
+ 
+@@ -1338,7 +1342,18 @@ void SkyDome::drawFlare(int mode)
+ 
+         if (m_flareQuery)
+         {
++#if defined(BF2_GFX_GLES)
++            const int samples = [&]() {
++                struct OcclusionAllowStaleZeroScope
++                {
++                    OcclusionAllowStaleZeroScope() { bf2GlesSetOcclusionAllowStaleZero(true); }
++                    ~OcclusionAllowStaleZeroScope() { bf2GlesSetOcclusionAllowStaleZero(false); }
++                } allowStaleZero;
++                return queryReadOcclusionResult(m_flareQuery);
++            }();
++#else
+             const int samples = queryReadOcclusionResult(m_flareQuery);
++#endif
+             if (queryResultFrame(m_flareQuery) <= m_flareOcclusionResultFrame)
+             {
+                 // No new result. After ten renderer frames, force the occlusion pass to run again.
