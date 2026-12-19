@@ -2590,6 +2590,13 @@ index e4f8bb585fe0cfb25bed81ccdee3e62e42aef26e..6d11149f7529b5ce28a57c33597ccd9e
      Binding<IDirect3DSurface9> colorTarget, depthTarget;
      Device(Direct3D* p, bf2metal::Frame* f, const D3DPRESENT_PARAMETERS& params,
             HWND focus, DWORD flags) : parent(p), native(f), pp(params) {
+@@ -315,4 +317,6 @@
+         bindDefault(back,false); bindDefault(depth,true);
+         bf2metal::defaultColorFormat(native,pp.BackBufferFormat);
+         colorTarget.set(&back); depthTarget.set(depthBound?&depth:nullptr);
++        boundVertexShader = nullptr;
++        boundPixelShader = nullptr;
+         state.reset(pp.EnableAutoDepthStencil!=0,pp.BackBufferWidth,pp.BackBufferHeight);
 diff --git a/Code/BF2/Platform/Gfx/Metal/DeviceDraw.inc b/Code/BF2/Platform/Gfx/Metal/DeviceDraw.inc
 index 96e0ddcd219690205c5773e271ddffcd393271a8..d96f23f5dbbabd6d5f233cd1baf13d7c3664d828 100644
 --- a/Code/BF2/Platform/Gfx/Metal/DeviceDraw.inc
