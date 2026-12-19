@@ -67,19 +67,28 @@ final class Graphics {
                     for (String line; (line = in.readLine()) != null; ) lines.add(line);
                 }
                 StringBuilder out = new StringBuilder();
+                boolean viewDistanceWritten = false;
                 for (String line : lines) {
-                    String name = line.trim().split("\\s+")[0];
+                    String trimmed = line.trim();
+                    String name = trimmed.isEmpty() ? "" : trimmed.split("\\s+", 2)[0];
                     for (int i = 0; i < ROWS.length; i++)
                         if (name.equalsIgnoreCase("VideoSettings.set" + ROWS[i])) line = "VideoSettings.set" + ROWS[i] + " " + VALUES[preset][i];
                     if (name.equalsIgnoreCase("VideoSettings.setVideoOptionScheme")) line = "VideoSettings.setVideoOptionScheme " + preset;
-                    if (name.equalsIgnoreCase("VideoSettings.setViewDistanceScale")) line = "VideoSettings.setViewDistanceScale " + VIEW_DISTANCE[preset];
+                    if (name.equalsIgnoreCase("VideoSettings.setViewDistanceScale")) {
+                        if (viewDistanceWritten) continue;
+                        line = "VideoSettings.setViewDistanceScale " + VIEW_DISTANCE[preset];
+                        viewDistanceWritten = true;
+                    }
                     if (name.equalsIgnoreCase("VideoSettings.setAntialiasing")) line = "VideoSettings.setAntialiasing Off";
                     out.append(line).append('\n');   // the engine writes its profiles with \n
                 }
+                if (!viewDistanceWritten)
+                    out.append("VideoSettings.setViewDistanceScale ").append(VIEW_DISTANCE[preset]).append('\n');
                 try (FileOutputStream w = new FileOutputStream(con)) {
                     w.write(out.toString().getBytes("ISO-8859-1"));
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                System.err.println("[graphics] Failed to update " + con + ": " + e);
             }
         }
     }

@@ -1079,7 +1079,7 @@ index ecc8820c..8c67f9b4 100644
  
      // stats, sun, and the first scripted phase (0x80CEC4A-0x80CEE12)
 diff --git a/Code/BF2/Game/GameLogic/ServerGameLogic.cpp b/Code/BF2/Game/GameLogic/ServerGameLogic.cpp
-index 88923cef..57fe3c9f 100644
+index 88923cef..583aebbf 100644
 --- a/Code/BF2/Game/GameLogic/ServerGameLogic.cpp
 +++ b/Code/BF2/Game/GameLogic/ServerGameLogic.cpp
 @@ -147,6 +147,343 @@ static_assert(sizeof(AiPlayerExitPayload) == 8, "retail AI exit payload");
@@ -1437,15 +1437,20 @@ index 88923cef..57fe3c9f 100644
      m_byte26B               = false;                 // +0x26B
      m_outputPlayerStats     = false;                 // +0x270
      m_shouldUpdateTicketSystem = false;              // +0x28C
-@@ -576,6 +917,7 @@ void ServerGameLogic::uPlaying(float deltaTime)
+@@ -576,6 +917,12 @@ void ServerGameLogic::uPlaying(float deltaTime)
      uPlayingSpawning(deltaTime);
      world::GameLogicExplosion::serverUpdateExplosionDamage();
      uPlayingInsideGameArea(deltaTime);
-+    botLogPoll(getNumberOfTickets(1), getNumberOfTickets(2));   // [CHOSEN, not recovered] port diagnostic
++    static const bool enabled = []() {
++        const char* diagnostics = std::getenv("BF2_BOT_DIAGNOSTICS");
++        return diagnostics && diagnostics[0] == '1' && diagnostics[1] == '\0';
++    }();
++    if (enabled)
++        botLogPoll(getNumberOfTickets(1), getNumberOfTickets(2));   // [CHOSEN, not recovered] port diagnostic
  
  #if !DEDICATED
      // BF2.exe 0x4E0A24..0x4E0A4E: rendering workers skip the entire ticket gate.
-@@ -835,6 +1177,7 @@ void ServerGameLogic::uFirstPreGame()
+@@ -835,6 +1182,7 @@ void ServerGameLogic::uFirstPreGame()
  void ServerGameLogic::uFirstPlaying()
  {
      m_firstPlaying = false;                                                    // +0x1F1
@@ -1453,7 +1458,7 @@ index 88923cef..57fe3c9f 100644
  }
  
  // Starts the end-of-round countdown, adding endDelay on the last round. Expiry
-@@ -2051,7 +2394,10 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
+@@ -2051,7 +2399,10 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
  #endif
      }
      if (refuseBecauseAI)
@@ -1464,7 +1469,7 @@ index 88923cef..57fe3c9f 100644
  
      m_shouldUpdateTicketSystem = true;
  
-@@ -2064,7 +2410,10 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
+@@ -2064,7 +2415,10 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
      world::TeamScore* teamScore =
          reinterpret_cast<world::ScoreManager*>(world::scoreManager)->getTeamScore(player->getTeam());   // VMT +0x10
      if (teamScore->m_tickets <= 0)
@@ -1475,7 +1480,7 @@ index 88923cef..57fe3c9f 100644
  
      player->allocateFreeCamera();                                       // +0x308
  
-@@ -2106,13 +2455,13 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
+@@ -2106,13 +2460,13 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
      {
          ISpawnGroup* group = static_cast<SpawnManager*>(spawnManager)
                                   ->getSpawnGroup(player->getSpawnGroup());   // +0x28
@@ -1494,7 +1499,7 @@ index 88923cef..57fe3c9f 100644
      }
  
      Vec3 rotation; rotation.x = 0.0f; rotation.y = 0.0f; rotation.z = 0.0f;
-@@ -2143,7 +2492,7 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
+@@ -2143,7 +2497,7 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
      {
          world::IObject* spawnObject =
              static_cast<world::IObject*>(spawnPoint->queryInterface(world::IID_IObject));
@@ -1503,7 +1508,7 @@ index 88923cef..57fe3c9f 100644
  
          ISpawnPoint* point = getSpawnPoint(spawnObject);
          point->getSpawnPosition(position, player->getIsAIPlayer());       // +0x34
-@@ -2152,7 +2501,7 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
+@@ -2152,7 +2506,7 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
          const float dx = -4000.0f - position.x;
          const float dy = -4000.0f - position.y;
          const float dz = -4000.0f - position.z;
@@ -1512,7 +1517,7 @@ index 88923cef..57fe3c9f 100644
  
          rotation = point->getSpawnRotation();                             // +0x38
  
-@@ -2170,12 +2519,13 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
+@@ -2170,12 +2524,13 @@ void ServerGameLogic::spawnPlayer(world::IPlayer* playerArg, std::pair<Vec3, Vec
      // build the body
      world::IObject* body = game->createObjectOnAllClients(soldierTemplate, position, rotation,
                                                           true, 0, 0);     // IGame +0x78

@@ -15,12 +15,6 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Cache signing keystore
-        uses: actions/cache@v4
-        with:
-          path: out/android/dotandroid
-          key: openbf2-signing-key-v1
-
       - name: Restore signing keystore from Secret if configured
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
@@ -31,24 +25,32 @@ jobs:
             chmod 644 out/android/dotandroid/debug.keystore
           fi
 
-      - name: Cache deps, native libs, and gradle
+      - name: Determine engine revision
+        id: engine
+        run: echo "sha=$(git rev-parse HEAD:engine)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache dependency source archives
+        uses: actions/cache@v4
+        with:
+          path: deps/
+          key: openbf2-sources-v1-${{ hashFiles('tools/fetch_deps.sh') }}
+          restore-keys: openbf2-sources-v1-
+
+      - name: Cache compiled Android dependencies and Gradle
         uses: actions/cache@v4
         with:
           path: |
-            deps
             out/android/prefix
             out/android/nativefx
             out/android/gradle-home
-          key: openbf2-deps-v1-${{ hashFiles('tools/fetch_deps.sh', 'tools/build_android_deps.sh') }}
-          restore-keys: openbf2-deps-v1-
+          key: openbf2-android-v1-${{ hashFiles('tools/build_android_deps.sh', 'tools/build_apk.sh', 'tools/android/Containerfile', 'patches/mojoshader-glsl-sm14.patch', 'patches/0001-gles-native-device.patch') }}-${{ steps.engine.outputs.sha }}
 
       - name: Apply patch and build universal ARMv8.0-A APK for Redmi 15
         env:
           BF2_ARMV82: "0"
         run: |
-          if git -C engine apply --check ../patches/0001-gles-native-device.patch 2>/dev/null; then
-            git -C engine apply ../patches/0001-gles-native-device.patch
-          fi
+          git -C engine apply --check ../patches/0001-gles-native-device.patch || { echo "::error::Engine patch does not apply"; exit 1; }
+          git -C engine apply ../patches/0001-gles-native-device.patch
           chmod +x tools/*.sh
           ./tools/build_apk.sh
 
