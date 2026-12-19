@@ -76,10 +76,10 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
   `mova` rounds to nearest, and looked right. `GlslPatch.inc` floors `x + 0.001`. All 354 vertex
   shaders of the run patch and compile with the NDK's glslc.
 
-- Precision: MojoShader writes `precision mediump int` and leaves samplers at GLSL ES's default `lowp`.
-  Mali runs both at 16 bits (Mesa ignores precision), so float textures (shadow-map depths, glow
-  targets) came back at half precision. `GlslPatch.inc` puts float, int and every sampler type at
-  `highp` in both stages, and writes `gl_PointSize` (undefined otherwise).
+- Precision: fragment-shader float calculations are `mediump`; integers, samplers, `ps_tN` texture
+  coordinates, fog values, and color varyings remain `highp`. These targeted high-precision inputs
+  avoid promoting all fragment math; samplers and integers would otherwise run at 16 bits on Mali.
+  `gl_PointSize` is written as well (undefined otherwise).
 - No full GPU waits: the device's `waitIdle` (buffer locks without DISCARD/NOOVERWRITE, ProcessVertices)
   waits for nothing here, because buffers are CPU copies handed over with `glBufferData`; event queries
   (the renderer's frame throttle) poll a `glFenceSync`. Both were `glFinish`, which ran CPU and GPU in

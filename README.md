@@ -39,7 +39,8 @@ This fork focuses on **sustained stability, battery life, thermal control, launc
 ### 5. Automated GitHub Actions Builds
 * **A32 / Default APK:** `.github/workflows/build-apk.yml` (`BF2_ARMV82=1`).
 * **Redmi 15 / Baseline APK:** `.github/workflows/build-redmi15-apk.yml` (`BF2_ARMV82=0`).
-* Includes dependency/Gradle caching and optional signing keystore persistence (`ANDROID_KEYSTORE_B64`).
+* Caches source archives and compiled dependencies separately; CI restores a signing key only from the optional
+  `ANDROID_KEYSTORE_B64` secret (keystores are not cached).
 
 ---
 
@@ -75,7 +76,8 @@ Known problems:
    - or, from a PC over USB, copy `mods`, `python`, `Settings` and `pylib-2.3.4.zip` to `Android/data/io.github.sami16kazah.openbf2/files/game`.
 3. After the import the launcher generates the bot layers for every map and shows its progress.
 
-A newer APK installs over the older one when it is signed with the same key. The build keeps its key in `out/android/dotandroid`.
+A newer APK installs over the older one when it is signed with the same key. Locally, the build keeps its key in
+`out/android/dotandroid`; CI uses `ANDROID_KEYSTORE_B64` when configured.
 
 ---
 
