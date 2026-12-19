@@ -3430,7 +3430,7 @@ index 1c6a414c3ba7a74a24945338e28a135fdf84ec50..64aae8780b65c94a18e13b7873ac3d59
 +        ++locks;
 +        const unsigned length=size?size:desc.Size-offset;
 +        if(flags&D3DLOCK_READONLY)
-+            *out=const_cast<void*>(static_cast<const unsigned char*>(bf2metal::bufferBytesReadOnly(native))+offset);
++            *out=const_cast<unsigned char*>(static_cast<const unsigned char*>(bf2metal::bufferBytesReadOnly(native))+offset);
 +        else
 +            *out=bf2metal::bufferBytes(native,offset,length);
 +        return D3D_OK;
