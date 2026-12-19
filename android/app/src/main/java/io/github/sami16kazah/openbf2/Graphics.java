@@ -6,6 +6,8 @@ import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
+import android.util.Log;
+
 /**
  * The launcher's graphics quality: BF2's Low / Medium / High video presets, with texture detail to match.
  * The phone's GPU has no S3TC, so textures are unpacked on load; at full size a large level's textures
@@ -29,7 +31,7 @@ final class Graphics {
             {2, 2, 2, 2, 0, 2, 2, 2},
             {3, 3, 3, 3, 3, 3, 3, 3},
     };
-    private static final String[] VIEW_DISTANCE = {"0.75", "0.9", "1"};
+    private static final String[] VIEW_DISTANCE = {"0.75", "0.9", "1.0"};
 
     private Graphics() {}
 
@@ -67,19 +69,28 @@ final class Graphics {
                     for (String line; (line = in.readLine()) != null; ) lines.add(line);
                 }
                 StringBuilder out = new StringBuilder();
+                boolean viewDistanceWritten = false;
                 for (String line : lines) {
-                    String name = line.trim().split("\\s+")[0];
+                    String trimmed = line.trim();
+                    String name = trimmed.isEmpty() ? "" : trimmed.split("\\s+")[0];
                     for (int i = 0; i < ROWS.length; i++)
                         if (name.equalsIgnoreCase("VideoSettings.set" + ROWS[i])) line = "VideoSettings.set" + ROWS[i] + " " + VALUES[preset][i];
                     if (name.equalsIgnoreCase("VideoSettings.setVideoOptionScheme")) line = "VideoSettings.setVideoOptionScheme " + preset;
-                    if (name.equalsIgnoreCase("VideoSettings.setViewDistanceScale")) line = "VideoSettings.setViewDistanceScale " + VIEW_DISTANCE[preset];
+                    if (name.equalsIgnoreCase("VideoSettings.setViewDistanceScale")) {
+                        if (viewDistanceWritten) continue;
+                        line = "VideoSettings.setViewDistanceScale " + VIEW_DISTANCE[preset];
+                        viewDistanceWritten = true;
+                    }
                     if (name.equalsIgnoreCase("VideoSettings.setAntialiasing")) line = "VideoSettings.setAntialiasing Off";
                     out.append(line).append('\n');   // the engine writes its profiles with \n
                 }
+                if (!viewDistanceWritten)
+                    out.append("VideoSettings.setViewDistanceScale ").append(VIEW_DISTANCE[preset]).append('\n');
                 try (FileOutputStream w = new FileOutputStream(con)) {
                     w.write(out.toString().getBytes("ISO-8859-1"));
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.e("OpenBF2", "Failed to apply graphics preset to " + con, e);
             }
         }
     }
