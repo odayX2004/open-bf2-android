@@ -402,8 +402,7 @@ struct Texture {
 struct Buffer {
     std::vector<unsigned char> bytes;
     GLuint id = 0;
-    std::size_t gpuAllocatedSize = 0, dirtyStart = 0, dirtyEnd = 0;
-    bool pendingDiscard = false, hasDirtyRange = false;
+    bool dirty = true;
 };
 struct VertexLayout { std::vector<VertexElement> elements; };
 struct Program {
@@ -421,11 +420,8 @@ struct Linked {
     GLuint program = 0;
     GLint vf = -1, vi = -1, vb = -1, pf = -1, pi = -1, pb = -1;
     GLint fixup = -1, bgra = -1, alpha = -1, factor = -1, fog = -1;
-    std::vector<std::uint8_t> vsFloats, vsInts, vsBools, psFloats, psInts, psBools;
     float fixupValue[4] = {}, alphaValue[4] = {}, factorValue[4] = {}, fogValue[8] = {};
     GLint bgraValue = 0;
-    bool vsFloatsKnown = false, vsIntsKnown = false, vsBoolsKnown = false;
-    bool psFloatsKnown = false, psIntsKnown = false, psBoolsKnown = false;
     bool fixupKnown = false, alphaKnown = false, factorKnown = false, fogKnown = false, bgraKnown = false;
 };
 using FboKey = std::tuple<GLuint, unsigned, unsigned, GLuint, unsigned, unsigned>;
@@ -455,8 +451,6 @@ static constexpr GLuint kUnknownTexture = ~GLuint(0);
 static constexpr GLuint kUnknownBuffer = ~GLuint(0);
 static void invalidateLinkedUniforms(Linked& linked)
 {
-    linked.vsFloatsKnown = linked.vsIntsKnown = linked.vsBoolsKnown = false;
-    linked.psFloatsKnown = linked.psIntsKnown = linked.psBoolsKnown = false;
     linked.fixupKnown = linked.alphaKnown = linked.factorKnown = linked.fogKnown = linked.bgraKnown = false;
 }
 struct Frame {
@@ -474,7 +468,6 @@ struct Frame {
     std::map<ProgramKey, Linked> programs;
     std::set<Program*> shaderPrograms;
     std::unordered_map<SamplerKey, GLuint, SamplerKeyHash> samplers;
-    std::vector<GLuint> freeQueries;
     FboKey lastFboKey = {};
     bool lastFboKeyKnown = false;
     GLuint currentFbo = 0;
@@ -1030,7 +1023,6 @@ void destroyFrame(Frame* f)
     f->shaderPrograms.clear();
     for (auto& e : f->fbos) glDeleteFramebuffers(1, &e.second);
     for (auto& e : f->samplers) glDeleteSamplers(1, &e.second);
-    if (!f->freeQueries.empty()) glDeleteQueries(GLsizei(f->freeQueries.size()), f->freeQueries.data());
     for (auto& e : f->fences) glDeleteSync(e.second);
     for (Texture* t : {&f->color, &f->depthTex}) if (t->id) glDeleteTextures(1, &t->id);
     if (gFrame == f) gFrame = nullptr;
@@ -1438,52 +1430,18 @@ void destroyBuffer(Buffer* b)
     if (b->id) glDeleteBuffers(1, &b->id);
     delete b;
 }
-static void dirtyBufferRange(Buffer* b, std::size_t start, std::size_t end)
-{
-    if (end <= start) return;
-    if (!b->hasDirtyRange) {
-        b->dirtyStart = start;
-        b->dirtyEnd = end;
-        b->hasDirtyRange = true;
-    } else {
-        b->dirtyStart = std::min(b->dirtyStart, start);
-        b->dirtyEnd = std::max(b->dirtyEnd, end);
-    }
-}
 void* bufferBytes(Buffer* b)
 {
-    dirtyBufferRange(b, 0, b->bytes.size());
+    b->dirty = true;
     return b->bytes.data();
 }
-void* bufferBytes(Buffer* b, unsigned offset, unsigned length)
-{
-    const std::size_t start = std::min<std::size_t>(offset, b->bytes.size());
-    const std::size_t end = start + std::min<std::size_t>(length, b->bytes.size() - start);
-    dirtyBufferRange(b, start, end);
-    return b->bytes.data() + start;
-}
 const void* bufferBytesReadOnly(Buffer* b) { return b->bytes.data(); }
-void discardBuffer(Buffer* b)
-{
-    std::fill(b->bytes.begin(), b->bytes.end(), 0);
-    b->pendingDiscard = true;
-    b->hasDirtyRange = false;
-    b->dirtyStart = b->dirtyEnd = 0;
-}
 static void sync(Frame* f, Buffer* b, GLenum target)
 {
     bindBuffer(f, target, b->id);
-    const GLsizeiptr fullSize = GLsizeiptr(b->bytes.size());
-    if (b->gpuAllocatedSize != b->bytes.size() || b->pendingDiscard) {
-        glBufferData(target, fullSize, b->bytes.data(), GL_DYNAMIC_DRAW);
-        b->gpuAllocatedSize = b->bytes.size();
-    } else if (b->hasDirtyRange && b->dirtyEnd > b->dirtyStart) {
-        glBufferSubData(target, GLintptr(b->dirtyStart), GLsizeiptr(b->dirtyEnd - b->dirtyStart),
-                        b->bytes.data() + b->dirtyStart);
-    }
-    b->pendingDiscard = false;
-    b->hasDirtyRange = false;
-    b->dirtyStart = b->dirtyEnd = 0;
+    if (!b->dirty) return;
+    glBufferData(target, GLsizeiptr(b->bytes.size()), b->bytes.data(), GL_DYNAMIC_DRAW);
+    b->dirty = false;
 }
 
 // ------------------------------------------------------------------------------------------ states
@@ -1878,43 +1836,18 @@ static void constants(const Program* p, Linked* l, bool vertex, const std::vecto
     GLint f = vertex ? l->vf : l->pf;
     GLint i = vertex ? l->vi : l->pi;
     GLint b = vertex ? l->vb : l->pb;
-    auto& floats = vertex ? l->vsFloats : l->psFloats;
-    auto& ints = vertex ? l->vsInts : l->psInts;
-    auto& bools = vertex ? l->vsBools : l->psBools;
-    bool& floatsKnown = vertex ? l->vsFloatsKnown : l->psFloatsKnown;
-    bool& intsKnown = vertex ? l->vsIntsKnown : l->psIntsKnown;
-    bool& boolsKnown = vertex ? l->vsBoolsKnown : l->psBoolsKnown;
     std::size_t at = 0;
-    const std::size_t floatBytes = std::size_t(p->floats) * 16u;
-    if (p->floats && f >= 0 && bytes.size() >= at + floatBytes) {
-        const auto* data = bytes.data() + at;
-        if (!floatsKnown || floats.size() != floatBytes || std::memcmp(floats.data(), data, floatBytes)) {
-            glUniform4fv(f, GLsizei(p->floats), reinterpret_cast<const GLfloat*>(data));
-            floats.assign(data, data + floatBytes);
-            floatsKnown = true;
-        }
-    }
+    if (p->floats && f >= 0 && bytes.size() >= at + p->floats * 16u)
+        glUniform4fv(f, GLsizei(p->floats), reinterpret_cast<const GLfloat*>(bytes.data() + at));
     at += p->floats * 16u;
-    const std::size_t intBytes = std::size_t(p->ints) * 16u;
-    if (p->ints && i >= 0 && bytes.size() >= at + intBytes) {
-        const auto* data = bytes.data() + at;
-        if (!intsKnown || ints.size() != intBytes || std::memcmp(ints.data(), data, intBytes)) {
-            glUniform4iv(i, GLsizei(p->ints), reinterpret_cast<const GLint*>(data));
-            ints.assign(data, data + intBytes);
-            intsKnown = true;
-        }
-    }
+    if (p->ints && i >= 0 && bytes.size() >= at + p->ints * 16u)
+        glUniform4iv(i, GLsizei(p->ints), reinterpret_cast<const GLint*>(bytes.data() + at));
     at += p->ints * 16u;
     if (p->bools && b >= 0 && bytes.size() >= at + p->bools) {
-        const std::size_t boolBytes = std::min(p->bools, 16u);
-        const auto* data = bytes.data() + at;
-        if (!boolsKnown || bools.size() != boolBytes || std::memcmp(bools.data(), data, boolBytes)) {
-            GLint v[16] = {};
-            for (std::size_t k = 0; k < boolBytes; ++k) v[k] = data[k] != 0;
-            glUniform1iv(b, GLsizei(boolBytes), v);
-            bools.assign(data, data + boolBytes);
-            boolsKnown = true;
-        }
+        GLint v[16] = {};
+        const std::size_t n = std::min(p->bools, 16u);
+        for (std::size_t k = 0; k < n; ++k) v[k] = bytes[at + k] != 0;
+        glUniform1iv(b, GLsizei(n), v);
     }
 }
 static void uniform4(GLint location, const GLfloat value[4], GLfloat cached[4], bool& known)
@@ -2014,14 +1947,7 @@ Occlusion* createOcclusion(Frame* f)
 static void dropQueries(Occlusion* o)
 {
     if (o->frame && o->frame->counting == o) stopCounting(o->frame);
-    if (o->frame) {
-        for (GLuint q : o->queries) {
-            if (o->frame->freeQueries.size() < 16) o->frame->freeQueries.push_back(q);
-            else glDeleteQueries(1, &q);
-        }
-    } else if (!o->queries.empty()) {
-        glDeleteQueries(GLsizei(o->queries.size()), o->queries.data());
-    }
+    if (!o->queries.empty()) glDeleteQueries(GLsizei(o->queries.size()), o->queries.data());
     o->queries.clear();
 }
 void destroyOcclusion(Occlusion* o)
@@ -2071,11 +1997,7 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
         stopCounting(f);
         if (c.occlusion) {
             GLuint q = 0;
-            if (f->freeQueries.empty()) glGenQueries(1, &q);
-            else {
-                q = f->freeQueries.back();
-                f->freeQueries.pop_back();
-            }
+            glGenQueries(1, &q);
             if (c.occlusion->queries.empty()) c.occlusion->issued = f->frames;
             c.occlusion->queries.push_back(q);
             glBeginQuery(GL_ANY_SAMPLES_PASSED, q);

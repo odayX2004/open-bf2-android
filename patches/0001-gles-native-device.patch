@@ -3283,7 +3283,7 @@ index a437d19b03b94163c22d986f3cbec1aa98160bac..c56463ded0271b7f8fea48da015de5ef
          if(!dest || dest->owner!=this || !decl || (flags&~1u)) return D3DERR_INVALIDCALL;   // D3DPV_DONOTCOPYDATA = 1
          if(state.vs.ptr) {
              bf2gfx::unsupported("IDirect3DDevice9::ProcessVertices with a vertex shader (software vertex shader processing)");
-@@ -236,14 +243,15 @@
+@@ -236,14 +243,14 @@
          struct Src { const unsigned char* base; UINT stride; unsigned type, usage, index; };
          std::vector<Src> src;
          for(const auto& e:decl->mapped) {
@@ -3296,9 +3296,7 @@ index a437d19b03b94163c22d986f3cbec1aa98160bac..c56463ded0271b7f8fea48da015de5ef
 +            src.push_back({static_cast<const unsigned char*>(bf2metal::bufferBytesReadOnly(vb->native))+state.offsets[e.stream]+e.offset,s,e.type,e.usage,e.index});
          }
          if(!bf2metal::waitIdle(native)) return D3DERR_DEVICELOST;
--        unsigned char* dst=static_cast<unsigned char*>(bf2metal::bufferBytes(dest->native))+std::uint64_t(destIndex)*stride;
-+        unsigned char* dst=static_cast<unsigned char*>(bf2metal::bufferBytes(
-+            dest->native,UINT(std::uint64_t(destIndex)*stride),count*stride));
+         unsigned char* dst=static_cast<unsigned char*>(bf2metal::bufferBytes(dest->native))+std::uint64_t(destIndex)*stride;
          for(UINT i=0;i<count;++i) {
              bf2ff::VertexIn in;
              for(const auto& sEl:src) {
@@ -3306,13 +3304,11 @@ diff --git a/Code/BF2/Platform/Gfx/Metal/MetalBridge.h b/Code/BF2/Platform/Gfx/M
 index e1cdcd0d4206a7313c59bf42e96f5361e0a705e0..ac656410d776ce2d672cd2dca9305a6a7a09d582 100644
 --- a/Code/BF2/Platform/Gfx/Metal/MetalBridge.h
 +++ b/Code/BF2/Platform/Gfx/Metal/MetalBridge.h
-@@ -104,6 +104,9 @@ bool clearTargets(Frame*, Texture* color, unsigned colorLevel, unsigned colorSli
+@@ -104,6 +104,7 @@ bool clearTargets(Frame*, Texture* color, unsigned colorLevel, unsigned colorSli
  Buffer* createBuffer(Frame*, unsigned length);
  void destroyBuffer(Buffer*);
  void* bufferBytes(Buffer*);
-+void* bufferBytes(Buffer*, unsigned offset, unsigned length);
 +const void* bufferBytesReadOnly(Buffer*);
-+void discardBuffer(Buffer*);
  bool waitIdle(Frame*);
  // [CHOSEN, not recovered] D3D9 event queries: Issue(D3DISSUE_END) submits the work recorded so far
  // without waiting and returns a fence; GetData polls whether the GPU has completed it.
@@ -3363,17 +3359,13 @@ diff --git a/Code/BF2/Platform/Gfx/Metal/ResourceBridge.inc b/Code/BF2/Platform/
 index 2d6d33f79e8538ca841b11023bb873c47193c8be..5236aa8490215d103c48fb5cd1d548bc401ecb28 100644
 --- a/Code/BF2/Platform/Gfx/Metal/ResourceBridge.inc
 +++ b/Code/BF2/Platform/Gfx/Metal/ResourceBridge.inc
-@@ -110,6 +110,13 @@ Buffer* createBuffer(Frame* f,unsigned bytes) {
+@@ -110,6 +110,9 @@ Buffer* createBuffer(Frame* f,unsigned bytes) {
  }
  void destroyBuffer(Buffer* b) { mainThread("IDirect3DResource9::Release"); delete b; }
  void* bufferBytes(Buffer* b) { mainThread("bf2metal::bufferBytes"); return b->object.contents; }
-+void* bufferBytes(Buffer* b,unsigned offset,unsigned) {
-+    mainThread("bf2metal::bufferBytes"); return static_cast<unsigned char*>(b->object.contents)+offset;
-+}
 +const void* bufferBytesReadOnly(Buffer* b) {
 +    mainThread("bf2metal::bufferBytes"); return b->object.contents;
 +}
-+void discardBuffer(Buffer* b) { std::memset(b->object.contents,0,b->object.length); }
  
  // Converted legacy formats retain D3D packing in CPU locks and use renderable RGBA storage.
  static unsigned expand(unsigned v,unsigned max) { return (v*255+max/2)/max; }
@@ -3410,29 +3402,17 @@ index 1c6a414c3ba7a74a24945338e28a135fdf84ec50..64aae8780b65c94a18e13b7873ac3d59
      }
  };
  
-@@ -317,6 +326,9 @@ public:
-         if(flags&D3DLOCK_NOOVERWRITE) flags&=~D3DLOCK_DISCARD;
-         if(locks && (flags&D3DLOCK_DISCARD)) return D3DERR_INVALIDCALL;
-         if(flags&D3DLOCK_DISCARD) {
-+#if defined(BF2_GFX_GLES)
-+            bf2metal::discardBuffer(native);
-+#else
-             auto* fresh=bf2metal::createBuffer(this->frame,desc.Size);
-             if(!fresh) return E_OUTOFMEMORY;
-             // [CHOSEN, not recovered] DISCARD renames without waiting, as D3D9 drivers do. Each
-@@ -327,8 +339,15 @@ public:
+@@ -327,8 +334,13 @@ public:
              // (each font run and Swiff shape), so a loading-screen repaint cost ~43 ms and the
              // level load, which repaints on each file open, never finished.
              bf2metal::destroyBuffer(native); native=fresh;
-+#endif
          } else if(!(flags&D3DLOCK_NOOVERWRITE) && !bf2metal::waitIdle(this->frame)) return D3DERR_DEVICELOST;
 -        ++locks; *out=static_cast<unsigned char*>(bf2metal::bufferBytes(native))+offset; return D3D_OK;
 +        ++locks;
-+        const unsigned length=size?size:desc.Size-offset;
 +        if(flags&D3DLOCK_READONLY)
 +            *out=const_cast<unsigned char*>(static_cast<const unsigned char*>(bf2metal::bufferBytesReadOnly(native))+offset);
 +        else
-+            *out=bf2metal::bufferBytes(native,offset,length);
++            *out=static_cast<unsigned char*>(bf2metal::bufferBytes(native))+offset;
 +        return D3D_OK;
      }
      HRESULT STDMETHODCALLTYPE Unlock() override { if(!locks) return D3DERR_INVALIDCALL; --locks; return D3D_OK; }
