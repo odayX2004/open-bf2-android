@@ -399,7 +399,11 @@ struct Texture {
     // DXT: the blocks as uploaded, by level and slice, so that read locks return them.
     std::map<std::pair<unsigned, unsigned>, std::vector<unsigned char>> blocks;
 };
-struct Buffer { std::vector<unsigned char> bytes; GLuint id = 0; bool dirty = true; };
+struct Buffer {
+    std::vector<unsigned char> bytes;
+    GLuint id = 0;
+    bool dirty = true;
+};
 struct VertexLayout { std::vector<VertexElement> elements; };
 struct Program {
     ProgramDesc desc;
@@ -416,6 +420,9 @@ struct Linked {
     GLuint program = 0;
     GLint vf = -1, vi = -1, vb = -1, pf = -1, pi = -1, pb = -1;
     GLint fixup = -1, bgra = -1, alpha = -1, factor = -1, fog = -1;
+    float fixupValue[4] = {}, alphaValue[4] = {}, factorValue[4] = {}, fogValue[8] = {};
+    GLint bgraValue = 0;
+    bool fixupKnown = false, alphaKnown = false, factorKnown = false, fogKnown = false, bgraKnown = false;
 };
 using FboKey = std::tuple<GLuint, unsigned, unsigned, GLuint, unsigned, unsigned>;
 using ProgramKey = std::tuple<const Program*, const Program*, bool>;
@@ -441,6 +448,11 @@ struct SamplerKeyHash {
     }
 };
 static constexpr GLuint kUnknownTexture = ~GLuint(0);
+static constexpr GLuint kUnknownBuffer = ~GLuint(0);
+static void invalidateLinkedUniforms(Linked& linked)
+{
+    linked.fixupKnown = linked.alphaKnown = linked.factorKnown = linked.fogKnown = linked.bgraKnown = false;
+}
 struct Frame {
     SDL_Window* window = nullptr;
     SDL_GLContext context = nullptr;
@@ -461,6 +473,9 @@ struct Frame {
     GLuint currentFbo = 0;
     bool currentFboKnown = false;
     GLuint samplerBindings[32] = {};
+    SamplerKey samplerKeyBindings[32] = {};
+    bool samplerKeyKnown[32] = {};
+    GLuint arrayBufferBinding = kUnknownBuffer, elementBufferBinding = kUnknownBuffer;
     GLint viewport[4] = {};
     GLfloat depthRange[2] = {};
     bool viewportKnown = false, depthRangeKnown = false;
@@ -521,11 +536,24 @@ static void bindFramebuffer(Frame* f, GLenum target, GLuint id)
         f->lastFboKeyKnown = false;
     } else invalidateFramebufferState(f);
 }
-static void bindSampler(Frame* f, GLuint unit, GLuint id)
+static void bindSampler(Frame* f, GLuint unit, GLuint id, const SamplerKey& key)
 {
-    if (f && unit < 32 && f->samplerBindings[unit] == id) return;
+    if (f && unit < 32 && f->samplerBindings[unit] == id &&
+        f->samplerKeyKnown[unit] && f->samplerKeyBindings[unit] == key) return;
     glBindSampler(unit, id);
-    if (f && unit < 32) f->samplerBindings[unit] = id;
+    if (f && unit < 32) {
+        f->samplerBindings[unit] = id;
+        f->samplerKeyBindings[unit] = key;
+        f->samplerKeyKnown[unit] = true;
+    }
+}
+static void bindBuffer(Frame* f, GLenum target, GLuint id)
+{
+    GLuint* cached = f && target == GL_ARRAY_BUFFER ? &f->arrayBufferBinding :
+                     f && target == GL_ELEMENT_ARRAY_BUFFER ? &f->elementBufferBinding : nullptr;
+    if (cached && *cached == id) return;
+    glBindBuffer(target, id);
+    if (cached) *cached = id;
 }
 static void viewportState(Frame* f, GLint x, GLint y, GLsizei width, GLsizei height)
 {
@@ -559,7 +587,10 @@ static void invalidateGlState(Frame* f)
 {
     if (!f) return;
     invalidateFramebufferState(f);
+    for (auto& program : f->programs) invalidateLinkedUniforms(program.second);
     std::fill(f->samplerBindings, f->samplerBindings + 32, kUnknownTexture);
+    std::fill(f->samplerKeyKnown, f->samplerKeyKnown + 32, false);
+    f->arrayBufferBinding = f->elementBufferBinding = kUnknownBuffer;
     f->viewportKnown = f->depthRangeKnown = false;
     f->enabledAttribsMask = 0;
     f->enabledAttribsKnown = false;
@@ -654,7 +685,10 @@ static void bindVertexArray(Frame* f)
 {
     if (f && f->vaoKnown) return;
     glBindVertexArray(f ? f->vao : 0);
-    if (f) f->vaoKnown = true;
+    if (f) {
+        f->vaoKnown = true;
+        f->arrayBufferBinding = f->elementBufferBinding = kUnknownBuffer;
+    }
 }
 static void cullState(Frame* f, GLenum face)
 {
@@ -943,8 +977,7 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
     invalidateGlState(f);
     f->window = window; f->context = context; f->width = width; f->height = height; f->vsync = vsync; f->depthBuffer = depth;
     glGenVertexArrays(1, &f->vao);
-    glBindVertexArray(f->vao);
-    f->vaoKnown = true;
+    bindVertexArray(f);
     glGenFramebuffers(1, &f->readFbo);
     glGenBuffers(16, f->scratchVbo);
     glGenBuffers(1, &f->scratchIbo);
@@ -1390,14 +1423,22 @@ Buffer* createBuffer(Frame*, unsigned length)
 void destroyBuffer(Buffer* b)
 {
     if (!b) return;
+    if (gFrame && b->id) {
+        if (gFrame->arrayBufferBinding == b->id) gFrame->arrayBufferBinding = kUnknownBuffer;
+        if (gFrame->elementBufferBinding == b->id) gFrame->elementBufferBinding = kUnknownBuffer;
+    }
     if (b->id) glDeleteBuffers(1, &b->id);
     delete b;
 }
-// Locks write the CPU copy (Resources.inc asks for these bytes on every lock); a draw uploads it.
-void* bufferBytes(Buffer* b) { b->dirty = true; return b->bytes.data(); }
-static void sync(Buffer* b, GLenum target)
+void* bufferBytes(Buffer* b)
 {
-    glBindBuffer(target, b->id);
+    b->dirty = true;
+    return b->bytes.data();
+}
+const void* bufferBytesReadOnly(Buffer* b) { return b->bytes.data(); }
+static void sync(Frame* f, Buffer* b, GLenum target)
+{
+    bindBuffer(f, target, b->id);
     if (!b->dirty) return;
     glBufferData(target, GLsizeiptr(b->bytes.size()), b->bytes.data(), GL_DYNAMIC_DRAW);
     b->dirty = false;
@@ -1697,7 +1738,7 @@ static void saveProgramBinary(Frame* f, GLuint program, const ProgramBinaryHash&
     binary.resize(std::size_t(written));
     writeProgramBinary(programBinaryPath(f, hash), hash, format, binary);
 }
-static const Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTest, std::string& error)
+static Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTest, std::string& error)
 {
     const ProgramKey key{vs, fs, alphaTest};
     if (f->recentProgram && f->recentProgramKey == key) {
@@ -1790,8 +1831,11 @@ static const Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTe
     return f->recentProgram;
 }
 // Constants arrive packed as Device's packUniforms lays them out: vec4 floats, ivec4 ints, one byte per bool.
-static void constants(const Program* p, GLint f, GLint i, GLint b, const std::vector<std::uint8_t>& bytes)
+static void constants(const Program* p, Linked* l, bool vertex, const std::vector<std::uint8_t>& bytes)
 {
+    GLint f = vertex ? l->vf : l->pf;
+    GLint i = vertex ? l->vi : l->pi;
+    GLint b = vertex ? l->vb : l->pb;
     std::size_t at = 0;
     if (p->floats && f >= 0 && bytes.size() >= at + p->floats * 16u)
         glUniform4fv(f, GLsizei(p->floats), reinterpret_cast<const GLfloat*>(bytes.data() + at));
@@ -1801,14 +1845,35 @@ static void constants(const Program* p, GLint f, GLint i, GLint b, const std::ve
     at += p->ints * 16u;
     if (p->bools && b >= 0 && bytes.size() >= at + p->bools) {
         GLint v[16] = {};
-        const unsigned n = std::min(p->bools, 16u);
-        for (unsigned k = 0; k < n; ++k) v[k] = bytes[at + k] != 0;
+        const std::size_t n = std::min(p->bools, 16u);
+        for (std::size_t k = 0; k < n; ++k) v[k] = bytes[at + k] != 0;
         glUniform1iv(b, GLsizei(n), v);
     }
 }
-static GLuint sampler(Frame* f, const SamplerMapping& m, bool mipmapped)
+static void uniform4(GLint location, const GLfloat value[4], GLfloat cached[4], bool& known)
 {
-    SamplerKey key{};
+    if (location < 0 || (known && std::memcmp(value, cached, sizeof(GLfloat) * 4) == 0)) return;
+    glUniform4fv(location, 1, value);
+    std::memcpy(cached, value, sizeof(GLfloat) * 4);
+    known = true;
+}
+static void uniformFog(Linked* l, GLint location, const GLfloat value[8])
+{
+    if (location < 0 || (l->fogKnown && std::memcmp(value, l->fogValue, sizeof(GLfloat) * 8) == 0)) return;
+    glUniform4fv(location, 2, value);
+    std::memcpy(l->fogValue, value, sizeof(GLfloat) * 8);
+    l->fogKnown = true;
+}
+static void uniformInt(Linked* l, GLint location, GLint value)
+{
+    if (location < 0 || (l->bgraKnown && l->bgraValue == value)) return;
+    glUniform1i(location, value);
+    l->bgraValue = value;
+    l->bgraKnown = true;
+}
+static GLuint sampler(Frame* f, const SamplerMapping& m, bool mipmapped, SamplerKey& key)
+{
+    key = {};
     std::copy(m.address, m.address + 3, key.address);
     key.minFilter = m.minFilter; key.magFilter = m.magFilter; key.mipFilter = m.mipFilter;
     key.border = m.border; key.mipmapped = mipmapped;
@@ -1843,7 +1908,9 @@ static void bindTextures(Frame* f, const DrawCall& c, const Program* p)
         const bool fits = t && t->target == target;
         activeTexture(f, GL_TEXTURE0 + unit);
         bindTexture(f, target, fits ? t->id : f->unbound[s.kind == 1 ? 1 : s.kind == 2 ? 2 : 0]);
-        bindSampler(f, unit, sampler(f, c.state.sampler[index], fits && t->levels > 1));
+        SamplerKey key{};
+        const GLuint samplerId = sampler(f, c.state.sampler[index], fits && t->levels > 1, key);
+        bindSampler(f, unit, samplerId, key);
     }
 }
 static bool attribute(unsigned type, GLint& size, GLenum& gltype, GLboolean& normalized)
@@ -1922,7 +1989,7 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
     const auto& s = c.state;
     Program* fragment = c.fragment;
     if (fragment && !fragment->shader) { error = "pixel shader: " + fragment->error; return false; }
-    const Linked* l = link(f, c.vertex, fragment, s.alphaTest, error);
+    Linked* l = link(f, c.vertex, fragment, s.alphaTest, error);
     if (!l) return false;
 
     // occlusion: one ANY_SAMPLES_PASSED query per run of draws counted for the same D3D query
@@ -1968,13 +2035,13 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
     polygonOffset(f, s.depthBias != 0 || s.slopeBias != 0, s.slopeBias, s.depthBias * c.depthBiasUnits);
 
     useProgram(f, l->program);
-    constants(c.vertex, l->vf, l->vi, l->vb, c.vertexConstants);
-    if (l->fixup >= 0) glUniform4fv(l->fixup, 1, c.vertexFixup);
+    constants(c.vertex, l, true, c.vertexConstants);
+    uniform4(l->fixup, c.vertexFixup, l->fixupValue, l->fixupKnown);
     if (fragment) {
-        constants(fragment, l->pf, l->pi, l->pb, c.fragmentConstants);
-        if (l->alpha >= 0) glUniform4fv(l->alpha, 1, c.fragmentAlpha);
-        if (l->factor >= 0) glUniform4fv(l->factor, 1, c.fragmentFactor);
-        if (l->fog >= 0) glUniform4fv(l->fog, 2, c.fragmentFog);
+        constants(fragment, l, false, c.fragmentConstants);
+        uniform4(l->alpha, c.fragmentAlpha, l->alphaValue, l->alphaKnown);
+        uniform4(l->factor, c.fragmentFactor, l->factorValue, l->factorKnown);
+        uniformFog(l, l->fog, c.fragmentFog);
     }
     bindTextures(f, c, c.vertex);
     if (fragment) bindTextures(f, c, fragment);
@@ -2000,10 +2067,10 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
         }
         std::uintptr_t offset = e->offset;
         if (st->buffer) {
-            sync(st->buffer, GL_ARRAY_BUFFER);
+            sync(f, st->buffer, GL_ARRAY_BUFFER);
             offset += st->offset;
         } else {
-            glBindBuffer(GL_ARRAY_BUFFER, f->scratchVbo[e->stream]);
+            bindBuffer(f, GL_ARRAY_BUFFER, f->scratchVbo[e->stream]);
             if (!uploaded[e->stream]) glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(st->length), st->bytes, GL_STREAM_DRAW);
             uploaded[e->stream] = true;
         }
@@ -2015,7 +2082,7 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
     for (unsigned r = 0; r < 16; ++r)
         if (!(enabled & (1u << r))) vertexAttribEnabled(f, r, false);
     f->enabledAttribsKnown = true;
-    if (l->bgra >= 0) glUniform1i(l->bgra, bgra);
+    uniformInt(l, l->bgra, bgra);
 
     static const GLenum modes[] = {GL_POINTS, GL_POINTS, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP};
     if (c.primitive < 1 || c.primitive > 5) { error = "primitive type"; return false; }
@@ -2025,10 +2092,10 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
         const GLenum type = c.indexSize == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
         std::uintptr_t offset = 0;
         if (c.indexBuffer) {
-            sync(c.indexBuffer, GL_ELEMENT_ARRAY_BUFFER);
+            sync(f, c.indexBuffer, GL_ELEMENT_ARRAY_BUFFER);
             offset = c.indexOffset;
         } else {
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, f->scratchIbo);
+            bindBuffer(f, GL_ELEMENT_ARRAY_BUFFER, f->scratchIbo);
             glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(c.indexLength), c.indexBytes, GL_STREAM_DRAW);
         }
         if (c.baseVertex) glDrawElementsBaseVertex(mode, GLsizei(c.count), type, reinterpret_cast<const void*>(offset), c.baseVertex);
