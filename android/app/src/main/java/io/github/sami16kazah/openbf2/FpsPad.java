@@ -245,6 +245,8 @@ public class FpsPad extends View {
     private static final long HUD_LONG_MS = 500;
     private static final float HUD_AIM_OFFSET = 0.08f;
     private boolean serviceQueued;
+    private boolean serviceContinuousQueued;
+    private long serviceLastRunAt;
     private final int frameRateLimit;
     private long lastVisualState;
     private boolean visualStateKnown;
@@ -3263,7 +3265,16 @@ public class FpsPad extends View {
     // timing
     private final Runnable serviceRun = new Runnable() {
         @Override public void run() {
+            if (serviceContinuousQueued) {
+                long elapsed = SystemClock.uptimeMillis() - serviceLastRunAt;
+                if (elapsed < 16) {
+                    postDelayed(this, 16 - elapsed);
+                    return;
+                }
+                serviceLastRunAt = SystemClock.uptimeMillis();
+            }
             serviceQueued = false;
+            serviceContinuousQueued = false;
             now = SystemClock.uptimeMillis();
             service();
         }
@@ -3302,7 +3313,8 @@ public class FpsPad extends View {
                     || padDeflected(padRX, padRY) || padDeflected(padLX, padLY);
             for (int i = 0; !continuous && i < tracks.size(); i++)
                 continuous = tracks.valueAt(i).drag != D_NONE;
-            if (continuous && frameRateLimit != 30 && frameRateLimit != 45 && frameRateLimit != 60)
+            serviceContinuousQueued = continuous;
+            if (continuous)
                 postOnAnimation(serviceRun);
             else
                 postDelayed(serviceRun, frameRateLimit > 0 ? Math.max(16, 1000 / frameRateLimit) : 16);

@@ -26,8 +26,8 @@ void openLog(const std::string& path)
     dup2(fd, 1);
     dup2(fd, 2);
     close(fd);
-    setvbuf(stdout, nullptr, _IOLBF, 0);
-    setvbuf(stderr, nullptr, _IONBF, 0);
+    setvbuf(stdout, nullptr, _IOLBF, 4096);
+    setvbuf(stderr, nullptr, _IOLBF, 4096);
 }
 
 struct Frames { int depth; };
