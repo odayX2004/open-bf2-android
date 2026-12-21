@@ -4038,9 +4038,8 @@ index 3ab68688b2eb6fab06b4b535e918d6cee57e35db..9f3352e8919f95685f0e71d2d39c5e55
                      saved_video_start=video_snapshot(state), power_start=power_snapshot(),
                      cache_start=cache_snapshot(cache), graphics_overrides=graphics_overrides(env, content),
                      cache=str(cache), cache_state="reused; contents not verified" if args.warm_cache else "new",
-
 diff --git a/Code/BF2/Geom/SkyDome.cpp b/Code/BF2/Geom/SkyDome.cpp
-index 06786b4..b6a0e5e 100644
+index 06786b4..2ad683a 100644
 --- a/Code/BF2/Geom/SkyDome.cpp
 +++ b/Code/BF2/Geom/SkyDome.cpp
 @@ -30,6 +30,10 @@
@@ -4054,17 +4053,28 @@ index 06786b4..b6a0e5e 100644
  namespace dice {
  namespace hfe {
  
-@@ -1338,7 +1342,18 @@ void SkyDome::drawFlare(int mode)
+@@ -64,6 +68,14 @@ extern LightManager* g_LightManager;
+ 
+ namespace {
+ 
++#if defined(BF2_GFX_GLES)
++class OcclusionAllowStaleZeroScope
++{
++public:
++    OcclusionAllowStaleZeroScope() { bf2GlesSetOcclusionAllowStaleZero(true); }
++    ~OcclusionAllowStaleZeroScope() { bf2GlesSetOcclusionAllowStaleZero(false); }
++};
++#endif
+ 
+ // The retail bodies guard each of these blocks with a bit of one flags word and zero the block on
+ // first use. That is MSVC's function-local-static guard pattern, and the blocks live in .data with
+@@ -1338,7 +1350,14 @@ void SkyDome::drawFlare(int mode)
  
          if (m_flareQuery)
          {
 +#if defined(BF2_GFX_GLES)
 +            const int samples = [&]() {
-+                struct OcclusionAllowStaleZeroScope
-+                {
-+                    OcclusionAllowStaleZeroScope() { bf2GlesSetOcclusionAllowStaleZero(true); }
-+                    ~OcclusionAllowStaleZeroScope() { bf2GlesSetOcclusionAllowStaleZero(false); }
-+                } allowStaleZero;
++                OcclusionAllowStaleZeroScope allowStaleZero;
 +                return queryReadOcclusionResult(m_flareQuery);
 +            }();
 +#else
@@ -4073,3 +4083,27 @@ index 06786b4..b6a0e5e 100644
              if (queryResultFrame(m_flareQuery) <= m_flareOcclusionResultFrame)
              {
                  // No new result. After ten renderer frames, force the occlusion pass to run again.
+@@ -1387,9 +1406,23 @@ void SkyDome::drawFlare(int mode)
+         else
+             dx9rend::effectSetTechniqueByName(m_effect, std::string("SkyDomeFlareOccludeCheck"));
+ 
++#if defined(BF2_GFX_GLES)
++        {
++            OcclusionAllowStaleZeroScope allowStaleZero;
++            queryToggleBeginEnd(m_flareQuery);
++        }
++#else
+         queryToggleBeginEnd(m_flareQuery);
++#endif
+         submitFlarePass();
++#if defined(BF2_GFX_GLES)
++        {
++            OcclusionAllowStaleZeroScope allowStaleZero;
++            queryToggleBeginEnd(m_flareQuery);
++        }
++#else
+         queryToggleBeginEnd(m_flareQuery);
++#endif
+         m_flareOcclusionPending = 0;
+ 
+         dx9rend::QueueProfiler::end();
