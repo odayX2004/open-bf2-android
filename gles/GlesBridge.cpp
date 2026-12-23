@@ -35,6 +35,7 @@
 namespace bf2metal {
 
 std::atomic<bool> g_appPaused{false};
+static bool g_occlusionAllowStaleZero = false;
 static std::atomic<int> g_perfFpsX10{0};
 static std::atomic<int> g_perfFrameMsX10{0};
 static std::atomic<bool> g_perfReset{false};
@@ -1967,17 +1968,51 @@ int occlusionResult(Frame* f, Occlusion* o, bool flush, std::uint64_t& samples)
     // a patch hidden then would be culled now as it comes into view: terrain near the player blinks
     // out while walking and turning. A result older than the last frame counts as visible.
     const bool stale = !o->queries.empty() && f->frames > o->issued + 1;
+    const auto logFlareOcclusion = [&](bool ready, std::uint64_t rawSamples) {
+        if (!g_occlusionAllowStaleZero) return;
+        static unsigned lines = 0;
+        static unsigned polls = 0;
+        static bool havePrevious = false;
+        static bool previousReady = false;
+        static std::uint64_t previousOutSamples = 0;
+        ++polls;
+        const bool changed = !havePrevious || ready != previousReady || samples != previousOutSamples;
+        if (lines >= 400 || (!changed && polls % 6 != 0)) return;
+        const unsigned long long frame = static_cast<unsigned long long>(f->frames);
+        const unsigned long long issued = static_cast<unsigned long long>(o->issued);
+        const unsigned long long age = frame >= issued ? frame - issued : 0;
+        if (ready)
+            glesLog("flareOcc frame=%llu issued=%llu age=%llu queries=%zu stale=%d rawSamples=%llu outSamples=%llu",
+                    frame, issued, age, o->queries.size(), stale ? 1 : 0,
+                    static_cast<unsigned long long>(rawSamples),
+                    static_cast<unsigned long long>(samples));
+        else
+            glesLog("flareOcc frame=%llu issued=%llu age=%llu queries=%zu stale=%d rawSamples=%llu outSamples=%llu ready=0",
+                    frame, issued, age, o->queries.size(), stale ? 1 : 0,
+                    static_cast<unsigned long long>(rawSamples),
+                    static_cast<unsigned long long>(samples));
+        ++lines;
+        havePrevious = true;
+        previousReady = ready;
+        previousOutSamples = samples;
+    };
     for (GLuint q : o->queries) {
         GLuint ready = 0;
         glGetQueryObjectuiv(q, GL_QUERY_RESULT_AVAILABLE, &ready);
-        if (!ready) return 0;
+        if (!ready) {
+            logFlareOcclusion(false, 0);
+            return 0;
+        }
     }
+    std::uint64_t rawSamples = 0;
     for (GLuint q : o->queries) {
         GLuint any = 0;
         glGetQueryObjectuiv(q, GL_QUERY_RESULT, &any);
-        if (any) samples += 4096;
+        if (any) rawSamples += 4096;
     }
-    if (stale && !samples) samples = 4096;
+    samples = rawSamples;
+    if (stale && !samples && !g_occlusionAllowStaleZero) samples = 4096;
+    logFlareOcclusion(true, rawSamples);
     return 1;
 }
 
@@ -2117,4 +2152,9 @@ extern "C" void bf2GlesSetAppPaused(bool paused)
 {
     bf2metal::g_appPaused.store(paused, std::memory_order_relaxed);
     bf2metal::g_perfReset.store(true, std::memory_order_relaxed);
+}
+
+extern "C" void bf2GlesSetOcclusionAllowStaleZero(bool allow)
+{
+    bf2metal::g_occlusionAllowStaleZero = allow;
 }
