@@ -4039,14 +4039,15 @@ index 3ab68688b2eb6fab06b4b535e918d6cee57e35db..9f3352e8919f95685f0e71d2d39c5e55
                      cache_start=cache_snapshot(cache), graphics_overrides=graphics_overrides(env, content),
                      cache=str(cache), cache_state="reused; contents not verified" if args.warm_cache else "new",
 diff --git a/Code/BF2/Geom/SkyDome.cpp b/Code/BF2/Geom/SkyDome.cpp
-index 06786b4..2ad683a 100644
+index 06786b4..60e9bb0 100644
 --- a/Code/BF2/Geom/SkyDome.cpp
 +++ b/Code/BF2/Geom/SkyDome.cpp
-@@ -30,6 +30,10 @@
+@@ -30,6 +30,11 @@
  #include <new>
  #include <vector>
  
 +#if defined(BF2_GFX_GLES)
++#include <cstdio>
 +extern "C" void bf2GlesSetOcclusionAllowStaleZero(bool allow);
 +#endif
 +
@@ -4068,7 +4069,26 @@ index 06786b4..2ad683a 100644
  
  // The retail bodies guard each of these blocks with a bit of one flags word and zero the block on
  // first use. That is MSVC's function-local-static guard pattern, and the blocks live in .data with
-@@ -1338,7 +1350,14 @@ void SkyDome::drawFlare(int mode)
+@@ -1192,6 +1205,18 @@ void SkyDome::submitFlarePass()
+ // The underwater early return leaves the temporary far plane in place.
+ void SkyDome::drawFlare(int mode)
+ {
++#if defined(BF2_GFX_GLES)
++    static unsigned flareDiagnosticLines = 0;
++    static bool havePreviousMode2 = false;
++    static int previousMode2Samples = 0;
++    static int previousMode2Visible = 0;
++    static float previousMode2Out = 0.0f;
++    static unsigned mode1Calls = 0;
++    static bool havePreviousMode1 = false;
++    static int previousMode1OcclusionFrame = 0;
++    static int previousMode1Check = 0;
++    static int previousMode1Pending = 0;
++#endif
+     // guard bit 1 of g_flareOnceFlags initialises the constant that is never read.
+     if ((g_flareOnceFlags & 1) == 0)
+     {
+@@ -1338,8 +1363,21 @@ void SkyDome::drawFlare(int mode)
  
          if (m_flareQuery)
          {
@@ -4080,13 +4100,71 @@ index 06786b4..2ad683a 100644
 +#else
              const int samples = queryReadOcclusionResult(m_flareQuery);
 +#endif
++#if defined(BF2_GFX_GLES)
++            const unsigned qrf = queryResultFrame(m_flareQuery);
++            const bool acceptedResult = qrf > m_flareOcclusionResultFrame;
++            if (!acceptedResult)
++#else
              if (queryResultFrame(m_flareQuery) <= m_flareOcclusionResultFrame)
++#endif
              {
                  // No new result. After ten renderer frames, force the occlusion pass to run again.
-@@ -1387,9 +1406,23 @@ void SkyDome::drawFlare(int mode)
+                 if (m_flareOcclusionResultFrame + 10 < dx9rend::rendererFrameOrdinal())
+@@ -1368,6 +1406,29 @@ void SkyDome::drawFlare(int mode)
+                 const float angle = (facing + m_flareAngleFadeAdd) * m_flareAngleFadeMul;
+                 flareParams.x = clampFloat(angle, 0.0f, 1.0f) * flareParams.x;
+             }
++#if defined(BF2_GFX_GLES)
++            const unsigned rf = static_cast<unsigned>(dx9rend::rendererFrameOrdinal());
++            const bool mode2OutChanged = flareParams.x != previousMode2Out &&
++                !(std::isnan(flareParams.x) && std::isnan(previousMode2Out));
++            const bool mode2Changed = acceptedResult && (!havePreviousMode2 ||
++                samples != previousMode2Samples ||
++                m_flareOcclusionVisible != previousMode2Visible ||
++                mode2OutChanged);
++            if (flareDiagnosticLines < 400 && (mode2Changed || rf % 6 == 0))
++            {
++                std::fprintf(stderr,
++                    "[FLARE] m2 rf=%u qrf=%u occF=%d int=%d samp=%d vis=%d ref=%d ratio=%.3f add=%.3f mul=%.3f out=%.3f pend=%d\n",
++                    rf, qrf, m_flareOcclusionFrame, m_flareOcclusionInterval, samples,
++                    m_flareOcclusionVisible, m_flareOcclusionReference, ratio,
++                    m_flareFadeAdd, m_flareFadeMul, flareParams.x, m_flareOcclusionPending);
++                std::fflush(stderr);
++                ++flareDiagnosticLines;
++                havePreviousMode2 = true;
++                previousMode2Samples = samples;
++                previousMode2Visible = m_flareOcclusionVisible;
++                previousMode2Out = flareParams.x;
++            }
++#endif
+         }
+         else
+         {
+@@ -1387,9 +1448,44 @@ void SkyDome::drawFlare(int mode)
          else
              dx9rend::effectSetTechniqueByName(m_effect, std::string("SkyDomeFlareOccludeCheck"));
  
++#if defined(BF2_GFX_GLES)
++        const unsigned rf = static_cast<unsigned>(dx9rend::rendererFrameOrdinal());
++        const int check = !(m_flareOcclusionFrame % m_flareOcclusionInterval);
++        const bool mode1Changed = !havePreviousMode1 ||
++            m_flareOcclusionFrame != previousMode1OcclusionFrame ||
++            check != previousMode1Check ||
++            m_flareOcclusionPending != previousMode1Pending;
++        ++mode1Calls;
++        if (flareDiagnosticLines < 400 && (mode1Changed || mode1Calls % 6 == 0))
++        {
++            std::fprintf(stderr, "[FLARE] m1 rf=%u occF=%d check=%d pend=%d\n",
++                rf, m_flareOcclusionFrame, check, m_flareOcclusionPending);
++            std::fflush(stderr);
++            ++flareDiagnosticLines;
++            havePreviousMode1 = true;
++            previousMode1OcclusionFrame = m_flareOcclusionFrame;
++            previousMode1Check = check;
++            previousMode1Pending = m_flareOcclusionPending;
++        }
++#endif
++
 +#if defined(BF2_GFX_GLES)
 +        {
 +            OcclusionAllowStaleZeroScope allowStaleZero;
