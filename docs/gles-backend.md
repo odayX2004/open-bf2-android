@@ -459,6 +459,47 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
       and seeded random touches that never press a key); the JVM tests run 3364 checks; planted mutations in the
       three classes were caught 110 times out of 120 (the rest are equivalent). An exception inside the editor
       is logged ("[touch] layout editor error") and closes it without saving, so it cannot end the game.
+- [x] Mines on the second map (2026-12-26). Players reported: a claymore worked on the first map, and on the next
+      map (disconnect, another singleplayer map, sniper kit) placing one ended the game. Reproduced on the PC
+      build (Gulf of Oman, claymore, disconnect, Dalian Plant 16, claymore): SIGSEGV in QuadTree::drawPolygon
+      from AIMineManager::mineAtRest, which draws a mine's danger polygons once it lies still (claymores and AT
+      mines; bot games only). The call went through CommonSingletonServer::m_iDPStaticCreator to the first
+      game's DPManager. Its IDPStaticCreator and IDPAIObjectCreator destructors (retail) compare
+      AISingletonServer::m_iDPDynamicCreator, another base of DPManager at another address, so those two names
+      were never unregistered when BF2AI::clear deleted it. ClassManager::registerSimpleSingleton never replaces
+      a name, so the next game's AI read the dead object back. libaidll is reloaded at another address on Linux and
+      Android, so its vtable pointed into the unmapped old library. The two destructors now unregister their
+      name when the registry still holds them. The same PC run then placed the second map's claymore without a
+      crash. No other AI interface destructor has this mismatch (a scan of AI/ for `if (X == this)` unregisters).
+- [x] Frame time, heat and reports (2026-12-26; players asked for the OpenBF2142 port's changes; PC checks, not
+      tried on a phone yet). The CPU side differs from OpenBF2142's (its time went to its own renderer's object
+      sync): sampling the PC build's main thread (eu-stack, Gulf of Oman 16 with 15 bots, no frame limit) put
+      a third of it in the effect runtime applying passes (bf2fx::Runtime::applyPass): every pass state and
+      sampler was deep-copied (Value: type names, words, every sampler state) though nearly all are constants,
+      and every shader binding and sampler was found by name (substrings and a scan of all parameters).
+      setNumeric/getNumeric copied the parameter's Type and rebuilt its component list for each matrix set.
+      Now constants are used in place (evaluate still runs for expressions and references), names and
+      numeric layouts are cached per runtime (a mutex: effects are also built on worker threads), and the GLES
+      sampler objects are found by their fields instead of a formatted string per sampler and draw. Same binary
+      with the caches switched off and on, alternating runs: the main thread's CPU time per frame fell from
+      11.5 to 7.1 ms and from 23.0 to 14.3 ms (the machine was busier in the second pair), about 38 %. DXT
+      textures are unpacked on up to four threads (256x256 and larger), with RGB5_A1 packed in the same pass.
+      Heat: the client's frame limiter (lockFps 100 by default; the swap interval is 0) spun on the clock for
+      the rest of every short frame; it now sleeps until a millisecond before. The launcher's frame rate limit
+      (30/45/60/90/120/off, default 60) sets lockFps through BF2_FPS_CAP, and the game asks Android for the
+      screen mode that fits it (preferredDisplayModeId: 60 Hz for 30 and 60, 90 Hz for 45 and 90, the
+      fastest when off). At 30 fps the PC client's main thread used about 46 % of a core. Very low: textures
+      at an eighth (BF2_SKIP_MIP_LEVELS 3), the game's lowest rows, view distance 0.5 and 540 drawn lines
+      (PC run with the map change above at mip skip 3 and 30 fps: no fault). The log gains `[android] device:`
+      (SoC, ABI, cores, screen modes, the limit and the asked mode) and `[GLES] gpu:` (renderer, vendor,
+      GL_VERSION with the driver's version); the launcher shows the last game's crash, or Android ending it
+      for memory; .github/ISSUE_TEMPLATE has a bug and device report form.
+- [x] Up to 254 bots (2026-12-26). The launcher's slider stopped at 63. The engine's server-side player limit
+      does not stop bots here (GameServer::m_numPlayers is only ever decremented in this reconstruction), the
+      AI sizes its tables from setMaxNBots and maps player ids 0-255 (m_botByPlayerId), and bot ids count down
+      from 255 - players. 254 is the most with the local player: a 255th bot would get id -1 and index the AI's
+      table at -1. PC check: Gulf of Oman 16 with 254 bots, 128 against 126, every bot up and moving for 70 s,
+      fighting, no fault, about 60 fps on the PC. LAN players cannot join such a game (no free player id).
 - [x] LAN phone-to-PC and PC-to-phone (2026-12-02): OpenBF2's PC client joined the phone's game, and the phone
       joined Gulf of Oman sp1/16 hosted by the PC client ([content] "same files as this host"; both players
       up). The first try was turned away with "level differs": the PC copy's server.zip carried an older

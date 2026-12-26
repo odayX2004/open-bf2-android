@@ -79,6 +79,44 @@ public class SetupActivity extends Activity {
         return new File(a.getExternalFilesDir(null), "game");
     }
 
+    /** A crash in the last game's log, or Android ending the game process for memory; null when it ended well. */
+    private String lastRunProblem(File log) {
+        String found = null;
+        if (log.isFile()) {
+            try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(log, "r")) {
+                long from = Math.max(0, f.length() - 64 * 1024);
+                f.seek(from);
+                byte[] tail = new byte[(int) (f.length() - from)];
+                f.readFully(tail);
+                for (String line : new String(tail, java.nio.charset.StandardCharsets.UTF_8).split("\n"))
+                    if (line.startsWith("[crash] signal")) found = line.trim();
+            } catch (Exception ignored) {
+            }
+        }
+        if (found == null && android.os.Build.VERSION.SDK_INT >= 30) {
+            try {
+                android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                for (android.app.ApplicationExitInfo e : am.getHistoricalProcessExitReasons(null, 0, 5)) {
+                    if (e.getProcessName() == null || !e.getProcessName().endsWith(":game")) continue;
+                    if (e.getReason() == android.app.ApplicationExitInfo.REASON_LOW_MEMORY)
+                        found = "Android ended it for low memory (try a lower graphics setting)";
+                    break;   // the newest game process only
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return found;
+    }
+
+    /** The phone for the log: maker and model, SoC, CPU ABI and cores (bug reports from other phones). */
+    static String deviceSummary() {
+        String soc = android.os.Build.HARDWARE;
+        if (android.os.Build.VERSION.SDK_INT >= 31)
+            soc = android.os.Build.SOC_MANUFACTURER + " " + android.os.Build.SOC_MODEL + " (" + android.os.Build.HARDWARE + ")";
+        return android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + ", SoC " + soc + ", ABI "
+                + android.os.Build.SUPPORTED_ABIS[0] + ", " + Runtime.getRuntime().availableProcessors() + " cores";
+    }
+
     /** The build (date and commit, from tools/build_apk.sh): which APK a log came from. */
     static String buildName(Activity a) {
         try {
@@ -158,8 +196,10 @@ public class SetupActivity extends Activity {
 
     // ---- launcher: bots and weapons for the games the phone hosts (singleplayer, co-op, LAN) --------
     private static final String[][] BOTS = {
-        // label, min, max
-        {"Number of bots", "0", "63"},
+        // label, min, max. 254: bot player ids count down from 255 and the player id range is 0-255, so a 255th
+        // bot beside the player would get id -1 (GameServer::createPlayer). Past 63 goes beyond the original
+        // game's 64 players; 254 ran on the PC build (Gulf of Oman 16, 128 against 126).
+        {"Number of bots (more than 63 is past the original game's 64 players and needs a fast phone)", "0", "254"},
         {"Bot skill (%)", "0", "100"},
     };
 
@@ -282,20 +322,27 @@ public class SetupActivity extends Activity {
         TextView graphicsLabel = new TextView(this);
         graphicsLabel.setTextColor(Color.WHITE);
         graphicsLabel.setPadding(0, 16, 0, 0);
-        graphicsLabel.setText("Graphics (Medium loads textures at half size; High needs a lot of memory on big maps)");
+        graphicsLabel.setText("Graphics (Medium loads textures at half size; High needs a lot of memory on big maps; "
+                + "Very low loads them at an eighth, draws fewer lines and a shorter view, for older or hot phones)");
         root.addView(graphicsLabel);
         final RadioGroup graphics = new RadioGroup(this);
-        graphics.setOrientation(RadioGroup.HORIZONTAL);
+        graphics.setOrientation(RadioGroup.VERTICAL);
         final int graphicsNow = Graphics.current(game);
-        for (int i = 0; i < Graphics.NAMES.length; i++) {
+        for (int preset : Graphics.SHOWN) {
             RadioButton r = new RadioButton(this);
-            r.setId(200 + i);
-            r.setText(Graphics.NAMES[i]);
+            r.setId(200 + preset);
+            r.setText(Graphics.shownName(preset));
             r.setTextColor(Color.WHITE);
-            r.setChecked(i == graphicsNow);
+            r.setChecked(preset == graphicsNow);
             graphics.addView(r);
         }
         root.addView(graphics);
+        // the frame rate limit: the engine's lockFps (BF2_FPS_CAP); below the screen's rate the phone stays cooler
+        int capIndex = 2;
+        final int capNow = Graphics.fpsCap(game);
+        for (int i = 0; i < Graphics.FPS_CAPS.length; i++) if (Graphics.FPS_CAPS[i] == capNow) capIndex = i;
+        choice(root, "Frame rate limit (lower is steadier, cooler and saves battery; 90 and 120 need a screen that fast)",
+                Graphics.FPS_NAMES, capIndex, v -> Graphics.setFpsCap(game, Graphics.FPS_CAPS[v]));
         // touch controls (FpsPad)
         final TouchSettings touch = TouchSettings.load(this);
         TextView touchLabel = new TextView(this);
@@ -402,7 +449,7 @@ public class SetupActivity extends Activity {
             touch.save(this);
             BotSettings.apply(game, values[0], values[1]);
             ModPython.apply(game);
-            int quality = graphics.getCheckedRadioButtonId() - 200;
+            int quality = graphics.getCheckedRadioButtonId() - 200;   // the preset's own index (ids 200 + preset)
             Graphics.set(game, quality >= 0 && quality < Graphics.NAMES.length ? quality : Graphics.DEFAULT);
             int picked = mods.getCheckedRadioButtonId() - 100;
             GameActivity.setMod(game, picked >= 0 && picked < choices.length ? choices[picked][0] : "bf2");
@@ -414,6 +461,17 @@ public class SetupActivity extends Activity {
             startGame();
         });
         root.addView(play);
+        // a crash or a stop for low memory in the last game, under the build line, with the log to attach
+        File log = new File(getExternalFilesDir(null), "openbf2.log");
+        String problem = lastRunProblem(log);
+        if (problem != null) {
+            TextView t = new TextView(this);
+            t.setText("The last game ended with a problem: " + problem + "\nFor a bug report (GitHub issues, \"Bug or "
+                    + "device report\"), attach " + log.getAbsolutePath());
+            t.setTextColor(Color.rgb(255, 170, 120));
+            t.setPadding(0, 8, 0, 8);
+            root.addView(t, 2);
+        }
         Button again = new Button(this);
         again.setText("Import the game files again");
         again.setOnClickListener(v -> {
@@ -503,14 +561,14 @@ public class SetupActivity extends Activity {
 
     private int choiceIds = 1000;
 
-    /** A labelled row of 2-3 options; the sink gets the index of the chosen one. */
+    /** A labelled row of 2-3 options (a column of more); the sink gets the index of the chosen one. */
     private void choice(LinearLayout root, String name, String[] options, int value, final IntSink sink) {
         TextView label = new TextView(this);
         label.setTextColor(Color.WHITE);
         label.setText(name);
         root.addView(label);
         RadioGroup group = new RadioGroup(this);
-        group.setOrientation(RadioGroup.HORIZONTAL);
+        group.setOrientation(options.length > 3 ? RadioGroup.VERTICAL : RadioGroup.HORIZONTAL);
         final int base = choiceIds;
         choiceIds += 10;   // ids of their own: RadioGroup keeps one option checked by id
         for (int i = 0; i < options.length; i++) {

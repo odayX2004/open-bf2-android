@@ -14,6 +14,7 @@
 #include <SDL3/SDL.h>
 #include <GLES3/gl32.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdarg>
 #include <cstdint>
@@ -24,6 +25,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -325,30 +327,52 @@ static void decodeBlock(unsigned f, const unsigned char* b, unsigned char out[16
     for (int i = 0; i < 6; ++i) bits |= std::uint64_t(b[2 + i]) << (8 * i);
     for (int i = 0; i < 16; ++i) out[i][3] = std::uint8_t(a[(bits >> (3 * i)) & 7]);
 }
-static void decodeBlocks(unsigned f, const unsigned char* src, unsigned pitch, unsigned width, unsigned height, std::vector<unsigned char>& rgba)
+// Block rows [firstRow, endRow) into `out`: RGBA8, or RGB5_A1 (GL_UNSIGNED_SHORT_5_5_5_1) when `rgb5a1`.
+static void decodeBlockRows(unsigned f, const unsigned char* src, unsigned pitch, unsigned width, unsigned height, bool rgb5a1,
+                            unsigned char* out, unsigned firstRow, unsigned endRow)
 {
-    rgba.assign(std::size_t(width) * height * 4, 0);
-    const unsigned bw = (width + 3) / 4, bh = (height + 3) / 4, size = formatBytes(f);
+    const unsigned bw = (width + 3) / 4, size = formatBytes(f), texel = rgb5a1 ? 2 : 4;
     unsigned char px[16][4];
-    for (unsigned by = 0; by < bh; ++by)
+    for (unsigned by = firstRow; by < endRow; ++by)
         for (unsigned bx = 0; bx < bw; ++bx) {
             decodeBlock(f, src + std::size_t(by) * pitch + std::size_t(bx) * size, px);
             for (unsigned y = 0; y < 4; ++y)
                 for (unsigned x = 0; x < 4; ++x) {
                     const unsigned X = bx * 4 + x, Y = by * 4 + y;
-                    if (X < width && Y < height) std::memcpy(&rgba[(std::size_t(Y) * width + X) * 4], px[y * 4 + x], 4);
+                    if (X >= width || Y >= height) continue;
+                    unsigned char* o = out + (std::size_t(Y) * width + X) * texel;
+                    const unsigned char* p = px[y * 4 + x];
+                    if (rgb5a1) {
+                        const std::uint16_t v = std::uint16_t(((p[0] >> 3) << 11) | ((p[1] >> 3) << 6) | ((p[2] >> 3) << 1) | (p[3] >> 7));
+                        std::memcpy(o, &v, 2);
+                    } else {
+                        std::memcpy(o, p, 4);
+                    }
                 }
         }
 }
-
-// Decoded RGBA8 texels -> RGB5_A1 (GL_UNSIGNED_SHORT_5_5_5_1), in place.
-static void packRgb5a1(std::vector<unsigned char>& rgba, std::size_t texels)
+// A DXT image -> RGBA8 or RGB5_A1. Textures of 256x256 and more are split by block rows over up to four
+// threads: a phone unpacks every texture of a level while it loads (Mali has no S3TC), and streamed ones
+// mid-game, on one core before. The uploading thread decodes the first part itself and joins the rest.
+static void decodeBlocks(unsigned f, const unsigned char* src, unsigned pitch, unsigned width, unsigned height, bool rgb5a1,
+                         std::vector<unsigned char>& rgba)
 {
-    for (std::size_t i = 0; i < texels; ++i) {
-        const unsigned char* p = &rgba[i * 4];
-        const std::uint16_t v = std::uint16_t(((p[0] >> 3) << 11) | ((p[1] >> 3) << 6) | ((p[2] >> 3) << 1) | (p[3] >> 7));
-        std::memcpy(&rgba[i * 2], &v, 2);
+    rgba.resize(std::size_t(width) * height * (rgb5a1 ? 2 : 4));
+    const unsigned bh = (height + 3) / 4;
+    static const unsigned cores = std::max(1u, std::min(4u, std::thread::hardware_concurrency()));
+    const unsigned threads = std::size_t(width) * height >= 256u * 256u ? std::min(cores, bh) : 1u;
+    if (threads <= 1) {
+        decodeBlockRows(f, src, pitch, width, height, rgb5a1, rgba.data(), 0, bh);
+        return;
     }
+    const unsigned step = (bh + threads - 1) / threads;
+    std::vector<std::thread> helpers;
+    for (unsigned t = 1; t < threads; ++t) {
+        const unsigned first = t * step, end = std::min(bh, first + step);
+        if (first < end) helpers.emplace_back(decodeBlockRows, f, src, pitch, width, height, rgb5a1, rgba.data(), first, end);
+    }
+    decodeBlockRows(f, src, pitch, width, height, rgb5a1, rgba.data(), 0, std::min(bh, step));
+    for (std::thread& helper : helpers) helper.join();
 }
 
 // ------------------------------------------------------------------------------------------ memory
@@ -401,6 +425,7 @@ struct Linked {
     GLint fixup = -1, bgra = -1, alpha = -1, factor = -1, fog = -1;
 };
 using FboKey = std::tuple<GLuint, unsigned, unsigned, GLuint, unsigned, unsigned>;
+using SamplerKey = std::array<std::uint32_t, 10>; // address x3, min/mag/mip filter, anisotropy, min LOD bits, border, mipmapped
 struct Frame {
     SDL_Window* window = nullptr;
     SDL_GLContext context = nullptr;
@@ -411,7 +436,7 @@ struct Frame {
     GLuint unbound[3] = {}; // 2D, cube, 3D
     std::map<FboKey, GLuint> fbos;
     std::map<std::pair<const Program*, const Program*>, Linked> programs;
-    std::map<std::string, GLuint> samplers;
+    std::map<SamplerKey, GLuint> samplers;
     Occlusion* counting = nullptr;
     unsigned long frames = 0;
     // event-query fences (submitFence), oldest first; ids at or below fenceDone have signalled
@@ -574,8 +599,9 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
     if (!context) { glesLog("SDL_GL_CreateContext: %s", SDL_GetError()); return nullptr; }
     SDL_GL_MakeCurrent(window, context);
     SDL_GL_SetSwapInterval(vsync ? 1 : 0);
-    glesLog("%s / %s / %s", reinterpret_cast<const char*>(glGetString(GL_VENDOR)), reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
-            reinterpret_cast<const char*>(glGetString(GL_VERSION)));
+    // the GPU and its driver for bug reports from other phones (GL_VERSION carries the driver's own version)
+    glesLog("gpu: %s (%s), driver %s, swap interval %d", reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
+            reinterpret_cast<const char*>(glGetString(GL_VENDOR)), reinterpret_cast<const char*>(glGetString(GL_VERSION)), vsync ? 1 : 0);
     auto* f = new Frame;
     gFrame = f;
     f->window = window; f->context = context; f->width = width; f->height = height; f->vsync = vsync; f->depthBuffer = depth;
@@ -719,8 +745,7 @@ static void uploadRect(Texture* t, unsigned level, unsigned slice, unsigned x, u
     for (unsigned k = 0; k < d; ++k) {
         const unsigned char* src = bytes + std::size_t(k) * image;
         if (formatBlock(t->format) > 1) {
-            decodeBlocks(t->format, src, pitch, w, h, rows);
-            if (t->gl.type == GL_UNSIGNED_SHORT_5_5_5_1) packRgb5a1(rows, std::size_t(w) * h);
+            decodeBlocks(t->format, src, pitch, w, h, t->gl.type == GL_UNSIGNED_SHORT_5_5_5_1, rows);
         } else {
             rows.resize(std::size_t(w) * h * t->gl.bytes);
             for (unsigned r = 0; r < h; ++r) toGlRow(t->format, t->gl, src + std::size_t(r) * pitch, &rows[std::size_t(r) * w * t->gl.bytes], w);
@@ -1166,9 +1191,12 @@ static void constants(const Program* p, GLint f, GLint i, GLint b, const std::ve
 }
 static GLuint sampler(Frame* f, const SamplerMapping& m, bool mipmapped)
 {
-    char key[192];
-    std::snprintf(key, sizeof(key), "%u,%u,%u,%u,%u,%u,%u,%g,%u,%d", m.address[0], m.address[1], m.address[2], m.minFilter, m.magFilter,
-                  m.mipFilter, m.anisotropy, double(m.minLod), m.border, int(mipmapped));
+    // the sampler's fields as the key (the min LOD by its bits); it was a formatted string, built for every
+    // sampler of every draw (a few percent of a frame's CPU time)
+    std::uint32_t lod;
+    std::memcpy(&lod, &m.minLod, 4);
+    const SamplerKey key{m.address[0], m.address[1], m.address[2], m.minFilter, m.magFilter, m.mipFilter, m.anisotropy, lod, m.border,
+                         std::uint32_t(mipmapped)};
     auto it = f->samplers.find(key);
     if (it != f->samplers.end()) return it->second;
     GLuint s = 0;

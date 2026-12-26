@@ -47,6 +47,46 @@ public class GameActivity extends SDLActivity {
         }
     }
 
+    /**
+     * Asks Android for the screen mode (this screen's size) whose refresh rate suits the frame rate limit: the
+     * slowest rate that shows every frame, a whole multiple of the limit when there is one (60 Hz for 30 and 60,
+     * 90 Hz for 45 and 90), and the fastest rate without a limit. A 120 Hz screen left at 120 costs power for
+     * frames a 60 fps limit never draws, and some phones hold games at 60 Hz unless asked. Returns the log text.
+     */
+    private String pickRefreshRate(int cap) {
+        try {
+            android.view.Display display = getWindowManager().getDefaultDisplay();
+            android.view.Display.Mode now = display.getMode();
+            android.view.Display.Mode best = null;
+            StringBuilder rates = new StringBuilder();
+            for (android.view.Display.Mode m : display.getSupportedModes()) {
+                if (m.getPhysicalWidth() != now.getPhysicalWidth() || m.getPhysicalHeight() != now.getPhysicalHeight()) continue;
+                rates.append(rates.length() > 0 ? "/" : "").append(Math.round(m.getRefreshRate()));
+                if (best == null || betterMode(m.getRefreshRate(), best.getRefreshRate(), cap)) best = m;
+            }
+            String text = "screen " + now.getPhysicalWidth() + "x" + now.getPhysicalHeight() + " at " + Math.round(now.getRefreshRate())
+                    + " Hz (modes " + rates + " Hz), frame limit " + (cap > 0 ? cap + " fps" : "off");
+            if (best == null) return text;
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.preferredDisplayModeId = best.getModeId();
+            getWindow().setAttributes(lp);
+            return text + ", asked for " + Math.round(best.getRefreshRate()) + " Hz";
+        } catch (Throwable t) {
+            return "screen mode not set (" + t + ")";
+        }
+    }
+
+    private static boolean betterMode(float hz, float bestHz, int cap) {
+        if (cap <= 0) return hz > bestHz;
+        boolean fits = hz + 0.5f >= cap, bestFits = bestHz + 0.5f >= cap;
+        if (fits != bestFits) return fits;
+        if (!fits) return hz > bestHz;                      // none is fast enough: the fastest
+        boolean multiple = Math.abs(hz / cap - Math.round(hz / cap)) < 0.03f;
+        boolean bestMultiple = Math.abs(bestHz / cap - Math.round(bestHz / cap)) < 0.03f;
+        if (multiple != bestMultiple) return multiple;
+        return hz < bestHz;
+    }
+
     /** The build, the phone's memory and how the previous run ended: Android ends a game that outgrows
      *  memory without a crash report, the next start can still name it. */
     private void logStart() {
@@ -138,13 +178,13 @@ public class GameActivity extends SDLActivity {
         return "main";
     }
 
-    /** The render size: the screen's aspect at 720 lines (the back buffer is scaled to the screen). */
+    /** The render size: the screen's aspect at 720 lines, 540 on Very low (the back buffer is scaled to the screen). */
     @Override
     protected String[] getArguments() {
         DisplayMetrics m = new DisplayMetrics();
         getWindowManager().getDefaultDisplay().getRealMetrics(m);
         int w = Math.max(m.widthPixels, m.heightPixels), h = Math.min(m.widthPixels, m.heightPixels);
-        int height = Math.min(h, 720);
+        int height = Math.min(h, Graphics.renderLines(Graphics.current(SetupActivity.gameDir(this))));
         int width = Math.round(height * (float) w / h) & ~1;
         String[] screen = {"+fullscreen", "1", "+szx", Integer.toString(width), "+szy", Integer.toString(height)};
         java.util.List<String> restart = takeRestart(this);
@@ -235,7 +275,9 @@ public class GameActivity extends SDLActivity {
             // the launcher's graphics quality: texture size (memory) and the video preset
             int graphics = Graphics.current(SetupActivity.gameDir(this));
             Os.setenv("BF2_SKIP_MIP_LEVELS", Graphics.skipMipLevels(graphics), true);
-            Os.setenv("BF2_VIDEO_SCHEME", Integer.toString(graphics), true);
+            Os.setenv("BF2_VIDEO_SCHEME", Integer.toString(Graphics.scheme(graphics)), true);
+            // the launcher's frame rate limit (the engine's lockFps; 0 = none)
+            Os.setenv("BF2_FPS_CAP", Integer.toString(Graphics.fpsCap(SetupActivity.gameDir(this))), true);
             Graphics.applyToProfiles(new File(files, "state"), graphics);
             Online.applyHosting(SetupActivity.gameDir(this), new File(files, "state"));
         } catch (Exception ignored) {
@@ -244,7 +286,9 @@ public class GameActivity extends SDLActivity {
         if (mBrokenLibraries || mLayout == null) return;
         nativeSetGameDir(SetupActivity.gameDir(this).getAbsolutePath(),
                 new File(getExternalFilesDir(null), "openbf2.log").getAbsolutePath());
+        String screen = pickRefreshRate(Graphics.fpsCap(SetupActivity.gameDir(this)));
         logStart();
+        log("[android] device: " + SetupActivity.deviceSummary() + ", " + screen);
         try {
             // LAN games are found by broadcast; Wi-Fi drivers drop those without this lock
             WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);

@@ -126,11 +126,19 @@ in `out/android/dotandroid`.
   on the PC build all 28 run with bots.
 - Launcher options: the game or mod to play (Battlefield 2, Special Forces and every other mod in the
   game folder's mods/ that has a Mod.desc, such as a 64-player singleplayer pack; mods other than these
-  may use content the port does not run yet, and bots need their maps' AI navigation), number of bots, bot skill, all weapons unlocked,
+  may use content the port does not run yet, and bots need their maps' AI navigation), number of bots (up
+  to 254, past the original game's 64 players; 254 ran on the PC build on Gulf of Oman, 128 against 126; each
+  bot costs CPU, and a game with that many bots has no free player slot for LAN players), bot skill, all weapons unlocked,
   CD keys (see [LAN games](#lan-games)), intro videos (off by default; the ESC button skips videos and
-  closes menus), graphics Low / Medium / High. The phone's GPU has no DXT (S3TC) support, so textures are
-  unpacked when loaded: Medium (the default) loads them at half size, a quarter of the memory, which big
-  maps need on a phone.
+  closes menus), graphics Very low / Low / Medium / High. The phone's GPU has no DXT (S3TC) support, so
+  textures are unpacked when loaded (on up to four CPU cores): Medium (the default) loads them at half size,
+  a quarter of the memory, which big maps need on a phone. Very low, for older phones or ones that get hot,
+  loads them at an eighth, uses the game's lowest settings and a shorter view, and draws 540 lines instead of
+  720.
+- Frame rate limit (launcher): 30, 45, 60 (the default), 90, 120 fps or off. A lower limit is steadier, cooler
+  and saves battery. The game also asks Android for the screen rate that fits the limit (60 Hz for 30 and 60,
+  90 Hz for 45 and 90 where the screen has it, the fastest when off), so 90 and 120 need a screen that fast.
+  Waiting for the next frame no longer keeps a CPU core busy.
 - Weapon spread (launcher): the spread of your own weapons, 25-100 % of the game's (100 = unchanged), in
   games the phone hosts; bots keep theirs, and other servers are not affected. LMGs and sniper rifles
   spread most while a move key is held (the RUN lock too), so stand, crouch or lie down to shoot them.
@@ -233,7 +241,12 @@ in `out/android/dotandroid`.
   - `[heli]`: once a second while flying a helicopter in tilt mode, its lean, the wanted lean, the turn
     rate, the input sent and the climb rate;
   - `[touch]`: for each vehicle seat, the controls it got (seat, control map, weapons, HUD mode);
-  - `[crash]`: the signal and the backtrace of a crash.
+  - `[crash]`: the signal and the backtrace of a crash;
+  - `[android] device:` and `[GLES] gpu:`: the phone's SoC, CPU and screen modes, the frame rate limit, the
+    GPU and its driver version.
+
+  The launcher shows the last game's crash, or Android ending it for memory, with the log's path. Bug and
+  device reports: GitHub issues, "Bug or device report" (the form asks for these lines and the log).
 
 ## LAN games
 
@@ -324,3 +337,7 @@ tools/build_linux_gles.sh
 ```
 
 Both PC build scripts use podman and the engine's own `tools/linux/Containerfile`.
+
+---
+
+Contribution by sami16kazah

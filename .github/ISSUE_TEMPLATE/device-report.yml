@@ -1,0 +1,86 @@
+name: Bug or device report
+description: Something broke, ran slowly or hot, or you tested OpenBF2 on a phone. The log answers most questions.
+labels: ["device report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! The game writes everything we need to
+        `Android/data/io.github.sami16kazah.openbf2/files/openbf2.log`
+        (the run before is `openbf2.prev.log`; a run that crashed or that Android ended keeps
+        `openbf2.crash-<date>-<time>.log`). Copy it with a file manager or over USB and attach it below.
+        It holds no personal data beyond the phone model and the player name you chose.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is this about?
+      options:
+        - It crashed or closed by itself
+        - It froze or stopped responding
+        - Graphics look wrong
+        - Slow, stuttering or the phone gets hot
+        - Touch controls or gamepad
+        - Game data import, maps or mods
+        - Online or LAN
+        - It works on my phone (test report)
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and Android version
+      description: For example "Samsung Galaxy A25, Android 16".
+    validations:
+      required: true
+  - type: input
+    id: device-line
+    attributes:
+      label: The log's device and GPU lines
+      description: >-
+        Paste the lines that start with `[android] device:` and `[GLES] gpu:` (they name the SoC, the screen's
+        refresh rate, the frame rate limit, the GPU and its driver).
+  - type: input
+    id: build
+    attributes:
+      label: App build
+      description: The build shown in the launcher under the title, or the log's "[android] build" line.
+  - type: dropdown
+    id: graphics
+    attributes:
+      label: Graphics setting
+      options:
+        - Very low
+        - Low
+        - Medium
+        - High
+  - type: dropdown
+    id: fps
+    attributes:
+      label: Frame rate limit
+      options:
+        - 30 fps
+        - 45 fps
+        - 60 fps
+        - 90 fps
+        - 120 fps
+        - "Off"
+  - type: input
+    id: game
+    attributes:
+      label: Game or mod, map, mode, size and bots
+      description: For example "Battlefield 2, Gulf of Oman, singleplayer, 32, 31 bots".
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you did before
+      description: The steps to get there, and what you expected instead. Screenshots help for graphics problems.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log file
+      description: Drag `openbf2.log` (and an `openbf2.crash-*.log` if there is one) here.
+    validations:
+      required: true

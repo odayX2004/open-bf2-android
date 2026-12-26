@@ -590,6 +590,41 @@ index 31dc5cbf..b9a018bf 100644
          // Debug primitives are indexed by the old roster. Clear them before reindexing.
          if (AIRenderUtil::m_instance)
          {
+diff --git a/Code/BF2/AI/AIDLL/AI/DrawPrimitives/DPManager.cpp b/Code/BF2/AI/AIDLL/AI/DrawPrimitives/DPManager.cpp
+index 2dc4cdd3..99308553 100644
+--- a/Code/BF2/AI/AIDLL/AI/DrawPrimitives/DPManager.cpp
++++ b/Code/BF2/AI/AIDLL/AI/DrawPrimitives/DPManager.cpp
+@@ -55,9 +55,16 @@ IDPStaticCreator::IDPStaticCreator()
+         classManager->registerSimpleSingleton("IDPStaticCreator", this);
+ }
+ 
++// [CHOSEN, not recovered] Android port crash fix: retail tests AISingletonServer::m_iDPDynamicCreator
++// here, another base of DPManager at another address, so "IDPStaticCreator" was never unregistered and
++// kept pointing at the deleted DPManager after BF2AI::clear. registerSimpleSingleton never replaces a
++// name, so the next game's AI (libaidll reloaded at another address) read the dead object back, and the
++// first static line - AIMineManager::mineAtRest drawing a claymore's or AT mine's polygons - called
++// through a vtable in the unmapped old library (SIGSEGV on the second map). Unregister when the
++// registry still holds this object.
+ IDPStaticCreator::~IDPStaticCreator()
+ {
+-    if (AISingletonServer::m_iDPDynamicCreator == this)
++    if (classManager->getSimpleSingleton("IDPStaticCreator") == static_cast<void*>(this))
+         classManager->unregisterSimpleSingleton("IDPStaticCreator");
+ }
+ 
+@@ -83,9 +90,11 @@ IDPAIObjectCreator::IDPAIObjectCreator()
+         classManager->registerSimpleSingleton("IDPAIObjectCreator", this);
+ }
+ 
++// [CHOSEN, not recovered] the same port fix as ~IDPStaticCreator: retail's test of the dynamic
++// creator's static never matched this base, so the name outlived the object.
+ IDPAIObjectCreator::~IDPAIObjectCreator()
+ {
+-    if (AISingletonServer::m_iDPDynamicCreator == this)
++    if (classManager->getSimpleSingleton("IDPAIObjectCreator") == static_cast<void*>(this))
+         classManager->unregisterSimpleSingleton("IDPAIObjectCreator");
+ }
+ 
 diff --git a/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp b/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
 index 1daf04d8..daff4bbb 100644
 --- a/Code/BF2/AI/AIDLL/AI/Main/AIPathfinding.cpp
@@ -1628,10 +1663,32 @@ index e0a89056..ab4fb70c 100644
  {
      void* frames[64];
 diff --git a/Code/BF2/Game/Main/BF2Engine.cpp b/Code/BF2/Game/Main/BF2Engine.cpp
-index 2dfdc7c5..8c6c0413 100644
+index 2dfdc7c5..f5569b8c 100644
 --- a/Code/BF2/Game/Main/BF2Engine.cpp
 +++ b/Code/BF2/Game/Main/BF2Engine.cpp
-@@ -1785,6 +1785,10 @@ bool BF2Engine::startGame(bool noAutoJoin, bool startFromMenu)   // 2nd bool fro
+@@ -804,6 +804,21 @@ bool BF2Engine::init(const std::string& commandLine)
+     bf2Console     = new BF2Console();                  // operator new(8)    ==  8 bytes
+     if (isDedicated())                                  // BF2.exe 0x40C190: `if (sub_440510()) lockFPS = 60` - the
+         lockFPS = 60;                                   //   dedicated images keep the unconditional store
++#if defined(BF2_LINUX_CLIENT) && !DEDICATED
++    // [CHOSEN, not recovered] Android port: the launcher's frame rate limit (BF2_FPS_CAP, frames a second,
++    // 0 = no limit) in place of the client's default 100. A phone's GPU otherwise draws every frame it can up to
++    // 100 a second (the swap interval is 0), menus included, and a fast phone runs hot.
++    if (const char* cap = std::getenv("BF2_FPS_CAP"))
++    {
++        const int fps = std::atoi(cap);
++        if (fps >= 0 && fps <= 1000)
++            lockFPS = fps;
++        if (lockFPS)
++            std::fprintf(stderr, "[frame] frame rate limit %d fps\n", lockFPS);
++        else
++            std::fprintf(stderr, "[frame] frame rate limit off\n");
++    }
++#endif
+ 
+     // Clients without a debugger clear the ignore-asserts flag. Dedicated images
+     // still query debugger presence even though they do not perform that store.
+@@ -1785,6 +1800,10 @@ bool BF2Engine::startGame(bool noAutoJoin, bool startFromMenu)   // 2nd bool fro
  
          // Join uses a five-second timeout; only result 1 indicates success.
          const int joinResult = gameClient->joinServer(joinAddress, port, password, 5.0f, clPunkBuster);
@@ -1642,7 +1699,25 @@ index 2dfdc7c5..8c6c0413 100644
          if (joinResult == 1)
          {
  #if !DEDICATED
-@@ -2890,8 +2894,14 @@ bool BF2Engine::joinServer(const std::string& address, int /*port - taken and ne
+@@ -2180,6 +2199,17 @@ bool BF2Engine::mainLoop()
+                                                                     //   BF2.exe 0x40CA80 adds the client short-circuit
+     {
+         double target = frameStartWallClock + preferredFrameTime - lastWallDelta;
++#if defined(BF2_LINUX_CLIENT) && !DEDICATED
++        // [CHOSEN, not recovered] Android port: the client's limiter spins on the clock (retail), which keeps
++        // a CPU core at full load for the rest of every short frame: heat and battery on a phone. Sleep until
++        // a millisecond before the target and spin only that last part.
++        while (target - wallNow > 0.0015)
++        {
++            std::this_thread::sleep_for(std::chrono::microseconds(
++                static_cast<long long>((target - wallNow - 0.001) * 1e6)));
++            wallNow = g_system->getWallClockTime();
++        }
++#endif
+         while (target > wallNow)                                    //  (jbe exits)
+             wallNow = g_system->getWallClockTime();                 //  vcall +0x1C
+     }
+@@ -2890,8 +2920,14 @@ bool BF2Engine::joinServer(const std::string& address, int /*port - taken and ne
      {
          IBase* lpm = classManager->getSingleton("LocalProfileManager");
          if (!static_cast<ILocalProfileManager*>(lpm)->getCurrentProfile())
@@ -2469,6 +2544,156 @@ index 88a6e90e..ffdabcb9 100644
                              nullptr, 0, nullptr, 0, nullptr, nullptr, nullptr), MOJOSHADER_freeParseData);
      if (!msl || msl->error_count) { error = msl ? safe(msl->errors[0].error) : "translate failed"; return false; }
      if (!msl->output || msl->output_len <= 0) { error = "Empty MSL"; return false; }
+diff --git a/Code/BF2/Platform/Gfx/Effect/Runtime.cpp b/Code/BF2/Platform/Gfx/Effect/Runtime.cpp
+index 46d09cc0..6599756a 100644
+--- a/Code/BF2/Platform/Gfx/Effect/Runtime.cpp
++++ b/Code/BF2/Platform/Gfx/Effect/Runtime.cpp
+@@ -69,6 +69,18 @@ Type Runtime::viewType(Handle h) const {
+     Type t=v->type; if(h.element!=UINT32_MAX) t.elements=0; return t;
+ }
+ Handle Runtime::getParameterByName(const std::string& name) const {
++    // [CHOSEN, not recovered] Android port: answered from names_ after the first lookup (Runtime.h).
++    {
++        std::lock_guard<std::mutex> g(names_.lock);
++        auto it=names_.handles.find(name);
++        if(it!=names_.handles.end()) return it->second;
++    }
++    const Handle h=findParameterByName(name);
++    std::lock_guard<std::mutex> g(names_.lock);
++    names_.handles.emplace(name,h);
++    return h;
++}
++Handle Runtime::findParameterByName(const std::string& name) const {
+     // name[index] and name[index].member / name.member, as D3DX9_25 resolves them.
+     auto dot=name.find('.'); std::string head=name.substr(0,dot);
+     auto bracket=head.find('['); auto base=head.substr(0,bracket);
+@@ -176,15 +188,28 @@ int Runtime::findNextValidTechnique(int previous,Callbacks& callbacks) const {
+ }
+ // Typed scalar/array/vector/matrix access. D3DX9_25 refuses it on a whole struct or struct
+ // element (only members and Set/GetValue reach struct storage).
++const Runtime::Layout& Runtime::layout(Handle h) const {
++    const std::array<uint32_t,4> key{h.parameter,h.element,h.member,h.memberElement};
++    {
++        std::lock_guard<std::mutex> g(layouts_.lock);
++        auto it=layouts_.layouts.find(key);
++        if(it!=layouts_.layouts.end()) return it->second;
++    }
++    Layout l;l.numeric=numeric(viewType(h));
++    if(l.numeric) l.indices=components(h);
++    std::lock_guard<std::mutex> g(layouts_.lock);
++    return layouts_.layouts.emplace(key,std::move(l)).first->second;   // node-based: the reference stays valid
++}
+ bool Runtime::setNumeric(Handle h,uint32_t type,const void* data,size_t n) {
+-    if(!numeric(viewType(h))) return false;
+-    auto indices=components(h);if(indices.empty() || n>indices.size() || (!data && n)) return false;
++    // [CHOSEN, not recovered] Android port: the layout comes from layouts_ (Runtime.h).
++    const Layout& l=layout(h);if(!l.numeric) return false;
++    const auto& indices=l.indices;if(indices.empty() || n>indices.size() || (!data && n)) return false;
+     auto* p=static_cast<const uint8_t*>(data);auto& dst=values_[h.parameter];
+     for(size_t i=0;i<n;++i) {uint32_t w;std::memcpy(&w,p+i*4,4);dst[indices[i].word]=word(number(w,type),indices[i].type);}return true;
+ }
+ bool Runtime::getNumeric(Handle h,uint32_t type,void* data,size_t n) const {
+-    if(!numeric(viewType(h))) return false;
+-    auto indices=components(h);if(indices.empty() || n>indices.size() || (!data && n)) return false;
++    const Layout& l=layout(h);if(!l.numeric) return false;
++    const auto& indices=l.indices;if(indices.empty() || n>indices.size() || (!data && n)) return false;
+     auto* p=static_cast<uint8_t*>(data);const auto& src=values_[h.parameter];
+     for(size_t i=0;i<n;++i) {auto w=word(number(src[indices[i].word],indices[i].type),type);std::memcpy(p+i*4,&w,4);}return true;
+ }
+@@ -442,10 +467,21 @@ const Shader* Runtime::resolveShader(uint32_t object,uint32_t depth) const {
+     return resolveShader(values_[it->selectorParameter][element],depth+1);
+ }
+ void Runtime::applySampler(const Value& original,uint32_t stage,uint32_t slot,Callbacks& callbacks) const {
+-    Value sampler=evaluate(original);if(sampler.type.type<Sampler || sampler.type.type>14)refuse("Runtime::applySampler","Non-sampler reference");
++    // [CHOSEN, not recovered] Android port: the sampler and its states are copied only when one of them is an
++    // expression (evaluate answers a copy of a constant unchanged). A copy is a deep one - type names, words
++    // and every sampler state - and was made for each sampler of each pass, each time it was applied.
++    Value storage;const Value* evaluated=&original;
++    if(!original.expression.empty()) {storage=evaluate(original);evaluated=&storage;}
++    if(evaluated->type.type<Sampler || evaluated->type.type>14)refuse("Runtime::applySampler","Non-sampler reference");
++    bool expressions=false;
++    for(const auto& s:evaluated->states) if(!s.expression.empty()) {expressions=true;break;}
++    if(expressions) {
++        if(evaluated!=&storage) {storage=*evaluated;evaluated=&storage;}
++        for(auto& s:storage.states) if(!s.expression.empty()) s=evaluate(s);
++    }
++    const Value& sampler=*evaluated;
+     std::shared_ptr<void> ptr;
+     for(size_t i=0;i<sampler.states.size();++i) {
+-        sampler.states[i]=evaluate(sampler.states[i]);
+         if(sampler.stateIds.at(i)==4) {
+             const auto& v=sampler.states[i];Handle h;
+             if(!v.reference.empty())h=getParameterByName(v.reference);
+@@ -460,7 +496,9 @@ bool Runtime::applyPass(uint32_t technique,uint32_t pass,Callbacks& callbacks) c
+     const auto& p=data_.techniques[technique].passes[pass];
+     std::vector<const Shader*> shaders;
+     for(const auto& state:p.states) {
+-        auto v=evaluate(state.value);
++        // [CHOSEN, not recovered] Android port: a constant state is used in place, not copied (see applySampler).
++        Value storage;
++        const Value& v=state.value.expression.empty()?state.value:(storage=evaluate(state.value));
+         if(state.id==146 || state.id==147) {
+             const Shader* shader=nullptr;
+             if(v.type.cls==4 && !v.words.empty())shader=resolveShader(v.words[0]);
+diff --git a/Code/BF2/Platform/Gfx/Effect/Runtime.h b/Code/BF2/Platform/Gfx/Effect/Runtime.h
+index e8ce95c0..9ad044f8 100644
+--- a/Code/BF2/Platform/Gfx/Effect/Runtime.h
++++ b/Code/BF2/Platform/Gfx/Effect/Runtime.h
+@@ -2,7 +2,9 @@
+ #pragma once
+ #include "Cache.h"
+ #include <array>
++#include <mutex>
+ #include <stdexcept>
++#include <unordered_map>
+ 
+ namespace bf2fx {
+ // A parameter, one of its elements, or one member of a struct parameter/element (D3DX9_25
+@@ -83,12 +85,43 @@ public:
+     // Packs MojoShader's dense MSL buffer(0) float4/int4/bool arrays, in reflection order.
+     Bytes packConstants(const Shader&,const Registers&) const;
+ private:
++    // [CHOSEN, not recovered] Android port: getParameterByName's answers by name. A pass looks up every
++    // shader binding and sampler by name each time it is applied (substrings and a scan of all parameters),
++    // a large share of a phone's frame. Parameters never change after construction, so an answer, found
++    // or not, holds for the runtime's life. A copy starts empty; effects are also built on worker threads.
++    struct NameCache {
++        std::mutex lock;
++        std::unordered_map<std::string,Handle> handles;
++        NameCache() = default;
++        NameCache(const NameCache&) {}
++        NameCache& operator=(const NameCache&) { std::lock_guard<std::mutex> g(lock); handles.clear(); return *this; }
++    };
++    mutable NameCache names_;
++    Handle findParameterByName(const std::string& name) const;
++    // [CHOSEN, not recovered] Android port: a handle's numeric layout (whether it is numeric, and its
++    // components) for setNumeric/getNumeric, which rebuilt both - a Type copy and a vector - for every
++    // matrix and vector the engine sets per draw. Types never change after construction.
++    struct Component { size_t word; uint32_t type; };
++    struct Layout { bool numeric = false; std::vector<Component> indices; };
++    struct HandleHash {
++        size_t operator()(const std::array<uint32_t,4>& k) const {
++            size_t h=0;for(uint32_t v:k)h=h*1000003u^v;return h;
++        }
++    };
++    struct LayoutCache {
++        std::mutex lock;
++        std::unordered_map<std::array<uint32_t,4>,Layout,HandleHash> layouts;
++        LayoutCache() = default;
++        LayoutCache(const LayoutCache&) {}
++        LayoutCache& operator=(const LayoutCache&) { std::lock_guard<std::mutex> g(lock); layouts.clear(); return *this; }
++    };
++    mutable LayoutCache layouts_;
++    const Layout& layout(Handle) const;
+     bool valid_ = true;
+     Description data_;
+     std::vector<Words> values_;
+     std::vector<std::vector<std::shared_ptr<void>>> textures_;
+     const Value* value(Handle) const;
+-    struct Component { size_t word; uint32_t type; };
+     std::vector<Component> components(Handle) const;
+     Type viewType(Handle) const;
+     bool setNumeric(Handle,uint32_t,const void*,size_t);
 diff --git a/Code/BF2/Platform/Gfx/Metal/D3DXLine.cpp b/Code/BF2/Platform/Gfx/Metal/D3DXLine.cpp
 index e42386f1..5ae87243 100644
 --- a/Code/BF2/Platform/Gfx/Metal/D3DXLine.cpp
