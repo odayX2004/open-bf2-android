@@ -101,7 +101,9 @@ final class BotSettings {
     static int[] current(File game, int bots, int skill) {
         int[] v = {bots, skill};
         try {
-            for (String line : read(new File(game, "mods/bf2/Settings/ServerSettings.con")).split("\n")) {
+            File server = new File(game, "mods/bf2/Settings/ServerSettings.con");
+            if (!server.isFile()) server = new File(game, PrImport.FOLDER + "/Settings/ServerSettings.con");   // Project Reality alone
+            for (String line : read(server).split("\n")) {
                 String[] f = line.trim().split("\\s+");
                 if (f.length < 2) continue;
                 if (f[0].equalsIgnoreCase("sv.coopBotCount")) v[0] = Integer.parseInt(f[1]);

@@ -63,6 +63,13 @@ done
       --vkd3d-source /w/out/deps/vkd3d-2.1 \
       --mojo-source /w/out/deps/mojoshader-ad5dff84830c2863c841f4b1f4e3df78c705b383 \
       --mojo-patch /w/patches/mojoshader-glsl-sm14.patch \
+      --mojo-patch /w/patches/mojoshader-texld-modifiers.patch \
       --output /w/out/android/nativefx --jobs $J
   fi
+  # an output folder from before the newest MojoShader patch: patch and rebuild that library in place
+  N=/w/out/android/nativefx
+  if patch -p1 -d $N/mojo-src --forward --dry-run < patches/mojoshader-texld-modifiers.patch > /dev/null 2>&1; then
+    patch -p1 -d $N/mojo-src --forward < patches/mojoshader-texld-modifiers.patch
+  fi
+  step MojoShader; cmake --build $N/mojo -j $J > $B/mojo.log || { tail -20 $B/mojo.log; exit 1; }
   ls $P/lib'

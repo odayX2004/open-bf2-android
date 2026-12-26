@@ -2,7 +2,7 @@
 # Downloads the pinned third-party sources into deps/ and checks their SHA-256. Nothing here is game data.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p deps
+mkdir -p deps/python27
 fetch() { # file url sha256
     if [ ! -f "deps/$1" ]; then curl -sSLf -o "deps/$1.part" "$2" && mv "deps/$1.part" "deps/$1"; fi
     echo "$3  deps/$1" | sha256sum -c --quiet - || { echo "checksum mismatch: deps/$1" >&2; exit 1; }
@@ -26,4 +26,8 @@ fetch libpng-1.6.47.tar.gz https://github.com/pnggroup/libpng/archive/refs/tags/
     631a4c58ea6c10c81f160c4b21fa8495b715d251698ebc2552077e8450f30454
 fetch openssl-3.5.4.tar.gz https://github.com/openssl/openssl/releases/download/openssl-3.5.4/openssl-3.5.4.tar.gz \
     967311f84955316969bdb1d8d4b983718ef42338639c621ec4c34fddef355e99
+# Project Reality's scripts are compiled for Python 2.7 (project-reality/python27)
+fetch python27/Python-2.7.18.tar.xz https://www.python.org/ftp/python/2.7.18/Python-2.7.18.tar.xz \
+    b62c0e7937551d0cc02b8fd5cb0f544f9405bafc9a54d3808ed4594812edef43
+[ -d deps/python27/Python-2.7.18 ] || tar -xJf deps/python27/Python-2.7.18.tar.xz -C deps/python27
 echo "deps/ verified"

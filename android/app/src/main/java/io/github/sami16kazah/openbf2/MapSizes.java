@@ -73,6 +73,8 @@ final class MapSizes {
         List<File> out = new ArrayList<>();
         File[] mods = new File(game, "mods").listFiles();
         if (mods != null) for (File mod : mods) {
+            // Project Reality's maps come with their own bot layers for each player size
+            if (mod.getName().equalsIgnoreCase(PrImport.MOD_NAME)) continue;
             // "Levels" in DICE's mods, "levels" in some others
             File[] kids = mod.listFiles();
             File dir = null;
