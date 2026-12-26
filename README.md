@@ -2,40 +2,51 @@
 
 An Android port of [OpenBF2](https://github.com/kr4uzi/OpenBF2) (the open-source Battlefield 2 engine),
 aimed at phones whose GPUs have only Vulkan 1.1 and no BC texture compression, such as the Galaxy A25
-(Mali-G68). The port renders through OpenGL ES 3.
+(Mali-G68). The port renders through OpenGL ES 3. It also plays the standalone mod Project Reality: BF2 1.9.
+
+## Download
+
+**[Download OpenBF2.apk](https://github.com/sami16kazah/open-bf2-android/releases/latest/download/OpenBF2.apk)**
+(about 29 MB; [all releases and their notes](https://github.com/sami16kazah/open-bf2-android/releases))
+
+The app holds **no game files**: you need your own Battlefield 2 (version 1.50) or Project Reality: BF2 1.9.
+It runs on Android 9 or newer with a 64-bit (arm64) processor.
+
+1. Copy your game folder from a PC to the phone.
+2. Open the APK on the phone, allow installing from that source, and start OpenBF2.
+3. Choose the game folder. **Move** needs the game's space only once, **Copy** needs it twice.
+4. Pick the graphics (Very low for older phones), the frame rate limit and the number of bots, and tap Play.
+
+More: [Installing](#installing), [Project Reality](#project-reality), [Performance and heat](#performance-and-heat),
+[Reporting a bug](#reporting-a-bug).
 
 ## Status
 
-The APK builds with `tools/build_apk.sh` and runs on a Galaxy A25 (Android 16, Mali-G68): menus,
-singleplayer and co-op with bots at 16, 32 and 64 players on the Battlefield 2 and Special Forces maps,
-and touch, gamepad, mouse and keyboard controls. Big maps play without crashing, including the whole-map
-64-player layers of community packs. Tested on phones:
+The app runs on a Galaxy A25 (Mali-G68): menus, singleplayer and co-op with bots at 16, 32 and 64 players on
+the Battlefield 2 and Special Forces maps, and touch, gamepad, mouse and keyboard controls. Big maps play
+without crashing, including the whole-map 64-player layers of community packs. Tested on phones:
 
 - LAN between two phones, and between a phone and a PC both ways (see [LAN games](#lan-games)).
 - Internet play through OpenSpy: logging in, the server list, and joining public servers once the
   original map files are added (see [Online play](#online-play-openspy-bf2hub)).
 - Other mods added with the launcher's Add mods (Desert Conflict Xtended, Alpha Project).
 
-New in the latest build (2026-12-26; tested on the PC build, not on a phone yet):
+New in [v2026.12.26](https://github.com/sami16kazah/open-bf2-android/releases/tag/v2026.12.26). This build is tested
+on the PC version of the port; reports from phones are welcome:
 
-- **Project Reality: BF2 1.9**, first version: unpacked from its own installer in the launcher, played in
-  servers you create from the maps on the phone (co-op with bots and the mod's other modes) or join on the same
-  Wi-Fi; it needs no Battlefield 2. On a phone (Galaxy A25) it has started, loaded a map and spawned; the rest is
-  tested on the PC build only so far (see [Project Reality](#project-reality)).
-- Smoother: another third less CPU time per frame, and the stalls when you spawn, die or respawn (all the grass around
-  you was built in one frame) and every few seconds in Project Reality (its scripts' object searches) are gone. The log
-  has a line every 10 seconds with the frame rate and where the time goes (see
+- **Project Reality: BF2 1.9**, first version, without needing Battlefield 2. Create a server from the maps on the
+  phone (co-op has bots) or join one on the same Wi-Fi. Every kit can spawn: for the ones that need a squad, a server
+  you host makes the squad for you. An earlier build started, loaded a map and spawned on a Galaxy A25 (see
+  [Project Reality](#project-reality)).
+- Smoother: much less processor work for every frame, and no more freeze when you spawn, die or respawn (see
   [Performance and heat](#performance-and-heat)).
-- Placing a claymore or AT mine on the second map after a disconnect no longer closes the game.
-- About 38 % less CPU time per frame on the game's main thread (shader and texture state is no longer
-  copied and looked up by name for every draw), and textures are unpacked on up to four CPU cores.
-- A frame rate limit in the launcher (30 / 45 / 60 / 90 / 120 fps or off; 60 by default), and waiting for
-  the next frame no longer keeps a CPU core busy: cooler and longer battery (see
-  [Performance and heat](#performance-and-heat)).
-- A Very low graphics preset for older phones or phones that get hot.
+- The Battlefield 2 files can be moved into the app, so they need their space only once.
+- A frame rate limit (30 / 45 / 60 / 90 / 120 fps or off; 60 by default), which keeps the phone cooler.
+- A Very low graphics preset for older phones or phones that get hot, and textures that load on up to four CPU cores.
 - Up to 254 bots (the original game stops at 64 players).
-- The log names the phone's chip, screen, GPU and driver, the launcher shows the last game's crash, and
-  GitHub has a bug and device report form (see [Reporting a bug](#reporting-a-bug)).
+- Placing a claymore or AT mine on the second map after a disconnect no longer closes the game.
+- The log names the phone's chip, screen, GPU and driver and says every 10 seconds where the time of a frame goes;
+  the launcher shows the last game's crash (see [Reporting a bug](#reporting-a-bug)).
 
 Progress and the reasons behind each fix are in [docs/gles-backend.md](docs/gles-backend.md).
 
@@ -58,50 +69,16 @@ Known problems:
 - Jets' second seat (the weapons officer of the F-15E, Su-34 and Su-30MKK): it now always has FIRE and
   CAMERA (the right button, which turns the laser camera on); the log names the controls each seat got
   (`[touch]`). A lighting or texture fault inside the jet cockpit is reported and not looked at yet.
-- Project Reality: servers the phone hosts and servers on the same Wi-Fi; no online play, and not its own main menu (see
-  [docs/project-reality.md](docs/project-reality.md)).
+- Project Reality: only servers the phone hosts and servers on the same Wi-Fi; no online play, voice chat or main menu
+  of its own (see [docs/project-reality.md](docs/project-reality.md)).
+- Very low graphics: some ground in deep shade is almost black (seen in Project Reality's Operation Barracuda).
 - Some phones get hot (reported on a Poco F6, above 40 °C). The frame rate limit and Very low help; see
   [Performance and heat](#performance-and-heat). More than 64 bots has run on the PC build only.
 
-## What is here
-
-- `engine/`: OpenBF2 as a git submodule, kept unmodified. The port's engine changes are a patch.
-- `patches/0001-gles-native-device.patch`: the engine changes. They build OpenBF2's native Direct3D 9
-  device (from the macOS client) on Linux and Android with an OpenGL ES 3 backend, and add the port's
-  fixes (bots that move and do not crash on 32/64-player maps, all weapons unlocked, mines after a map
-  change), its speed-ups (the shader effect runtime, the frame rate limit) and its log lines.
-- `gles/`: the OpenGL ES 3 bridge (`GlesBridge.cpp`) and the GLSL shader fix-ups (`GlslPatch.inc`).
-- `project-reality/`: what the engine needs for Project Reality (Python 2.7 and the functions its scripts call).
-- `android/`: the app. The launcher (`SetupActivity.java`) imports the game data, adds maps and mods, and
-  holds the bot, graphics, touch and online settings. `MapSizes.java` makes the bot layers for every map
-  size, `Graphics.java` holds the graphics presets and the frame rate limit, `ModImport.java` adds mods,
-  `Online.java` and `OnlineMaps.java` set up internet play, `PrImport.java`, `PrFolder.java` and
-  `PrMatch.java` add Project Reality and start its matches, `LanGames.java` finds its matches on the Wi-Fi, `GameFolder.java` adds Battlefield 2, `SourceFolder.java` moves or copies a picked folder, and `FpsPad.java` is the touch and gamepad
-  controls. `jni/` holds the native glue and `compat/` small build shims.
-- `.github/ISSUE_TEMPLATE/device-report.yml`: the bug and device report form.
-- `tools/`:
-  - `build_apk.sh`: the APK.
-  - `build_android_deps.sh`: the third-party libraries for Android.
-  - `android/Containerfile`: the build image (Android SDK and NDK r27).
-  - `fetch_deps.sh`: downloads the pinned third-party sources and checks their SHA-256.
-  - `build_linux_gles.sh` and `build_linux_baseline.sh`: PC builds for testing (OpenGL ES, and the
-    DXVK reference); `build_linux_pr.sh` is the one for Project Reality.
-  - `map_sizes.py` and `bot_settings.py`: the app's bot layers and bot settings for a PC copy of the
-    game.
-  - `retail_levels.py`: the original map files for internet servers (see
-    [Online play](#online-play-openspy-bf2hub)).
-- `docs/gles-backend.md`: design, status, and the reasons behind each fix.
-- `docs/project-reality.md`: Project Reality: how to add and play it, what is missing, how it is built.
-
-The iPhone port of the same engine and app is a separate repository:
-[open-bf2-ios](https://github.com/sami16kazah/open-bf2-ios).
-
 ## Installing
 
-1. Download `OpenBF2.apk` from the [releases page](https://github.com/sami16kazah/open-bf2-android/releases/latest)
-   on the phone, open it and allow installing from that source. Or build it yourself (see
-   [Building the APK](#building-the-apk)) and run `adb install -r out/android/OpenBF2.apk`. The phone needs
-   Android 9 or newer and a 64-bit (arm64) processor. The APK holds no game files.
+1. [Download the APK](#download) on the phone, open it and allow installing from that source. Or build it yourself
+   (see [Building the APK](#building-the-apk)) and run `adb install -r out/android/OpenBF2.apk`.
 2. Start OpenBF2. The launcher asks for your own Battlefield 2 1.50 installation:
    - copy its folder (the one holding `mods` and `python`) to the phone and choose it. About 4 GB go into the
      app; the Windows `.exe`/`.dll` files are skipped. **Move** deletes each file from your folder once it is
@@ -110,9 +87,9 @@ The iPhone port of the same engine and app is a separate repository:
      `Android/data/io.github.sami16kazah.openbf2/files/game`.
 3. After the import the launcher makes the bot layers for every map and shows its progress.
 
-A newer APK installs over the older one when it is signed with the same key. The build keeps its key
-in `out/android/dotandroid`. An APK you built yourself and one from the releases page have different keys, and
-uninstalling the app deletes the game files in it.
+To update, install the newer APK over the older one. **Do not uninstall first: that deletes the game files in the
+app.** An APK from the releases page does not install over one you built yourself (and the other way round), because
+they are signed with different keys; a build keeps its key in `out/android/dotandroid`.
 
 ## Project Reality
 
@@ -129,9 +106,8 @@ for you when you pick one; in somebody else's, join or create one on the SQUAD t
 use Very low graphics and 15 to 30 bots.
 
 The mod's own main menu, its online servers and its voice chat work only with its Windows launcher and are not
-available. It needs a faster phone and more memory than
-Battlefield 2, and the first start of each map takes long. Press Back twice to leave a match. Details:
-[docs/project-reality.md](docs/project-reality.md).
+available. It needs a faster phone and more memory than Battlefield 2, and the first start of each map takes long.
+Press Back twice to leave a match. Details: [docs/project-reality.md](docs/project-reality.md).
 
 ## In the app
 
@@ -294,7 +270,9 @@ Battlefield 2, and the first start of each map takes long. Press Back twice to l
   - `[touch]`: for each vehicle seat, the controls it got (seat, control map, weapons, HUD mode);
   - `[crash]`: the signal and the backtrace of a crash;
   - `[android] device:` and `[GLES] gpu:`: the phone's SoC, CPU and screen modes, the frame rate limit, the
-    GPU and its driver version.
+    GPU and its driver version;
+  - `[GLES] [perf]`: every 10 seconds, the frame rate and where a frame's time goes (see
+    [Performance and heat](#performance-and-heat)).
 
   The launcher shows the last game's crash, or Android ending it for memory, with the log's path. Bug and
   device reports: see [Reporting a bug](#reporting-a-bug).
@@ -309,9 +287,9 @@ Battlefield 2, and the first start of each map takes long. Press Back twice to l
   drawn lines); Medium is the default; High needs a lot of memory on big maps.
 - Bots: each bot costs CPU time (their decisions and route finding). 15-30 bots suit most phones; up to 254
   are possible.
-- The game's main thread spends about 38 % less CPU time per frame than in earlier builds (PC measurement),
-  and waiting for the next frame no longer keeps a CPU core busy. The newest build takes off another third (10.4 to
-  6.7 ms per frame in a Project Reality match with 48 bots, PC build, highest settings).
+- Processor work per frame, measured on the PC build: 38 % less in one round of changes, then 10.4 to 6.7 ms in a
+  Project Reality match with 48 bots at the highest settings. Waiting for the next frame no longer keeps a CPU
+  core busy.
 - The log's `[GLES] [perf]` line, every 10 seconds: frames a second, the longest frame, the processor time of a frame
   (`cpu`) and what was drawn. `cpu` near the frame time means the processor is the limit (fewer bots help); well below
   it, the graphics chip is (Very low helps).
@@ -344,9 +322,8 @@ are welcome too.
 ## Online play (OpenSpy, BF2Hub)
 
 GameSpy, which ran BF2's internet play, is gone; community services run the same protocol for free. The
-launcher's "Online play" chooses one: OpenSpy (the default), BF2Hub, your own PRMasterServer (below), or Off (LAN only).
-The engine then looks
-every GameSpy name up under the service's own domain (gpcm.gamespy.com as gpcm.openspy.net, and so on; the
+launcher's "Online play" chooses one: OpenSpy (the default), BF2Hub, your own PRMasterServer (below), or Off
+(LAN only). The engine then looks every GameSpy name up under the service's own domain (gpcm.gamespy.com as gpcm.openspy.net, and so on; the
 engine's provider file, +onlineProviderConfig). LAN games work with every choice.
 
 - Account: Multiplayer asks for an account of the chosen service. Create one in the game's login box (or on
@@ -392,8 +369,42 @@ engine's provider file, +onlineProviderConfig). LAN games work with every choice
 
 ## Game data
 
-This repository contains no game files. You need your own Battlefield 2 installation (version 1.50).
-The port reads the game data from your device.
+This repository and its releases contain no game files. You need your own Battlefield 2 installation (version 1.50) or
+your own copy of Project Reality: BF2 1.9. The port reads the game data from your device.
+
+## What is here
+
+- `engine/`: OpenBF2 as a git submodule, kept unmodified. The port's engine changes are a patch.
+- `patches/0001-gles-native-device.patch`: the engine changes. They build OpenBF2's native Direct3D 9
+  device (from the macOS client) on Linux and Android with an OpenGL ES 3 backend, and add the port's
+  fixes (bots that move and do not crash on 32/64-player maps, all weapons unlocked, mines after a map
+  change), its speed-ups (the shader effect runtime, uploads, the frame rate limit) and its log lines.
+- `gles/`: the OpenGL ES 3 bridge (`GlesBridge.cpp`) and the GLSL shader fix-ups (`GlslPatch.inc`).
+- `project-reality/`: what the engine needs for Project Reality (Python 2.7 and the functions its scripts call).
+- `android/`: the app. The launcher (`SetupActivity.java`) imports the game data, adds maps and mods, and
+  holds the bot, graphics, touch and online settings. `MapSizes.java` makes the bot layers for every map
+  size, `Graphics.java` holds the graphics presets and the frame rate limit, `GameFolder.java` adds
+  Battlefield 2, `SourceFolder.java` moves or copies a picked folder, `ModImport.java` adds mods,
+  `Online.java` and `OnlineMaps.java` set up internet play, `PrImport.java`, `PrFolder.java` and
+  `PrMatch.java` add Project Reality and start its matches, `LanGames.java` finds its matches on the
+  Wi-Fi, and `FpsPad.java` is the touch and gamepad controls. `jni/` holds the native glue and `compat/` small build shims.
+- `.github/ISSUE_TEMPLATE/device-report.yml`: the bug and device report form.
+- `tools/`:
+  - `build_apk.sh`: the APK.
+  - `build_android_deps.sh`: the third-party libraries for Android.
+  - `android/Containerfile`: the build image (Android SDK and NDK r27).
+  - `fetch_deps.sh`: downloads the pinned third-party sources and checks their SHA-256.
+  - `build_linux_gles.sh` and `build_linux_baseline.sh`: PC builds for testing (OpenGL ES, and the
+    DXVK reference); `build_linux_pr.sh` is the one for Project Reality.
+  - `map_sizes.py` and `bot_settings.py`: the app's bot layers and bot settings for a PC copy of the
+    game.
+  - `retail_levels.py`: the original map files for internet servers (see
+    [Online play](#online-play-openspy-bf2hub)).
+- `docs/gles-backend.md`: design, status, and the reasons behind each fix.
+- `docs/project-reality.md`: Project Reality: how to add and play it, what is missing, how it is built.
+
+The iPhone port of the same engine and app is a separate repository:
+[open-bf2-ios](https://github.com/sami16kazah/open-bf2-ios).
 
 ## Building the APK
 
@@ -403,7 +414,8 @@ git -C engine apply ../patches/0001-gles-native-device.patch
 tools/build_apk.sh            # out/android/OpenBF2.apk
 ```
 
-The build runs in podman (or docker). The first run builds the `bf2-android-build` image, which
+The build runs in podman (or docker) and makes the engine twice: for Battlefield 2 and its mods, and for Project
+Reality. The first run downloads the pinned sources (`tools/fetch_deps.sh`), builds the `bf2-android-build` image, which
 downloads the Android SDK and NDK and accepts the Android SDK license, and then the third-party
 libraries. `tools/build_apk.sh native` builds only the native libraries. The unstripped libraries in
 `out/android/symbols` turn a `[crash]` backtrace from the log into source lines (`llvm-symbolizer` from
@@ -417,10 +429,17 @@ The engine submodule stays at upstream's commit. After changing engine code, sav
 ```bash
 git submodule update --init
 git -C engine apply ../patches/0001-gles-native-device.patch
-tools/build_linux_gles.sh
+tools/build_linux_gles.sh     # Battlefield 2 and its mods
+tools/build_linux_pr.sh       # Project Reality
 ```
 
-Both PC build scripts use podman and the engine's own `tools/linux/Containerfile`.
+The PC build scripts use podman and the engine's own `tools/linux/Containerfile`.
+
+## Licences
+
+[OpenBF2](https://github.com/kr4uzi/OpenBF2) is licensed under the GPL-3.0 (`engine/LICENSE`). The app also contains SDL 3,
+OpenAL Soft and Python under their own licences. Battlefield 2 is a trademark of Electronic Arts, and Project
+Reality belongs to its team; this project is not connected with either.
 
 ---
 
