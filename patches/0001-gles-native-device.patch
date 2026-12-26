@@ -6319,7 +6319,7 @@ index 216c215098fe084a59e6cf981eed9c91116e441a..92c37ff1a3d4625ad5bb9bd5025b46de
  static bool patchMsl(const std::string& source,bool vertex,std::string& out,std::string& error,
                       const FragmentVariant* variant=nullptr,bool clampColors=false) {
      std::string msl=source;
-@@ -200,17 +202,27 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
+@@ -200,17 +202,26 @@ static bool patchMsl(const std::string& source,bool vertex,std::string& out,std:
      }
      return true;
  }
@@ -6339,7 +6339,6 @@ index 216c215098fe084a59e6cf981eed9c91116e441a..92c37ff1a3d4625ad5bb9bd5025b46de
 +    FragmentVariant lastVariant; bf2metal::Program* lastProgram=nullptr; // the last draw's, found without building its key
 +    signed char writesFog=-1; // a vertex shader: whether it has a fog output, once a draw has asked
      const bool vertex;
-+    bool writesFog=false;
      ShaderObject(IDirect3DDevice9* d,bf2metal::Frame* f,bool v,std::shared_ptr<const bf2fx::Shader> r)
 -        : Life(d,f,v?"IDirect3DVertexShader9":"IDirect3DPixelShader9"),record(std::move(r)),vertex(v) {}
 +        : Life(d,f,v?"IDirect3DVertexShader9":"IDirect3DPixelShader9"),record(std::move(r)),vertex(v) {
@@ -6348,7 +6347,7 @@ index 216c215098fe084a59e6cf981eed9c91116e441a..92c37ff1a3d4625ad5bb9bd5025b46de
      ~ShaderObject() override {
          if(program) bf2metal::destroyProgram(program);
          for(auto& v:variants) bf2metal::destroyProgram(v.second);
-@@ -233,6 +245,13 @@ public:
+@@ -233,6 +244,13 @@ public:
  };
  using VertexShaderObject=ShaderObject<IDirect3DVertexShader9>;
  using PixelShaderObject=ShaderObject<IDirect3DPixelShader9>;
