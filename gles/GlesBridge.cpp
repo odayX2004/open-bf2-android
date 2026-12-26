@@ -15,6 +15,7 @@
 #include <GLES3/gl32.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cerrno>
 #include <cstdarg>
@@ -33,6 +34,11 @@
 #include <sys/stat.h>
 
 namespace bf2metal {
+
+static std::atomic<bool> g_appPaused{false};
+static std::atomic<bool> g_perfReset{false};
+static std::atomic<int> g_perfFpsX10{0};
+static std::atomic<int> g_perfFrameMsX10{0};
 
 [[noreturn]] void frontier(const char* method)
 {
@@ -965,8 +971,20 @@ static void perfNote(double swapMs)
 {
     static double windowStart = 0, last = 0, cpuStart = 0, swap = 0, worst = 0;
     static unsigned frames = 0, slow = 0;
+    if (g_perfReset.exchange(false, std::memory_order_relaxed)) {
+        windowStart = last = cpuStart = swap = worst = 0;
+        frames = slow = 0;
+        gStats = DrawStats{};
+    }
     const double now = clockMs(CLOCK_MONOTONIC);
-    if (last > 0) { const double ms = now - last; worst = std::max(worst, ms); if (ms > 50) ++slow; ++frames; swap += swapMs; }
+    if (last > 0) {
+        const double msNow = now - last;
+        if (msNow > 0 && msNow < 5000) {
+            g_perfFrameMsX10.store(int(msNow * 10 + 0.5), std::memory_order_relaxed);
+            g_perfFpsX10.store(int(10000 / msNow + 0.5), std::memory_order_relaxed);
+        }
+        worst = std::max(worst, msNow); if (msNow > 50) ++slow; ++frames; swap += swapMs;
+    }
     else { windowStart = now; cpuStart = clockMs(CLOCK_THREAD_CPUTIME_ID); gStats = DrawStats{}; }
     last = now;
     if (now - windowStart < 10000 || !frames) return;
@@ -981,6 +999,7 @@ static void perfNote(double swapMs)
 PresentResult present(Frame* f, void* window, bool)
 {
     auto* target = window ? static_cast<SDL_Window*>(window) : f->window;
+    if (g_appPaused.load(std::memory_order_relaxed)) return PresentResult::ok;
     stopCounting(f);
     int w = 0, h = 0;
     SDL_GetWindowSizeInPixels(target, &w, &h);
@@ -1910,3 +1929,15 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
 }
 
 } // namespace bf2metal
+
+extern "C" void bf2GlesGetPerfStats(int* fpsX10, int* frameMsX10)
+{
+    if (fpsX10) *fpsX10 = bf2metal::g_perfFpsX10.load(std::memory_order_relaxed);
+    if (frameMsX10) *frameMsX10 = bf2metal::g_perfFrameMsX10.load(std::memory_order_relaxed);
+}
+
+extern "C" void bf2GlesSetAppPaused(bool paused)
+{
+    bf2metal::g_appPaused.store(paused, std::memory_order_relaxed);
+    bf2metal::g_perfReset.store(true, std::memory_order_relaxed);
+}
