@@ -14,6 +14,8 @@
 #include <SDL3/SDL.h>
 #include <GLES3/gl32.h>
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <cerrno>
 #include <cstdarg>
@@ -21,23 +23,22 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <atomic>
+#include <ctime>
 #include <deque>
 #include <map>
 #include <set>
 #include <string>
-#include <sys/stat.h>
+#include <thread>
 #include <tuple>
-#include <unordered_map>
-#include <time.h>
 #include <vector>
+#include <sys/stat.h>
 
 namespace bf2metal {
 
-std::atomic<bool> g_appPaused{false};
+static std::atomic<bool> g_appPaused{false};
+static std::atomic<bool> g_perfReset{false};
 static std::atomic<int> g_perfFpsX10{0};
 static std::atomic<int> g_perfFrameMsX10{0};
-static std::atomic<bool> g_perfReset{false};
 
 [[noreturn]] void frontier(const char* method)
 {
@@ -335,37 +336,52 @@ static void decodeBlock(unsigned f, const unsigned char* b, unsigned char out[16
     for (int i = 0; i < 6; ++i) bits |= std::uint64_t(b[2 + i]) << (8 * i);
     for (int i = 0; i < 16; ++i) out[i][3] = std::uint8_t(a[(bits >> (3 * i)) & 7]);
 }
-static void decodeBlocks(unsigned f, const unsigned char* src, unsigned pitch, unsigned width, unsigned height, std::vector<unsigned char>& rgba)
+// Block rows [firstRow, endRow) into `out`: RGBA8, or RGB5_A1 (GL_UNSIGNED_SHORT_5_5_5_1) when `rgb5a1`.
+static void decodeBlockRows(unsigned f, const unsigned char* src, unsigned pitch, unsigned width, unsigned height, bool rgb5a1,
+                            unsigned char* out, unsigned firstRow, unsigned endRow)
 {
-    rgba.assign(std::size_t(width) * height * 4, 0);
-    const unsigned bw = (width + 3) / 4, bh = (height + 3) / 4, size = formatBytes(f);
+    const unsigned bw = (width + 3) / 4, size = formatBytes(f), texel = rgb5a1 ? 2 : 4;
     unsigned char px[16][4];
-    auto* pixels = reinterpret_cast<std::uint32_t*>(rgba.data());
-    for (unsigned by = 0; by < bh; ++by)
+    for (unsigned by = firstRow; by < endRow; ++by)
         for (unsigned bx = 0; bx < bw; ++bx) {
             decodeBlock(f, src + std::size_t(by) * pitch + std::size_t(bx) * size, px);
             for (unsigned y = 0; y < 4; ++y)
                 for (unsigned x = 0; x < 4; ++x) {
                     const unsigned X = bx * 4 + x, Y = by * 4 + y;
-                    if (X < width && Y < height) {
-                        const unsigned char* source = px[y * 4 + x];
-                        std::uint32_t pixel = 0;
-                        auto* channels = reinterpret_cast<unsigned char*>(&pixel);
-                        channels[0] = source[0]; channels[1] = source[1]; channels[2] = source[2]; channels[3] = source[3];
-                        pixels[std::size_t(Y) * width + X] = pixel;
+                    if (X >= width || Y >= height) continue;
+                    unsigned char* o = out + (std::size_t(Y) * width + X) * texel;
+                    const unsigned char* p = px[y * 4 + x];
+                    if (rgb5a1) {
+                        const std::uint16_t v = std::uint16_t(((p[0] >> 3) << 11) | ((p[1] >> 3) << 6) | ((p[2] >> 3) << 1) | (p[3] >> 7));
+                        std::memcpy(o, &v, 2);
+                    } else {
+                        std::memcpy(o, p, 4);
                     }
                 }
         }
 }
-
-// Decoded RGBA8 texels -> RGB5_A1 (GL_UNSIGNED_SHORT_5_5_5_1), in place.
-static void packRgb5a1(std::vector<unsigned char>& rgba, std::size_t texels)
+// A DXT image -> RGBA8 or RGB5_A1. Textures of 256x256 and more are split by block rows over up to four
+// threads: a phone unpacks every texture of a level while it loads (Mali has no S3TC), and streamed ones
+// mid-game, on one core before. The uploading thread decodes the first part itself and joins the rest.
+static void decodeBlocks(unsigned f, const unsigned char* src, unsigned pitch, unsigned width, unsigned height, bool rgb5a1,
+                         std::vector<unsigned char>& rgba)
 {
-    auto* packed = reinterpret_cast<std::uint16_t*>(rgba.data());
-    for (std::size_t i = 0; i < texels; ++i) {
-        const unsigned char* p = &rgba[i * 4];
-        packed[i] = std::uint16_t(((p[0] >> 3) << 11) | ((p[1] >> 3) << 6) | ((p[2] >> 3) << 1) | (p[3] >> 7));
+    rgba.resize(std::size_t(width) * height * (rgb5a1 ? 2 : 4));
+    const unsigned bh = (height + 3) / 4;
+    static const unsigned cores = std::max(1u, std::min(4u, std::thread::hardware_concurrency()));
+    const unsigned threads = std::size_t(width) * height >= 256u * 256u ? std::min(cores, bh) : 1u;
+    if (threads <= 1) {
+        decodeBlockRows(f, src, pitch, width, height, rgb5a1, rgba.data(), 0, bh);
+        return;
     }
+    const unsigned step = (bh + threads - 1) / threads;
+    std::vector<std::thread> helpers;
+    for (unsigned t = 1; t < threads; ++t) {
+        const unsigned first = t * step, end = std::min(bh, first + step);
+        if (first < end) helpers.emplace_back(decodeBlockRows, f, src, pitch, width, height, rgb5a1, rgba.data(), first, end);
+    }
+    decodeBlockRows(f, src, pitch, width, height, rgb5a1, rgba.data(), 0, std::min(bh, step));
+    for (std::thread& helper : helpers) helper.join();
 }
 
 // ------------------------------------------------------------------------------------------ memory
@@ -388,6 +404,196 @@ static void memoryNote()
     glesLog("memory: textures %zu MB + kept DXT blocks %zu MB, process resident %ld MB", gTextureBytes >> 20, gBlockBytes >> 20, rss >> 10);
 }
 
+// ------------------------------------------------------------------------------------------ GL state cache
+// What the context is known to hold. Every state call of this file goes through these functions, so a value
+// that is already set is not sent to the driver again: D3D9 draws describe their whole state, and sending all
+// of it was 60-100 driver calls per draw (Project Reality draws over a thousand objects a frame).
+// BF2_GLES_NO_CACHE=1 sends everything, to compare. DrawStats counts for the [perf] log line.
+struct DrawStats { double draws = 0, triangles = 0, programs = 0, constants = 0, textures = 0, bytes = 0; };
+static DrawStats gStats;
+namespace gs {
+static bool gOff = false;
+struct Attrib { GLuint buffer = 0; GLint size = 0; GLenum type = 0; GLboolean normalized = 0; GLsizei stride = 0; std::uintptr_t offset = 0; };
+struct Values {
+    signed char caps[6];
+    bool viewportKnown, depthRangeKnown, scissorKnown, blendFuncKnown, blendEqKnown, blendColorKnown, polygonKnown, activeKnown, programKnown,
+         vaoKnown, arrayKnown, elementKnown, drawFboKnown, readFboKnown;
+    GLint viewport[4]; float depthRange[2]; GLint scissor[4];
+    int colorMask, depthMask; GLenum depthFunc, frontFace, cullFace; GLint stencilMask;
+    GLenum blendFunc[4], blendEq[2]; float blendColor[4], polygon[2];
+    GLuint stencil[2][6]; bool stencilKnown[2];
+    unsigned active; GLuint program, vao, array, element, drawFbo, readFbo;
+    GLuint texture[32][3]; bool textureKnown[32][3];
+    GLuint sampler[32]; bool samplerKnown[32];
+    signed char attribOn[16]; bool attribKnown[16], attribDefault[16]; Attrib attrib[16];
+};
+static Values v;
+static void forget()
+{
+    v = Values{};
+    std::fill(std::begin(v.caps), std::end(v.caps), -1);
+    std::fill(std::begin(v.attribOn), std::end(v.attribOn), -1);
+    v.colorMask = v.depthMask = -1;
+    v.stencilMask = -1;
+}
+static bool same(bool known) { return known && !gOff; }
+static void capability(GLenum cap, bool on)
+{
+    int i = 0;
+    switch (cap) {
+    case GL_BLEND: i = 0; break; case GL_DEPTH_TEST: i = 1; break; case GL_STENCIL_TEST: i = 2; break;
+    case GL_CULL_FACE: i = 3; break; case GL_POLYGON_OFFSET_FILL: i = 4; break; default: i = 5; break; // GL_SCISSOR_TEST
+    }
+    if (same(v.caps[i] == (on ? 1 : 0))) return;
+    v.caps[i] = on ? 1 : 0;
+    on ? glEnable(cap) : glDisable(cap);
+}
+static void viewport(GLint x, GLint y, GLsizei w, GLsizei h)
+{
+    const GLint n[4] = {x, y, w, h};
+    if (same(v.viewportKnown && !std::memcmp(n, v.viewport, sizeof n))) return;
+    std::memcpy(v.viewport, n, sizeof n); v.viewportKnown = true;
+    glViewport(x, y, w, h);
+}
+static void depthRange(float a, float b)
+{
+    if (same(v.depthRangeKnown && v.depthRange[0] == a && v.depthRange[1] == b)) return;
+    v.depthRange[0] = a; v.depthRange[1] = b; v.depthRangeKnown = true;
+    glDepthRangef(a, b);
+}
+static void scissor(GLint x, GLint y, GLsizei w, GLsizei h)
+{
+    const GLint n[4] = {x, y, w, h};
+    if (same(v.scissorKnown && !std::memcmp(n, v.scissor, sizeof n))) return;
+    std::memcpy(v.scissor, n, sizeof n); v.scissorKnown = true;
+    glScissor(x, y, w, h);
+}
+static void colorMask(bool r, bool g, bool b, bool a)
+{
+    const int n = (r ? 1 : 0) | (g ? 2 : 0) | (b ? 4 : 0) | (a ? 8 : 0);
+    if (same(v.colorMask == n)) return;
+    v.colorMask = n;
+    glColorMask(r, g, b, a);
+}
+static void depthMask(bool on) { if (same(v.depthMask == int(on))) return; v.depthMask = int(on); glDepthMask(on ? GL_TRUE : GL_FALSE); }
+static void depthFunc(GLenum f) { if (same(v.depthFunc == f)) return; v.depthFunc = f; glDepthFunc(f); }
+static void frontFace(GLenum f) { if (same(v.frontFace == f)) return; v.frontFace = f; glFrontFace(f); }
+static void cullFace(GLenum f) { if (same(v.cullFace == f)) return; v.cullFace = f; glCullFace(f); }
+static void stencilMask(GLuint m) { if (same(v.stencilMask == GLint(m & 0xff))) return; v.stencilMask = GLint(m & 0xff); glStencilMask(m); }
+static void blendFunc(GLenum a, GLenum b, GLenum c, GLenum d)
+{
+    const GLenum n[4] = {a, b, c, d};
+    if (same(v.blendFuncKnown && !std::memcmp(n, v.blendFunc, sizeof n))) return;
+    std::memcpy(v.blendFunc, n, sizeof n); v.blendFuncKnown = true;
+    glBlendFuncSeparate(a, b, c, d);
+}
+static void blendEquation(GLenum a, GLenum b)
+{
+    if (same(v.blendEqKnown && v.blendEq[0] == a && v.blendEq[1] == b)) return;
+    v.blendEq[0] = a; v.blendEq[1] = b; v.blendEqKnown = true;
+    glBlendEquationSeparate(a, b);
+}
+static void blendColor(const float* c)
+{
+    if (same(v.blendColorKnown && !std::memcmp(c, v.blendColor, sizeof v.blendColor))) return;
+    std::memcpy(v.blendColor, c, sizeof v.blendColor); v.blendColorKnown = true;
+    glBlendColor(c[0], c[1], c[2], c[3]);
+}
+static void polygonOffset(float a, float b)
+{
+    if (same(v.polygonKnown && v.polygon[0] == a && v.polygon[1] == b)) return;
+    v.polygon[0] = a; v.polygon[1] = b; v.polygonKnown = true;
+    glPolygonOffset(a, b);
+}
+static void stencil(int side, GLenum func, GLint ref, GLuint mask, GLenum fail, GLenum depthFail, GLenum pass)
+{
+    const GLuint n[6] = {func, GLuint(ref), mask, fail, depthFail, pass};
+    if (same(v.stencilKnown[side] && !std::memcmp(n, v.stencil[side], sizeof n))) return;
+    std::memcpy(v.stencil[side], n, sizeof n); v.stencilKnown[side] = true;
+    const GLenum face = side ? GL_BACK : GL_FRONT;
+    glStencilFuncSeparate(face, func, ref, mask);
+    glStencilOpSeparate(face, fail, depthFail, pass);
+}
+static void useProgram(GLuint p) { if (same(v.programKnown && v.program == p)) return; v.program = p; v.programKnown = true; ++gStats.programs; glUseProgram(p); }
+static void active(unsigned unit) { if (same(v.activeKnown && v.active == unit)) return; v.active = unit; v.activeKnown = true; glActiveTexture(GL_TEXTURE0 + unit); }
+static unsigned slotOf(GLenum target) { return target == GL_TEXTURE_CUBE_MAP ? 1 : target == GL_TEXTURE_3D ? 2 : 0; }
+static void texture(unsigned unit, GLenum target, GLuint id)
+{
+    const unsigned k = slotOf(target);
+    if (same(v.textureKnown[unit][k] && v.texture[unit][k] == id)) return;
+    active(unit);
+    v.texture[unit][k] = id; v.textureKnown[unit][k] = true;
+    ++gStats.textures;
+    glBindTexture(target, id);
+}
+// For uploads and storage: unit 0, as the calls that follow act on the active unit's texture.
+static void textureForEdit(GLenum target, GLuint id) { active(0); texture(0, target, id); }
+static void bindSampler(unsigned unit, GLuint id)
+{
+    if (same(v.samplerKnown[unit] && v.sampler[unit] == id)) return;
+    v.sampler[unit] = id; v.samplerKnown[unit] = true;
+    glBindSampler(unit, id);
+}
+static void framebuffer(GLenum target, GLuint id)
+{
+    const bool draw = target != GL_READ_FRAMEBUFFER, read = target != GL_DRAW_FRAMEBUFFER;
+    if (same((!draw || (v.drawFboKnown && v.drawFbo == id)) && (!read || (v.readFboKnown && v.readFbo == id)))) return;
+    if (draw) { v.drawFbo = id; v.drawFboKnown = true; }
+    if (read) { v.readFbo = id; v.readFboKnown = true; }
+    glBindFramebuffer(target, id);
+}
+static void vertexArray(GLuint id) { if (same(v.vaoKnown && v.vao == id)) return; v.vao = id; v.vaoKnown = true; glBindVertexArray(id); }
+static void buffer(GLenum target, GLuint id)
+{
+    GLuint& at = target == GL_ELEMENT_ARRAY_BUFFER ? v.element : v.array;
+    bool& known = target == GL_ELEMENT_ARRAY_BUFFER ? v.elementKnown : v.arrayKnown;
+    if (same(known && at == id)) return;
+    at = id; known = true;
+    glBindBuffer(target, id);
+}
+static void attribOn(unsigned reg, bool on)
+{
+    if (same(v.attribOn[reg] == (on ? 1 : 0))) return;
+    v.attribOn[reg] = on ? 1 : 0;
+    on ? glEnableVertexAttribArray(reg) : glDisableVertexAttribArray(reg);
+}
+static void attribDefault(unsigned reg)
+{
+    if (same(v.attribDefault[reg])) return;
+    v.attribDefault[reg] = true;
+    glVertexAttrib4f(reg, 0, 0, 0, 1);
+}
+static void attribPointer(unsigned reg, GLuint id, GLint size, GLenum type, GLboolean normalized, GLsizei stride, std::uintptr_t offset)
+{
+    Attrib& a = v.attrib[reg];
+    if (same(v.attribKnown[reg] && a.buffer == id && a.size == size && a.type == type && a.normalized == normalized && a.stride == stride &&
+             a.offset == offset)) return;
+    buffer(GL_ARRAY_BUFFER, id);
+    a.buffer = id; a.size = size; a.type = type; a.normalized = normalized; a.stride = stride; a.offset = offset;
+    v.attribKnown[reg] = true;
+    glVertexAttribPointer(reg, size, type, normalized, stride, reinterpret_cast<const void*>(offset));
+}
+// A deleted object leaves the context's bindings, and its name may be given to a new one.
+static void deletedTexture(GLuint id)
+{
+    for (auto& unit : v.textureKnown)
+        for (bool& known : unit)
+            if (v.texture[&unit - v.textureKnown][&known - unit] == id) known = false;
+}
+static void deletedBuffer(GLuint id)
+{
+    if (v.array == id) v.arrayKnown = false;
+    if (v.element == id) v.elementKnown = false;
+    for (unsigned r = 0; r < 16; ++r) if (v.attrib[r].buffer == id) v.attribKnown[r] = false;
+}
+static void deletedFramebuffer(GLuint id)
+{
+    if (v.drawFbo == id) v.drawFboKnown = false;
+    if (v.readFbo == id) v.readFboKnown = false;
+}
+static void deletedProgram(GLuint id) { if (v.program == id) v.programKnown = false; }
+} // namespace gs
+
 // ------------------------------------------------------------------------------------------ objects
 struct Adapter { std::string name = "OpenGL ES"; };
 struct Texture {
@@ -399,15 +605,26 @@ struct Texture {
     // DXT: the blocks as uploaded, by level and slice, so that read locks return them.
     std::map<std::pair<unsigned, unsigned>, std::vector<unsigned char>> blocks;
 };
+// bytes is the processor's copy; a draw sends what was written since the last one. The engine appends a few
+// hundred bytes at a time (a letter, a HUD picture) to buffers of a megabyte, with D3D's promise that nothing
+// in use is overwritten: only those bytes go to OpenGL. A write without that promise sends the whole buffer,
+// which glBufferData puts in new storage if the old one is in use.
+struct Range {
+    std::size_t from = 0, to = 0;
+    bool empty() const { return from >= to; }
+    void add(std::size_t a, std::size_t b) { if (empty()) { from = a; to = b; } else { from = std::min(from, a); to = std::max(to, b); } }
+};
 struct Buffer {
     std::vector<unsigned char> bytes;
     GLuint id = 0;
-    bool dirty = true;
+    bool whole = true, discarded = false; // send everything; take new storage before the next bytes
+    Range written;                        // locked with a size
+    Range open, openSent;                 // locked to the end, size unknown: draws send what they read of it
 };
 struct VertexLayout { std::vector<VertexElement> elements; };
 struct Program {
     ProgramDesc desc;
-    GLuint shader = 0, noAlphaTestShader = 0;
+    GLuint shader = 0;
     std::string error;
     unsigned floats = 0, ints = 0, bools = 0; // uniform array lengths (vec4, ivec4, bool)
 };
@@ -420,39 +637,13 @@ struct Linked {
     GLuint program = 0;
     GLint vf = -1, vi = -1, vb = -1, pf = -1, pi = -1, pb = -1;
     GLint fixup = -1, bgra = -1, alpha = -1, factor = -1, fog = -1;
-    float fixupValue[4] = {}, alphaValue[4] = {}, factorValue[4] = {}, fogValue[8] = {};
-    GLint bgraValue = 0;
-    bool fixupKnown = false, alphaKnown = false, factorKnown = false, fogKnown = false, bgraKnown = false;
+    // the uniform values this program holds (a program keeps them): only changed ones are sent
+    std::vector<std::uint8_t> vertexSent, fragmentSent;
+    struct Small { bool known = false; float value[8] = {}; } fixupSent, alphaSent, factorSent, fogSent;
+    int bgraSent = -1;
 };
 using FboKey = std::tuple<GLuint, unsigned, unsigned, GLuint, unsigned, unsigned>;
-using ProgramKey = std::tuple<const Program*, const Program*, bool>;
-struct SamplerKey {
-    unsigned address[3], minFilter, magFilter, mipFilter, border;
-    std::uint32_t minLodBits;
-    bool mipmapped;
-    bool operator==(const SamplerKey& other) const
-    {
-        return address[0] == other.address[0] && address[1] == other.address[1] && address[2] == other.address[2] &&
-               minFilter == other.minFilter && magFilter == other.magFilter && mipFilter == other.mipFilter && border == other.border &&
-               minLodBits == other.minLodBits && mipmapped == other.mipmapped;
-    }
-};
-struct SamplerKeyHash {
-    std::size_t operator()(const SamplerKey& key) const
-    {
-        std::size_t hash = key.minLodBits;
-        auto combine = [&hash](std::size_t value) { hash ^= value + std::size_t(0x9e3779b9) + (hash << 6) + (hash >> 2); };
-        for (unsigned value : key.address) combine(value);
-        combine(key.minFilter); combine(key.magFilter); combine(key.mipFilter); combine(key.border); combine(key.mipmapped);
-        return hash;
-    }
-};
-static constexpr GLuint kUnknownTexture = ~GLuint(0);
-static constexpr GLuint kUnknownBuffer = ~GLuint(0);
-static void invalidateLinkedUniforms(Linked& linked)
-{
-    linked.fixupKnown = linked.alphaKnown = linked.factorKnown = linked.fogKnown = linked.bgraKnown = false;
-}
+using SamplerKey = std::array<std::uint32_t, 10>; // address x3, min/mag/mip filter, anisotropy, min LOD bits, border, mipmapped
 struct Frame {
     SDL_Window* window = nullptr;
     SDL_GLContext context = nullptr;
@@ -465,324 +656,22 @@ struct Frame {
     GLuint vao = 0, readFbo = 0, scratchVbo[16] = {}, scratchIbo = 0, emptyFragment = 0;
     GLuint unbound[3] = {}; // 2D, cube, 3D
     std::map<FboKey, GLuint> fbos;
-    std::map<ProgramKey, Linked> programs;
-    std::set<Program*> shaderPrograms;
-    std::unordered_map<SamplerKey, GLuint, SamplerKeyHash> samplers;
-    FboKey lastFboKey = {};
-    bool lastFboKeyKnown = false;
-    GLuint currentFbo = 0;
-    bool currentFboKnown = false;
-    GLuint samplerBindings[32] = {};
-    SamplerKey samplerKeyBindings[32] = {};
-    bool samplerKeyKnown[32] = {};
-    GLuint arrayBufferBinding = kUnknownBuffer, elementBufferBinding = kUnknownBuffer;
-    GLint viewport[4] = {};
-    GLfloat depthRange[2] = {};
-    bool viewportKnown = false, depthRangeKnown = false;
-    std::uint16_t enabledAttribsMask = 0;
-    bool enabledAttribsKnown = false;
-    ProgramKey recentProgramKey = {};
-    Linked* recentProgram = nullptr;
+    std::map<std::pair<const Program*, const Program*>, Linked> programs;
+    std::map<SamplerKey, GLuint> samplers;
     Occlusion* counting = nullptr;
+    // the last draw's program pair and framebuffer, and each unit's last sampler: found without a map lookup
+    const Program *lastVertex = nullptr, *lastFragment = nullptr;
+    Linked* lastLinked = nullptr;
+    struct { bool known = false; SamplerKey key{}; GLuint id = 0; } lastSampler[32];
+    bool lastFboKnown = false;
+    FboKey lastFboKey{};
+    GLuint lastFbo = 0;
     unsigned long frames = 0;
-    GLuint currentProgram = 0;
-    bool programKnown = false;
-    bool vaoKnown = false;
-    bool cullKnown = false, cullEnabled = false, cullFaceKnown = false;
-    GLenum cullFace = 0;
-    bool stencilEnableKnown = false, stencilEnabled = false;
-    bool stencilFrontFuncKnown = false, stencilBackFuncKnown = false;
-    bool stencilFrontOpKnown = false, stencilBackOpKnown = false, stencilMaskKnown = false;
-    GLenum stencilFrontFunc = 0, stencilBackFunc = 0;
-    GLint stencilFrontRef = 0, stencilBackRef = 0;
-    GLuint stencilFrontReadMask = 0, stencilBackReadMask = 0, stencilWriteMask = 0;
-    GLenum stencilFrontFail = 0, stencilFrontDepthFail = 0, stencilFrontPass = 0;
-    GLenum stencilBackFail = 0, stencilBackDepthFail = 0, stencilBackPass = 0;
-    bool colorMaskKnown = false;
-    GLboolean colorMask[4] = {};
-    bool scissorEnableKnown = false, scissorEnabled = false, scissorRectKnown = false;
-    GLint scissorRect[4] = {};
-    bool polygonOffsetEnableKnown = false, polygonOffsetEnabled = false, polygonOffsetValuesKnown = false;
-    GLfloat polygonOffsetFactor = 0, polygonOffsetUnits = 0;
-    GLenum activeTexture = 0;
-    std::vector<GLuint> textureBindings = std::vector<GLuint>(32u * 3u, kUnknownTexture);
-    bool blendKnown = false, blendEnabled = false, blendFuncKnown = false, blendEquationKnown = false, blendColorKnown = false;
-    GLenum blendSrcRGB = 0, blendDstRGB = 0, blendSrcAlpha = 0, blendDstAlpha = 0;
-    GLenum blendEquationRGB = 0, blendEquationAlpha = 0;
-    GLfloat blendColor[4] = {};
-    bool depthTestKnown = false, depthTestEnabled = false, depthFuncKnown = false, depthMaskKnown = false;
-    GLenum depthFunction = 0;
-    GLboolean depthMask = GL_FALSE;
-    bool fpsSwapIntervalSet = false, frameDeadlineKnown = false;
-    struct timespec frameDeadline = {};
     // event-query fences (submitFence), oldest first; ids at or below fenceDone have signalled
     std::deque<std::pair<std::uint64_t, GLsync>> fences;
     std::uint64_t fenceSerial = 0, fenceDone = 0;
 };
 static Frame* gFrame = nullptr; // the one device frame; textures and programs carry no frame pointer
-static void invalidateFramebufferState(Frame* f)
-{
-    if (!f) return;
-    f->currentFboKnown = false;
-    f->lastFboKeyKnown = false;
-}
-static void bindFramebuffer(Frame* f, GLenum target, GLuint id)
-{
-    if (target == GL_FRAMEBUFFER && f && f->currentFboKnown && f->currentFbo == id) return;
-    glBindFramebuffer(target, id);
-    if (target == GL_FRAMEBUFFER && f) {
-        f->currentFbo = id;
-        f->currentFboKnown = true;
-        f->lastFboKeyKnown = false;
-    } else invalidateFramebufferState(f);
-}
-static void bindSampler(Frame* f, GLuint unit, GLuint id, const SamplerKey& key)
-{
-    if (f && unit < 32 && f->samplerBindings[unit] == id &&
-        f->samplerKeyKnown[unit] && f->samplerKeyBindings[unit] == key) return;
-    glBindSampler(unit, id);
-    if (f && unit < 32) {
-        f->samplerBindings[unit] = id;
-        f->samplerKeyBindings[unit] = key;
-        f->samplerKeyKnown[unit] = true;
-    }
-}
-static void bindBuffer(Frame* f, GLenum target, GLuint id)
-{
-    GLuint* cached = f && target == GL_ARRAY_BUFFER ? &f->arrayBufferBinding :
-                     f && target == GL_ELEMENT_ARRAY_BUFFER ? &f->elementBufferBinding : nullptr;
-    if (cached && *cached == id) return;
-    glBindBuffer(target, id);
-    if (cached) *cached = id;
-}
-static void viewportState(Frame* f, GLint x, GLint y, GLsizei width, GLsizei height)
-{
-    if (f && f->viewportKnown && f->viewport[0] == x && f->viewport[1] == y
-            && f->viewport[2] == width && f->viewport[3] == height) return;
-    glViewport(x, y, width, height);
-    if (f) {
-        f->viewport[0] = x; f->viewport[1] = y; f->viewport[2] = width; f->viewport[3] = height;
-        f->viewportKnown = true;
-    }
-}
-static void depthRangeState(Frame* f, GLfloat nearValue, GLfloat farValue)
-{
-    if (f && f->depthRangeKnown && f->depthRange[0] == nearValue && f->depthRange[1] == farValue) return;
-    glDepthRangef(nearValue, farValue);
-    if (f) {
-        f->depthRange[0] = nearValue; f->depthRange[1] = farValue;
-        f->depthRangeKnown = true;
-    }
-}
-static void vertexAttribEnabled(Frame* f, unsigned index, bool enabled)
-{
-    if (index >= 16) return;
-    const std::uint16_t bit = std::uint16_t(1u << index);
-    const bool wasEnabled = (f->enabledAttribsMask & bit) != 0;
-    if (f->enabledAttribsKnown && wasEnabled == enabled) return;
-    if (enabled) glEnableVertexAttribArray(index); else glDisableVertexAttribArray(index);
-    if (enabled) f->enabledAttribsMask |= bit; else f->enabledAttribsMask &= std::uint16_t(~bit);
-}
-static void invalidateGlState(Frame* f)
-{
-    if (!f) return;
-    invalidateFramebufferState(f);
-    for (auto& program : f->programs) invalidateLinkedUniforms(program.second);
-    std::fill(f->samplerBindings, f->samplerBindings + 32, kUnknownTexture);
-    std::fill(f->samplerKeyKnown, f->samplerKeyKnown + 32, false);
-    f->arrayBufferBinding = f->elementBufferBinding = kUnknownBuffer;
-    f->viewportKnown = f->depthRangeKnown = false;
-    f->enabledAttribsMask = 0;
-    f->enabledAttribsKnown = false;
-    f->programKnown = false;
-    f->recentProgram = nullptr;
-    f->vaoKnown = false;
-    f->cullKnown = false;
-    f->cullFaceKnown = false;
-    f->stencilEnableKnown = f->stencilFrontFuncKnown = f->stencilBackFuncKnown = false;
-    f->stencilFrontOpKnown = f->stencilBackOpKnown = f->stencilMaskKnown = false;
-    f->colorMaskKnown = false;
-    f->scissorEnableKnown = f->scissorRectKnown = false;
-    f->polygonOffsetEnableKnown = f->polygonOffsetValuesKnown = false;
-    f->activeTexture = 0;
-    std::fill(f->textureBindings.begin(), f->textureBindings.end(), kUnknownTexture);
-    f->blendKnown = f->blendFuncKnown = f->blendEquationKnown = f->blendColorKnown = false;
-    f->depthTestKnown = f->depthFuncKnown = f->depthMaskKnown = false;
-}
-static void useProgram(Frame* f, GLuint program)
-{
-    if (f && f->programKnown && f->currentProgram == program) return;
-    glUseProgram(program);
-    if (f) { f->currentProgram = program; f->programKnown = true; }
-}
-static void activeTexture(Frame* f, GLenum unit)
-{
-    if (f && f->activeTexture == unit) return;
-    glActiveTexture(unit);
-    if (f) f->activeTexture = unit;
-}
-static unsigned textureTargetIndex(GLenum target)
-{
-    return target == GL_TEXTURE_2D ? 0u : target == GL_TEXTURE_CUBE_MAP ? 1u : target == GL_TEXTURE_3D ? 2u : 3u;
-}
-static void bindTexture(Frame* f, GLenum target, GLuint id)
-{
-    if (f && !f->activeTexture) activeTexture(f, GL_TEXTURE0);
-    const unsigned targetIndex = textureTargetIndex(target);
-    const std::size_t unit = f && f->activeTexture >= GL_TEXTURE0 ? std::size_t(f->activeTexture - GL_TEXTURE0) : 32u;
-    const std::size_t at = unit * 3u + targetIndex;
-    if (f && targetIndex < 3u && at < f->textureBindings.size() && f->textureBindings[at] == id) return;
-    glBindTexture(target, id);
-    if (f && targetIndex < 3u && at < f->textureBindings.size()) f->textureBindings[at] = id;
-}
-static void blendEnabled(Frame* f, bool enabled)
-{
-    if (f && f->blendKnown && f->blendEnabled == enabled) return;
-    if (enabled) glEnable(GL_BLEND); else glDisable(GL_BLEND);
-    if (f) { f->blendEnabled = enabled; f->blendKnown = true; }
-}
-static void blendFunction(Frame* f, GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum dstAlpha)
-{
-    if (f && f->blendFuncKnown && f->blendSrcRGB == srcRGB && f->blendDstRGB == dstRGB &&
-        f->blendSrcAlpha == srcAlpha && f->blendDstAlpha == dstAlpha) return;
-    glBlendFuncSeparate(srcRGB, dstRGB, srcAlpha, dstAlpha);
-    if (f) {
-        f->blendSrcRGB = srcRGB; f->blendDstRGB = dstRGB;
-        f->blendSrcAlpha = srcAlpha; f->blendDstAlpha = dstAlpha; f->blendFuncKnown = true;
-    }
-}
-static void blendEquation(Frame* f, GLenum rgb, GLenum alpha)
-{
-    if (f && f->blendEquationKnown && f->blendEquationRGB == rgb && f->blendEquationAlpha == alpha) return;
-    glBlendEquationSeparate(rgb, alpha);
-    if (f) { f->blendEquationRGB = rgb; f->blendEquationAlpha = alpha; f->blendEquationKnown = true; }
-}
-static void blendColor(Frame* f, const GLfloat color[4])
-{
-    if (f && f->blendColorKnown && std::equal(color, color + 4, f->blendColor)) return;
-    glBlendColor(color[0], color[1], color[2], color[3]);
-    if (f) { std::copy(color, color + 4, f->blendColor); f->blendColorKnown = true; }
-}
-static void depthTestEnabled(Frame* f, bool enabled)
-{
-    if (f && f->depthTestKnown && f->depthTestEnabled == enabled) return;
-    if (enabled) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
-    if (f) { f->depthTestEnabled = enabled; f->depthTestKnown = true; }
-}
-static void depthFunction(Frame* f, GLenum function)
-{
-    if (f && f->depthFuncKnown && f->depthFunction == function) return;
-    glDepthFunc(function);
-    if (f) { f->depthFunction = function; f->depthFuncKnown = true; }
-}
-static void depthWrite(Frame* f, GLboolean enabled)
-{
-    if (f && f->depthMaskKnown && f->depthMask == enabled) return;
-    glDepthMask(enabled);
-    if (f) { f->depthMask = enabled; f->depthMaskKnown = true; }
-}
-static void bindVertexArray(Frame* f)
-{
-    if (f && f->vaoKnown) return;
-    glBindVertexArray(f ? f->vao : 0);
-    if (f) {
-        f->vaoKnown = true;
-        f->arrayBufferBinding = f->elementBufferBinding = kUnknownBuffer;
-    }
-}
-static void cullState(Frame* f, GLenum face)
-{
-    const bool enabled = face != 0;
-    if (!f || !f->cullKnown || f->cullEnabled != enabled) {
-        if (enabled) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
-        if (f) { f->cullEnabled = enabled; f->cullKnown = true; }
-    }
-    if (enabled && (!f || !f->cullFaceKnown || f->cullFace != face)) {
-        glCullFace(face);
-        if (f) { f->cullFace = face; f->cullFaceKnown = true; }
-    }
-}
-static void stencilEnabled(Frame* f, bool enabled)
-{
-    if (f && f->stencilEnableKnown && f->stencilEnabled == enabled) return;
-    if (enabled) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
-    if (f) { f->stencilEnabled = enabled; f->stencilEnableKnown = true; }
-}
-static void stencilFunction(Frame* f, GLenum face, GLenum function, GLint ref, GLuint readMask)
-{
-    const bool front = face == GL_FRONT;
-    const bool known = f && (front ? f->stencilFrontFuncKnown : f->stencilBackFuncKnown);
-    if (known &&
-        (front ? f->stencilFrontFunc == function && f->stencilFrontRef == ref && f->stencilFrontReadMask == readMask
-               : f->stencilBackFunc == function && f->stencilBackRef == ref && f->stencilBackReadMask == readMask)) return;
-    glStencilFuncSeparate(face, function, ref, readMask);
-    if (f) {
-        if (front) { f->stencilFrontFunc = function; f->stencilFrontRef = ref; f->stencilFrontReadMask = readMask; f->stencilFrontFuncKnown = true; }
-        else { f->stencilBackFunc = function; f->stencilBackRef = ref; f->stencilBackReadMask = readMask; f->stencilBackFuncKnown = true; }
-    }
-}
-static void stencilOperation(Frame* f, GLenum face, GLenum fail, GLenum depthFail, GLenum pass)
-{
-    const bool front = face == GL_FRONT;
-    if (f && (front ? f->stencilFrontOpKnown : f->stencilBackOpKnown) &&
-        (front ? f->stencilFrontFail == fail && f->stencilFrontDepthFail == depthFail && f->stencilFrontPass == pass
-               : f->stencilBackFail == fail && f->stencilBackDepthFail == depthFail && f->stencilBackPass == pass)) return;
-    glStencilOpSeparate(face, fail, depthFail, pass);
-    if (f) {
-        if (front) { f->stencilFrontFail = fail; f->stencilFrontDepthFail = depthFail; f->stencilFrontPass = pass; }
-        else { f->stencilBackFail = fail; f->stencilBackDepthFail = depthFail; f->stencilBackPass = pass; }
-        if (front) f->stencilFrontOpKnown = true; else f->stencilBackOpKnown = true;
-    }
-}
-static void stencilWriteMask(Frame* f, GLuint mask)
-{
-    if (f && f->stencilMaskKnown && f->stencilWriteMask == mask) return;
-    glStencilMask(mask);
-    if (f) { f->stencilWriteMask = mask; f->stencilMaskKnown = true; }
-}
-static void colorMask(Frame* f, GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha)
-{
-    const GLboolean mask[] = {red, green, blue, alpha};
-    if (f && f->colorMaskKnown && std::equal(mask, mask + 4, f->colorMask)) return;
-    glColorMask(red, green, blue, alpha);
-    if (f) { std::copy(mask, mask + 4, f->colorMask); f->colorMaskKnown = true; }
-}
-static void scissorEnabled(Frame* f, bool enabled)
-{
-    if (f && f->scissorEnableKnown && f->scissorEnabled == enabled) return;
-    if (enabled) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
-    if (f) { f->scissorEnabled = enabled; f->scissorEnableKnown = true; }
-}
-static void scissorRect(Frame* f, GLint x, GLint y, GLsizei width, GLsizei height)
-{
-    const GLint rect[] = {x, y, width, height};
-    if (f && f->scissorRectKnown && std::equal(rect, rect + 4, f->scissorRect)) return;
-    glScissor(x, y, width, height);
-    if (f) { std::copy(rect, rect + 4, f->scissorRect); f->scissorRectKnown = true; }
-}
-static void polygonOffset(Frame* f, bool enabled, GLfloat factor = 0, GLfloat units = 0)
-{
-    if (!f || !f->polygonOffsetEnableKnown || f->polygonOffsetEnabled != enabled) {
-        if (enabled) glEnable(GL_POLYGON_OFFSET_FILL); else glDisable(GL_POLYGON_OFFSET_FILL);
-        if (f) { f->polygonOffsetEnabled = enabled; f->polygonOffsetEnableKnown = true; }
-    }
-    if (enabled && (!f || !f->polygonOffsetValuesKnown || f->polygonOffsetFactor != factor || f->polygonOffsetUnits != units)) {
-        glPolygonOffset(factor, units);
-        if (f) { f->polygonOffsetFactor = factor; f->polygonOffsetUnits = units; f->polygonOffsetValuesKnown = true; }
-    }
-}
-static int maxFrameRate()
-{
-    static const int fps = [] {
-        const char* value = std::getenv("OPENBF2_MAX_FPS");
-        if (!value) return 30;
-        char* end = nullptr;
-        const long parsed = std::strtol(value, &end, 10);
-        if (end == value || *end != '\0') return 30;
-        return parsed == 0 || parsed == 30 || parsed == 45 || parsed == 60 ? int(parsed) : 30;
-    }();
-    return fps;
-}
 
 // ------------------------------------------------------------------------------------------ adapter
 Adapter* createAdapter() { return new Adapter; }
@@ -810,17 +699,13 @@ static void attach(GLenum point, const Texture* t, unsigned level, unsigned slic
 static GLuint framebuffer(Frame* f, const Texture* color, unsigned cl, unsigned cs, const Texture* depth, unsigned dl, unsigned ds)
 {
     const FboKey key{color ? color->id : 0u, cl, cs, depth ? depth->id : 0u, dl, ds};
-    if (f->lastFboKeyKnown && f->currentFboKnown && f->lastFboKey == key) return f->currentFbo;
+    if (f->lastFboKnown && f->lastFboKey == key) { gs::framebuffer(GL_FRAMEBUFFER, f->lastFbo); return f->lastFbo; }
+    f->lastFboKnown = true; f->lastFboKey = key;
     auto it = f->fbos.find(key);
-    if (it != f->fbos.end()) {
-        bindFramebuffer(f, GL_FRAMEBUFFER, it->second);
-        f->lastFboKey = key;
-        f->lastFboKeyKnown = true;
-        return it->second;
-    }
+    if (it != f->fbos.end()) { gs::framebuffer(GL_FRAMEBUFFER, it->second); return f->lastFbo = it->second; }
     GLuint fbo = 0;
     glGenFramebuffers(1, &fbo);
-    bindFramebuffer(f, GL_FRAMEBUFFER, fbo);
+    gs::framebuffer(GL_FRAMEBUFFER, fbo);
     attach(GL_COLOR_ATTACHMENT0, color, cl, cs);
     if (depth) attach(depth->gl.stencil ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, depth, dl, ds);
     const GLenum buffer = color ? GL_COLOR_ATTACHMENT0 : GL_NONE;
@@ -832,18 +717,16 @@ static GLuint framebuffer(Frame* f, const Texture* color, unsigned cl, unsigned 
                 unsigned(status), color ? color->format : 0u, color ? color->width : 0u, color ? color->height : 0u, color ? color->kind : 0u,
                 color ? color->levels : 0u, cl, cs, depth ? depth->format : 0u, depth ? depth->width : 0u, depth ? depth->height : 0u);
     f->fbos[key] = fbo;
-    f->lastFboKey = key;
-    f->lastFboKeyKnown = true;
-    return fbo;
+    return f->lastFbo = fbo;
 }
 // A deleted texture's name may be reused: framebuffers that named it are dropped.
 static void forgetTexture(Frame* f, GLuint id)
 {
     if (!f || !id) return;
-    for (GLuint& bound : f->textureBindings) if (bound == id) bound = kUnknownTexture;
-    invalidateFramebufferState(f);
+    f->lastFboKnown = false;
     for (auto it = f->fbos.begin(); it != f->fbos.end();) {
         if (std::get<0>(it->first) == id || std::get<3>(it->first) == id) {
+            gs::deletedFramebuffer(it->second);
             glDeleteFramebuffers(1, &it->second);
             it = f->fbos.erase(it);
         } else ++it;
@@ -855,7 +738,7 @@ static void makeTexture(Texture& t)
 {
     glReport("the calls before a texture's storage");
     glGenTextures(1, &t.id);
-    bindTexture(gFrame, t.target, t.id);
+    gs::textureForEdit(t.target, t.id);
     if (t.target == GL_TEXTURE_3D)
         glTexStorage3D(t.target, GLsizei(t.levels), t.gl.internal, GLsizei(t.width), GLsizei(t.height), GLsizei(t.depth));
     else glTexStorage2D(t.target, GLsizei(t.levels), t.gl.internal, GLsizei(t.width), GLsizei(t.height));
@@ -881,7 +764,7 @@ static void backTargets(Frame* f)
 {
     windowSize(f);
     for (Texture* t : {&f->color, &f->depthTex})
-        if (t->id) { forgetTexture(f, t->id); glDeleteTextures(1, &t->id); t->id = 0; }
+        if (t->id) { forgetTexture(f, t->id); gs::deletedTexture(t->id); glDeleteTextures(1, &t->id); t->id = 0; }
     const unsigned colorFormat = f->color.format ? f->color.format : 22;
     f->color = Texture{};
     f->color.format = colorFormat; f->color.gl = glFormat(colorFormat);
@@ -914,7 +797,7 @@ void destroyTexture(Texture* t)
     if (!t) return;
     gTextureBytes -= t->bytes;
     for (auto& b : t->blocks) gBlockBytes -= b.second.size();
-    if (t->id) { forgetTexture(gFrame, t->id); glDeleteTextures(1, &t->id); }
+    if (t->id) { forgetTexture(gFrame, t->id); gs::deletedTexture(t->id); glDeleteTextures(1, &t->id); }
     delete t;
 }
 Texture* defaultTarget(Frame* f, bool depth) { return depth ? (f->depthBuffer ? &f->depthTex : nullptr) : &f->color; }
@@ -931,7 +814,7 @@ static GLuint unboundTexture(GLenum target)
 {
     GLuint id = 0;
     glGenTextures(1, &id);
-    bindTexture(gFrame, target, id);
+    gs::textureForEdit(target, id);
     const unsigned char black[4] = {0, 0, 0, 255};
     if (target == GL_TEXTURE_CUBE_MAP)
         for (unsigned i = 0; i < 6; ++i) glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, black);
@@ -947,9 +830,12 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
     SDL_GLContext context = SDL_GL_CreateContext(window);
     if (!context) { glesLog("SDL_GL_CreateContext: %s", SDL_GetError()); return nullptr; }
     SDL_GL_MakeCurrent(window, context);
+    gs::gOff = std::getenv("BF2_GLES_NO_CACHE") != nullptr;
+    gs::forget();
     SDL_GL_SetSwapInterval(vsync ? 1 : 0);
-    glesLog("%s / %s / %s", reinterpret_cast<const char*>(glGetString(GL_VENDOR)), reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
-            reinterpret_cast<const char*>(glGetString(GL_VERSION)));
+    // the GPU and its driver for bug reports from other phones (GL_VERSION carries the driver's own version)
+    glesLog("gpu: %s (%s), driver %s, swap interval %d", reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
+            reinterpret_cast<const char*>(glGetString(GL_VENDOR)), reinterpret_cast<const char*>(glGetString(GL_VERSION)), vsync ? 1 : 0);
     auto* f = new Frame;
     GLint binaryFormats = 0;
     glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &binaryFormats);
@@ -972,12 +858,10 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
         else
             f->programBinaryCacheDir.clear();
     }
-    f->samplers.reserve(32);
     gFrame = f;
-    invalidateGlState(f);
     f->window = window; f->context = context; f->width = width; f->height = height; f->vsync = vsync; f->depthBuffer = depth;
     glGenVertexArrays(1, &f->vao);
-    bindVertexArray(f);
+    gs::vertexArray(f->vao);
     glGenFramebuffers(1, &f->readFbo);
     glGenBuffers(16, f->scratchVbo);
     glGenBuffers(1, &f->scratchIbo);
@@ -989,7 +873,6 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
     // D3D9 starts with D3DRS_DITHERENABLE off and the device never turns it on; OpenGL ES starts with
     // dithering on, which some drivers apply to 8-bit targets as a shimmering noise.
     glDisable(GL_DITHER);
-    glFrontFace(GL_CCW);
     {
         GLint size = 0, units = 0, vertexUnits = 0, combined = 0, vsVectors = 0, fsVectors = 0, varyings = 0, attribs = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &size);
@@ -1013,14 +896,7 @@ Frame* createFrame(Adapter*, void* view, unsigned width, unsigned height, bool v
 void destroyFrame(Frame* f)
 {
     if (!f) return;
-    f->recentProgram = nullptr;
     for (auto& e : f->programs) if (e.second.program) glDeleteProgram(e.second.program);
-    f->programs.clear();
-    for (Program* p : f->shaderPrograms) {
-        if (p->shader) { glDeleteShader(p->shader); p->shader = 0; }
-        if (p->noAlphaTestShader) { glDeleteShader(p->noAlphaTestShader); p->noAlphaTestShader = 0; }
-    }
-    f->shaderPrograms.clear();
     for (auto& e : f->fbos) glDeleteFramebuffers(1, &e.second);
     for (auto& e : f->samplers) glDeleteSamplers(1, &e.second);
     for (auto& e : f->fences) glDeleteSync(e.second);
@@ -1033,11 +909,7 @@ bool reset(Frame* f, unsigned width, unsigned height, bool vsync, bool depth, un
 {
     f->width = width; f->height = height; f->vsync = vsync; f->depthBuffer = depth;
     SDL_GL_SetSwapInterval(vsync ? 1 : 0);
-    f->fpsSwapIntervalSet = false;
-    f->frameDeadlineKnown = false;
-    glFrontFace(GL_CCW);
     backTargets(f);
-    invalidateGlState(f);
     return true;
 }
 unsigned availableTextureMemory(Frame*) { return 1024u * 1024u * 1024u; }
@@ -1046,24 +918,24 @@ bool resized(Frame*) { return false; }
 bool healthy(Frame*) { return true; }
 bool renderable(Frame*) { return true; }
 
-static void clearBound(Frame* f, unsigned flags, std::uint32_t color, float z, unsigned stencil)
+static void clearBound(unsigned flags, std::uint32_t color, float z, unsigned stencil)
 {
     GLbitfield bits = 0;
     if (flags & 1) {
-        colorMask(f, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        gs::colorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glClearColor(((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f, (color & 255) / 255.0f, (color >> 24) / 255.0f);
         bits |= GL_COLOR_BUFFER_BIT;
     }
-    if (flags & 2) { depthWrite(f, GL_TRUE); glClearDepthf(z); bits |= GL_DEPTH_BUFFER_BIT; }
-    if (flags & 4) { stencilWriteMask(f, 0xff); glClearStencil(GLint(stencil)); bits |= GL_STENCIL_BUFFER_BIT; }
+    if (flags & 2) { gs::depthMask(true); glClearDepthf(z); bits |= GL_DEPTH_BUFFER_BIT; }
+    if (flags & 4) { gs::stencilMask(0xff); glClearStencil(GLint(stencil)); bits |= GL_STENCIL_BUFFER_BIT; }
     if (bits) glClear(bits);
 }
 bool clear(Frame* f, unsigned flags, std::uint32_t color, float depth, unsigned stencil)
 {
     if (!f->depthBuffer) flags &= 1u;
     framebuffer(f, &f->color, 0, 0, f->depthBuffer ? &f->depthTex : nullptr, 0, 0);
-    scissorEnabled(f, false);
-    clearBound(f, flags, color, depth, stencil);
+    gs::capability(GL_SCISSOR_TEST, false);
+    clearBound(flags, color, depth, stencil);
     return true;
 }
 bool clearTargets(Frame* f, Texture* color, unsigned cl, unsigned cs, Texture* depth, unsigned dl, unsigned ds, unsigned flags,
@@ -1075,14 +947,14 @@ bool clearTargets(Frame* f, Texture* color, unsigned cl, unsigned cs, Texture* d
     if (!flags) return true;
     framebuffer(f, color, cl, cs, depth, dl, ds);
     if (!count) {
-        scissorEnabled(f, false);
-        clearBound(f, flags, colorValue, z, stencil);
+        gs::capability(GL_SCISSOR_TEST, false);
+        clearBound(flags, colorValue, z, stencil);
         return true;
     }
-    scissorEnabled(f, true);
+    gs::capability(GL_SCISSOR_TEST, true);
     for (std::size_t i = 0; i < count; ++i) {
-        scissorRect(f, GLint(rects[i].x), GLint(rects[i].y), GLsizei(rects[i].width), GLsizei(rects[i].height));
-        clearBound(f, flags, colorValue, z, stencil);
+        gs::scissor(GLint(rects[i].x), GLint(rects[i].y), GLsizei(rects[i].width), GLsizei(rects[i].height));
+        clearBound(flags, colorValue, z, stencil);
     }
     return true;
 }
@@ -1092,53 +964,42 @@ static void stopCounting(Frame* f)
     glEndQuery(GL_ANY_SAMPLES_PASSED);
     f->counting = nullptr;
 }
+// Every 10 s one log line of where a frame's time goes, so that a player's log tells a slow processor (cpu near
+// the frame time) from a slow graphics chip (cpu well below it, with the rest spent waiting in the swap).
+static double clockMs(clockid_t id) { timespec t{}; clock_gettime(id, &t); return double(t.tv_sec) * 1000.0 + double(t.tv_nsec) / 1e6; }
+static void perfNote(double swapMs)
+{
+    static double windowStart = 0, last = 0, cpuStart = 0, swap = 0, worst = 0;
+    static unsigned frames = 0, slow = 0;
+    if (g_perfReset.exchange(false, std::memory_order_relaxed)) {
+        windowStart = last = cpuStart = swap = worst = 0;
+        frames = slow = 0;
+        gStats = DrawStats{};
+    }
+    const double now = clockMs(CLOCK_MONOTONIC);
+    if (last > 0) {
+        const double msNow = now - last;
+        if (msNow > 0 && msNow < 5000) {
+            g_perfFrameMsX10.store(int(msNow * 10 + 0.5), std::memory_order_relaxed);
+            g_perfFpsX10.store(int(10000 / msNow + 0.5), std::memory_order_relaxed);
+        }
+        worst = std::max(worst, msNow); if (msNow > 50) ++slow; ++frames; swap += swapMs;
+    }
+    else { windowStart = now; cpuStart = clockMs(CLOCK_THREAD_CPUTIME_ID); gStats = DrawStats{}; }
+    last = now;
+    if (now - windowStart < 10000 || !frames) return;
+    const double cpu = clockMs(CLOCK_THREAD_CPUTIME_ID), n = frames;
+    glesLog("[perf] %.1f fps, frame %.1f ms (worst %.0f, %u over 50), cpu %.1f, swap %.1f | per frame: %.0f draws, %.0fk triangles, "
+            "%.0f programs, %.0f constant sets, %.0f textures, %.0f KB to buffers", n * 1000 / (now - windowStart), (now - windowStart) / n,
+            worst, slow, (cpu - cpuStart) / n, swap / n, gStats.draws / n, gStats.triangles / n / 1000, gStats.programs / n,
+            gStats.constants / n, gStats.textures / n, gStats.bytes / n / 1024);
+    windowStart = now; cpuStart = cpu; swap = worst = 0; frames = slow = 0;
+    gStats = DrawStats{};
+}
 PresentResult present(Frame* f, void* window, bool)
 {
-    static timespec previous{};
-    static long long elapsedNs = 0, frameNs = 0;
-    static unsigned frames = 0;
-    static bool started = false;
-    if (g_appPaused.load(std::memory_order_relaxed)) return PresentResult::ok;
-    if (g_perfReset.exchange(false, std::memory_order_relaxed)) {
-        elapsedNs = frameNs = 0;
-        frames = 0;
-        started = false;
-    }
-    timespec perfNow{};
-    if (clock_gettime(CLOCK_MONOTONIC, &perfNow) == 0) {
-        if (!started) {
-            previous = perfNow;
-            started = true;
-        } else {
-            const long long delta = (perfNow.tv_sec - previous.tv_sec) * 1000000000LL
-                    + perfNow.tv_nsec - previous.tv_nsec;
-            previous = perfNow;
-            if (delta > 0 && delta <= 300000000LL) {
-                elapsedNs += delta;
-                frameNs += delta;
-                ++frames;
-                if (elapsedNs >= 500000000LL && frames) {
-                    const int measuredFpsX10 = int((frames * 10000000000LL + elapsedNs / 2) / elapsedNs);
-                    const int measuredFrameMsX10 = int((frameNs + frames * 50000LL) / (frames * 100000LL));
-                    const int oldFpsX10 = g_perfFpsX10.load(std::memory_order_relaxed);
-                    g_perfFpsX10.store(oldFpsX10 ? (oldFpsX10 * 3 + measuredFpsX10) / 4 : measuredFpsX10,
-                            std::memory_order_relaxed);
-                    g_perfFrameMsX10.store(measuredFrameMsX10, std::memory_order_relaxed);
-                    elapsedNs = frameNs = 0;
-                    frames = 0;
-                }
-            } else {
-                elapsedNs = frameNs = 0;
-                frames = 0;
-            }
-        }
-    }
-    const int fps = maxFrameRate();
-    if (fps > 0 && !f->fpsSwapIntervalSet) {
-        SDL_GL_SetSwapInterval(0);
-        f->fpsSwapIntervalSet = true;
-    }
     auto* target = window ? static_cast<SDL_Window*>(window) : f->window;
+    if (g_appPaused.load(std::memory_order_relaxed)) return PresentResult::ok;
     stopCounting(f);
     int w = 0, h = 0;
     SDL_GetWindowSizeInPixels(target, &w, &h);
@@ -1148,48 +1009,19 @@ PresentResult present(Frame* f, void* window, bool)
         glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &attachment);
     }
     const GLuint from = framebuffer(f, &f->color, 0, 0, nullptr, 0, 0);
-    bindFramebuffer(f, GL_READ_FRAMEBUFFER, from);
-    bindFramebuffer(f, GL_DRAW_FRAMEBUFFER, 0);
-    scissorEnabled(f, false);
-    colorMask(f, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    gs::framebuffer(GL_READ_FRAMEBUFFER, from);
+    gs::framebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    gs::capability(GL_SCISSOR_TEST, false);
+    gs::colorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     // The back buffer keeps its aspect inside the window (black bars).
     const double scale = std::min(double(w) / f->width, double(h) / f->height);
-    int dw = int(f->width * scale + 0.5), dh = int(f->height * scale + 0.5), dx = (w - dw) / 2, dy = (h - dh) / 2;
-    if (std::abs(w - dw) <= 4 && std::abs(h - dh) <= 4) {
-        dw = w; dh = h; dx = 0; dy = 0;
-    }
+    const int dw = int(f->width * scale + 0.5), dh = int(f->height * scale + 0.5), dx = (w - dw) / 2, dy = (h - dh) / 2;
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     glBlitFramebuffer(0, 0, GLint(f->width), GLint(f->height), dx, dy + dh, dx + dw, dy, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    const double before = clockMs(CLOCK_MONOTONIC);
     SDL_GL_SwapWindow(target);
-    invalidateFramebufferState(f);
-    if (fps > 0) {
-        struct timespec now{};
-        if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
-            const long long period = 1000000000LL / fps;
-            auto add = [](timespec& value, long long nanoseconds) {
-                value.tv_sec += time_t(nanoseconds / 1000000000LL);
-                value.tv_nsec += long(nanoseconds % 1000000000LL);
-                if (value.tv_nsec >= 1000000000L) { ++value.tv_sec; value.tv_nsec -= 1000000000L; }
-            };
-            if (!f->frameDeadlineKnown || f->frames < 10) {
-                f->frameDeadline = now;
-                f->frameDeadlineKnown = true;
-            } else {
-                timespec next = f->frameDeadline;
-                add(next, period);
-                if (now.tv_sec > next.tv_sec || (now.tv_sec == next.tv_sec && now.tv_nsec >= next.tv_nsec)) {
-                    f->frameDeadline = now;
-                } else {
-                    int sleepResult;
-                    do { sleepResult = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, nullptr); } while (sleepResult == EINTR);
-                    f->frameDeadline = next;
-                }
-            }
-        }
-    } else {
-        f->frameDeadlineKnown = false;
-    }
+    perfNote(clockMs(CLOCK_MONOTONIC) - before);
     glReport("the frame's draws");
     ++f->frames;
     return PresentResult::ok;
@@ -1203,13 +1035,12 @@ static GLenum faceTarget(const Texture* t, unsigned slice)
 static void uploadRect(Texture* t, unsigned level, unsigned slice, unsigned x, unsigned y, unsigned w, unsigned h, unsigned d,
                        const unsigned char* bytes, unsigned pitch, unsigned image)
 {
-    bindTexture(gFrame, t->target, t->id);
-    thread_local std::vector<unsigned char> rows;
+    gs::textureForEdit(t->target, t->id);
+    std::vector<unsigned char> rows;
     for (unsigned k = 0; k < d; ++k) {
         const unsigned char* src = bytes + std::size_t(k) * image;
         if (formatBlock(t->format) > 1) {
-            decodeBlocks(t->format, src, pitch, w, h, rows);
-            if (t->gl.type == GL_UNSIGNED_SHORT_5_5_5_1) packRgb5a1(rows, std::size_t(w) * h);
+            decodeBlocks(t->format, src, pitch, w, h, t->gl.type == GL_UNSIGNED_SHORT_5_5_5_1, rows);
         } else {
             rows.resize(std::size_t(w) * h * t->gl.bytes);
             for (unsigned r = 0; r < h; ++r) toGlRow(t->format, t->gl, src + std::size_t(r) * pitch, &rows[std::size_t(r) * w * t->gl.bytes], w);
@@ -1229,7 +1060,7 @@ static bool readback(Frame* f, Texture* t, unsigned level, unsigned slice, unsig
     const unsigned d = t->target == GL_TEXTURE_3D ? levelSize(t->depth, level) : 1;
     const bool floats = t->gl.kind == GlFormat::Half || t->gl.kind == GlFormat::Float;
     const unsigned px = floats ? 16 : 4;
-    bindFramebuffer(f, GL_FRAMEBUFFER, f->readFbo);
+    gs::framebuffer(GL_FRAMEBUFFER, f->readFbo);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     std::vector<unsigned char> rgba(std::size_t(w) * h * px);
     for (unsigned k = 0; k < d; ++k) {
@@ -1240,7 +1071,6 @@ static bool readback(Frame* f, Texture* t, unsigned level, unsigned slice, unsig
     }
     attach(GL_COLOR_ATTACHMENT0, nullptr, 0, 0);
     glCheck("readback");
-    invalidateFramebufferState(f);
     return true;
 }
 bool transfer(Frame* f, Texture* t, unsigned level, unsigned slice, void* bytes, unsigned pitch, unsigned image, bool upload)
@@ -1282,17 +1112,15 @@ bool copyTextureRegion(Frame* f, Texture* s, unsigned sl, unsigned ss, unsigned 
                        unsigned dx, unsigned dy, unsigned width, unsigned height)
 {
     if (!s || !d) return false;
-    invalidateFramebufferState(f);
     if (s->gl.depth || d->gl.depth) {
         if (s->gl.internal != d->gl.internal) return false;
         const GLuint from = framebuffer(f, nullptr, 0, 0, s, sl, ss);
         const GLuint to = framebuffer(f, nullptr, 0, 0, d, dl, ds);
-        bindFramebuffer(f, GL_READ_FRAMEBUFFER, from);
-        bindFramebuffer(f, GL_DRAW_FRAMEBUFFER, to);
-        scissorEnabled(f, false);
+        gs::framebuffer(GL_READ_FRAMEBUFFER, from);
+        gs::framebuffer(GL_DRAW_FRAMEBUFFER, to);
+        gs::capability(GL_SCISSOR_TEST, false);
         glBlitFramebuffer(GLint(x), GLint(y), GLint(x + width), GLint(y + height), GLint(dx), GLint(dy), GLint(dx + width), GLint(dy + height),
                           GL_DEPTH_BUFFER_BIT | (s->gl.stencil ? GL_STENCIL_BUFFER_BIT : 0), GL_NEAREST);
-        invalidateFramebufferState(f);
         return true;
     }
     if (formatBlock(s->format) > 1 || formatBlock(d->format) > 1) {
@@ -1302,16 +1130,15 @@ bool copyTextureRegion(Frame* f, Texture* s, unsigned sl, unsigned ss, unsigned 
         const unsigned pitch = ((levelSize(s->width, sl) + 3) / 4) * formatBytes(s->format);
         return transfer(f, d, dl, ds, it->second.data(), pitch, 0, true);
     }
-    bindFramebuffer(f, GL_FRAMEBUFFER, f->readFbo);
+    gs::framebuffer(GL_FRAMEBUFFER, f->readFbo);
     attach(GL_COLOR_ATTACHMENT0, s, sl, ss);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
-    bindTexture(f, d->target, d->id);
+    gs::textureForEdit(d->target, d->id);
     if (d->target == GL_TEXTURE_3D)
         glCopyTexSubImage3D(d->target, GLint(dl), GLint(dx), GLint(dy), GLint(ds), GLint(x), GLint(y), GLsizei(width), GLsizei(height));
     else glCopyTexSubImage2D(faceTarget(d, ds), GLint(dl), GLint(dx), GLint(dy), GLint(x), GLint(y), GLsizei(width), GLsizei(height));
     attach(GL_COLOR_ATTACHMENT0, nullptr, 0, 0);
     glCheck("copyTextureRegion");
-    invalidateFramebufferState(f);
     return true;
 }
 bool copyColor(Frame* f, Texture* source, unsigned sx, unsigned sy, Texture* destination, unsigned destLevel, unsigned destSlice, unsigned dx,
@@ -1321,23 +1148,22 @@ bool copyColor(Frame* f, Texture* source, unsigned sx, unsigned sy, Texture* des
     if (formatBlock(source->format) > 1 || formatBlock(destination->format) > 1) return false;
     const GLuint from = framebuffer(f, source, 0, 0, nullptr, 0, 0);
     const GLuint to = framebuffer(f, destination, destLevel, destSlice, nullptr, 0, 0);
-    bindFramebuffer(f, GL_READ_FRAMEBUFFER, from);
-    bindFramebuffer(f, GL_DRAW_FRAMEBUFFER, to);
-    scissorEnabled(f, false);
-    colorMask(f, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    gs::framebuffer(GL_READ_FRAMEBUFFER, from);
+    gs::framebuffer(GL_DRAW_FRAMEBUFFER, to);
+    gs::capability(GL_SCISSOR_TEST, false);
+    gs::colorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBlitFramebuffer(GLint(sx), GLint(sy), GLint(sx + width), GLint(sy + height), GLint(dx), GLint(dy), GLint(dx + width), GLint(dy + height),
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
     if (opaque) {
-        bindFramebuffer(f, GL_FRAMEBUFFER, to);
-        scissorEnabled(f, true);
-        scissorRect(f, GLint(dx), GLint(dy), GLsizei(width), GLsizei(height));
-        colorMask(f, GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+        gs::framebuffer(GL_FRAMEBUFFER, to);
+        gs::capability(GL_SCISSOR_TEST, true);
+        gs::scissor(GLint(dx), GLint(dy), GLsizei(width), GLsizei(height));
+        gs::colorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
-        colorMask(f, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        gs::colorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
     glCheck("copyColor");
-    invalidateFramebufferState(f);
     return true;
 }
 bool resample(unsigned f, const void* src, unsigned sw, unsigned sh, unsigned sp, void* dst, unsigned dw, unsigned dh, unsigned dp, bool linear)
@@ -1423,25 +1249,42 @@ Buffer* createBuffer(Frame*, unsigned length)
 void destroyBuffer(Buffer* b)
 {
     if (!b) return;
-    if (gFrame && b->id) {
-        if (gFrame->arrayBufferBinding == b->id) gFrame->arrayBufferBinding = kUnknownBuffer;
-        if (gFrame->elementBufferBinding == b->id) gFrame->elementBufferBinding = kUnknownBuffer;
-    }
-    if (b->id) glDeleteBuffers(1, &b->id);
+    if (b->id) { gs::deletedBuffer(b->id); glDeleteBuffers(1, &b->id); }
     delete b;
 }
-void* bufferBytes(Buffer* b)
+void* bufferBytes(Buffer* b) { b->whole = true; return b->bytes.data(); }
+const void* bufferRead(Buffer* b) { return b->bytes.data(); }
+const void* bufferBytesReadOnly(Buffer* b) { return b->bytes.data(); }
+void* lockBuffer(Buffer* b, unsigned offset, unsigned size, bool discard, bool noOverwrite, bool readOnly)
 {
-    b->dirty = true;
+    if (readOnly) return b->bytes.data();
+    if (discard) {
+        b->discarded = true;
+        b->whole = false;
+        b->written = b->open = b->openSent = Range{};
+    } else if (!noOverwrite) b->whole = true;
+    if (!b->whole) {
+        if (size) b->written.add(offset, std::size_t(offset) + size);
+        else { b->open.add(offset, b->bytes.size()); b->openSent = Range{}; }
+    }
     return b->bytes.data();
 }
-const void* bufferBytesReadOnly(Buffer* b) { return b->bytes.data(); }
-static void sync(Frame* f, Buffer* b, GLenum target)
+static bool unsent(const Buffer* b, Range need)
 {
-    bindBuffer(f, target, b->id);
-    if (!b->dirty) return;
+    if (b->whole || !b->written.empty()) return true;
+    need.from = std::max(need.from, b->open.from); need.to = std::min(need.to, b->open.to);
+    return !need.empty() && (b->openSent.empty() || need.from < b->openSent.from || need.to > b->openSent.to);
+}
+// need: the bytes the draw reads.
+static void sync(Buffer* b, GLenum target, Range need)
+{
+    if (target == GL_ELEMENT_ARRAY_BUFFER) gs::buffer(target, b->id); // attribPointer binds a vertex buffer when the layout changes
+    if (!unsent(b, need)) return;
+    gs::buffer(target, b->id);
     glBufferData(target, GLsizeiptr(b->bytes.size()), b->bytes.data(), GL_DYNAMIC_DRAW);
-    b->dirty = false;
+    gStats.bytes += double(b->bytes.size());
+    b->whole = b->discarded = false;
+    b->written = b->open = b->openSent = Range{};
 }
 
 // ------------------------------------------------------------------------------------------ states
@@ -1556,10 +1399,9 @@ static unsigned arrayLength(const std::string& text, const std::string& name)
     if (at == std::string::npos) return 0;
     return unsigned(std::strtoul(text.c_str() + at + name.size() + 1, nullptr, 10));
 }
-Program* createProgram(Frame* frame, const ProgramDesc& desc)
+Program* createProgram(Frame*, const ProgramDesc& desc)
 {
     auto* p = new Program;
-    if (frame) frame->shaderPrograms.insert(p);
     p->desc = desc;
     const std::string& text = desc.msl;
     const std::string prefix = desc.vertex ? "vs_" : "ps_";
@@ -1583,29 +1425,6 @@ Program* createProgram(Frame* frame, const ProgramDesc& desc)
         static unsigned n = 0;
         glesLog("program %u (%s):\n%s", ++n, desc.vertex ? "vertex" : "pixel", source);
     }
-    if (!desc.vertex && p->shader) {
-        static const char begin[] = "// BF2_ALPHA_TEST_BEGIN";
-        static const char end[] = "// BF2_ALPHA_TEST_END";
-        const std::size_t first = text.find(begin);
-        const std::size_t last = first == std::string::npos ? std::string::npos : text.find(end, first + sizeof(begin) - 1);
-        if (first != std::string::npos && last != std::string::npos) {
-            std::string opaqueText = text;
-            opaqueText.erase(first, last + sizeof(end) - 1 - first);
-            p->noAlphaTestShader = glCreateShader(GL_FRAGMENT_SHADER);
-            const char* opaqueSource = opaqueText.c_str();
-            glShaderSource(p->noAlphaTestShader, 1, &opaqueSource, nullptr);
-            glCompileShader(p->noAlphaTestShader);
-            GLint opaqueOk = 0;
-            glGetShaderiv(p->noAlphaTestShader, GL_COMPILE_STATUS, &opaqueOk);
-            if (!opaqueOk) {
-                char info[4096] = {};
-                glGetShaderInfoLog(p->noAlphaTestShader, sizeof(info) - 1, nullptr, info);
-                glesLog("opaque pixel shader compile failed: %s\n----\n%s\n----", info, opaqueSource);
-                glDeleteShader(p->noAlphaTestShader);
-                p->noAlphaTestShader = 0;
-            }
-        }
-    }
     return p;
 }
 bool backgroundBuilds(Frame*) { return false; }
@@ -1614,18 +1433,13 @@ void destroyProgram(Program* p)
     if (!p) return;
     if (gFrame)
         for (auto it = gFrame->programs.begin(); it != gFrame->programs.end();) {
-            if (std::get<0>(it->first) == p || std::get<1>(it->first) == p) {
-                if (gFrame->recentProgram == &it->second) gFrame->recentProgram = nullptr;
-                if (gFrame->programKnown && gFrame->currentProgram == it->second.program) gFrame->programKnown = false;
-                if (it->second.program) glDeleteProgram(it->second.program);
+            if (it->first.first == p || it->first.second == p) {
+                if (it->second.program) { gs::deletedProgram(it->second.program); glDeleteProgram(it->second.program); }
+                gFrame->lastLinked = nullptr;
                 it = gFrame->programs.erase(it);
             } else ++it;
         }
-    if (gFrame && (std::get<0>(gFrame->recentProgramKey) == p || std::get<1>(gFrame->recentProgramKey) == p))
-        gFrame->recentProgram = nullptr;
     if (p->shader) glDeleteShader(p->shader);
-    if (p->noAlphaTestShader) glDeleteShader(p->noAlphaTestShader);
-    if (gFrame) gFrame->shaderPrograms.erase(p);
     delete p;
 }
 static constexpr std::uint32_t kProgramBinaryMagic = fourCC('B', 'F', '2', 'P');
@@ -1647,7 +1461,7 @@ static void hashUnsigned(ProgramBinaryHash& hash, unsigned value)
 {
     for (unsigned i = 0; i != 4; ++i) hashByte(hash, static_cast<unsigned char>(value >> (i * 8)));
 }
-static ProgramBinaryHash programBinaryHash(const Program* vs, const Program* fs, bool alphaTest)
+static ProgramBinaryHash programBinaryHash(const Program* vs, const Program* fs)
 {
     ProgramBinaryHash hash{UINT64_C(14695981039346656037), UINT64_C(7809847782465536322)};
     hashString(hash, reinterpret_cast<const char*>(glGetString(GL_VENDOR)));
@@ -1661,7 +1475,6 @@ static ProgramBinaryHash programBinaryHash(const Program* vs, const Program* fs,
         hashUnsigned(hash, input.usage);
         hashUnsigned(hash, input.index);
     }
-    hashByte(hash, alphaTest ? 1 : 0);
     return hash;
 }
 static std::string programBinaryPath(const Frame* f, const ProgramBinaryHash& hash)
@@ -1733,34 +1546,29 @@ static void saveProgramBinary(Frame* f, GLuint program, const ProgramBinaryHash&
     glGetProgramBinary(program, length, &written, &format, binary.data());
     bool valid = written > 0 && std::uint32_t(written) <= kMaximumProgramBinarySize;
     for (GLenum error = glGetError(); error != GL_NO_ERROR; error = glGetError()) valid = false;
-    if (!valid) return;
-    if (std::find(f->programBinaryFormats.begin(), f->programBinaryFormats.end(), format) == f->programBinaryFormats.end()) return;
+    if (!valid || std::find(f->programBinaryFormats.begin(), f->programBinaryFormats.end(), format) == f->programBinaryFormats.end()) return;
     binary.resize(std::size_t(written));
     writeProgramBinary(programBinaryPath(f, hash), hash, format, binary);
 }
-static Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTest, std::string& error)
+static Linked* link(Frame* f, const Program* vs, const Program* fs, std::string& error)
 {
-    const ProgramKey key{vs, fs, alphaTest};
-    if (f->recentProgram && f->recentProgramKey == key) {
-        if (!f->recentProgram->program) error = "program link failed earlier";
-        return f->recentProgram->program ? f->recentProgram : nullptr;
-    }
+    if (f->lastLinked && f->lastVertex == vs && f->lastFragment == fs) return f->lastLinked;
+    const auto key = std::make_pair(vs, fs);
     auto it = f->programs.find(key);
     if (it != f->programs.end()) {
-        f->recentProgramKey = key;
-        f->recentProgram = &it->second;
         if (!it->second.program) error = "program link failed earlier";
-        return it->second.program ? &it->second : nullptr;
+        if (!it->second.program) return nullptr;
+        f->lastVertex = vs; f->lastFragment = fs;
+        return f->lastLinked = &it->second;
     }
-    GLuint fragmentShader = fs ? (!alphaTest && fs->noAlphaTestShader ? fs->noAlphaTestShader : fs->shader) : f->emptyFragment;
     Linked l;
     l.program = glCreateProgram();
-    glProgramParameteri(l.program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+    if (f->programBinaryCache) glProgramParameteri(l.program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
     bool binaryLoaded = false;
     ProgramBinaryHash binaryHash{};
     std::string binaryPath;
     if (f->programBinaryCache) {
-        binaryHash = programBinaryHash(vs, fs, alphaTest);
+        binaryHash = programBinaryHash(vs, fs);
         binaryPath = programBinaryPath(f, binaryHash);
         GLenum format = 0;
         std::vector<unsigned char> binary;
@@ -1779,7 +1587,7 @@ static Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTest, st
             std::remove(binaryPath.c_str());
         }
     }
-    GLint ok = 0;
+    GLint ok = binaryLoaded ? GL_TRUE : GL_FALSE;
     if (!binaryLoaded) {
         if (!f->emptyFragment) {
             f->emptyFragment = glCreateShader(GL_FRAGMENT_SHADER);
@@ -1788,12 +1596,10 @@ static Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTest, st
             glCompileShader(f->emptyFragment);
         }
         glAttachShader(l.program, vs->shader);
-        glAttachShader(l.program, fs ? fragmentShader : f->emptyFragment);
+        glAttachShader(l.program, fs ? fs->shader : f->emptyFragment);
         for (const auto& in : vs->desc.inputs) glBindAttribLocation(l.program, in.reg, ("bf2_in" + std::to_string(in.reg)).c_str());
         glLinkProgram(l.program);
         glGetProgramiv(l.program, GL_LINK_STATUS, &ok);
-    } else {
-        ok = GL_TRUE;
     }
     if (!ok) {
         char info[4096] = {};
@@ -1802,9 +1608,7 @@ static Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTest, st
         glesLog("program link failed: %s\n---- vertex\n%s\n---- pixel\n%s", info, vs->desc.msl.c_str(), fs ? fs->desc.msl.c_str() : "(none)");
         glDeleteProgram(l.program);
         l.program = 0;
-        auto inserted = f->programs.emplace(key, l).first;
-        f->recentProgramKey = key;
-        f->recentProgram = &inserted->second;
+        f->programs[key] = l;
         return nullptr;
     }
     if (!binaryLoaded && f->programBinaryCache) saveProgramBinary(f, l.program, binaryHash);
@@ -1812,7 +1616,7 @@ static Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTest, st
     l.vf = loc("vs_uniforms_vec4"); l.vi = loc("vs_uniforms_ivec4"); l.vb = loc("vs_uniforms_bool");
     l.pf = loc("ps_uniforms_vec4"); l.pi = loc("ps_uniforms_ivec4"); l.pb = loc("ps_uniforms_bool");
     l.fixup = loc("bf2_fixup"); l.bgra = loc("bf2_bgra"); l.alpha = loc("bf2_alpha"); l.factor = loc("bf2_factor"); l.fog = loc("bf2_fog");
-    useProgram(f, l.program);
+    gs::useProgram(l.program);
     // MojoShader's VPOS reads gl_FragCoord.y * vposFlip.x + vposFlip.y: rows are stored top first already.
     if (const GLint vp = loc("vposFlip"); vp >= 0) glUniform2f(vp, 1.0f, 0.0f);
     for (const auto& s : vs->desc.samplers) {
@@ -1825,17 +1629,15 @@ static Linked* link(Frame* f, const Program* vs, Program* fs, bool alphaTest, st
             if (at >= 0) glUniform1i(at, GLint(s.slot));
         }
     glCheck("link");
-    auto inserted = f->programs.emplace(key, l).first;
-    f->recentProgramKey = key;
-    f->recentProgram = &inserted->second;
-    return f->recentProgram;
+    f->lastVertex = vs; f->lastFragment = fs;
+    return f->lastLinked = &(f->programs[key] = l);
 }
 // Constants arrive packed as Device's packUniforms lays them out: vec4 floats, ivec4 ints, one byte per bool.
-static void constants(const Program* p, Linked* l, bool vertex, const std::vector<std::uint8_t>& bytes)
+static void constants(const Program* p, GLint f, GLint i, GLint b, const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>& sent)
 {
-    GLint f = vertex ? l->vf : l->pf;
-    GLint i = vertex ? l->vi : l->pi;
-    GLint b = vertex ? l->vb : l->pb;
+    if (!gs::gOff && sent.size() == bytes.size() && (bytes.empty() || !std::memcmp(sent.data(), bytes.data(), bytes.size()))) return;
+    sent = bytes;
+    ++gStats.constants;
     std::size_t at = 0;
     if (p->floats && f >= 0 && bytes.size() >= at + p->floats * 16u)
         glUniform4fv(f, GLsizei(p->floats), reinterpret_cast<const GLfloat*>(bytes.data() + at));
@@ -1845,41 +1647,30 @@ static void constants(const Program* p, Linked* l, bool vertex, const std::vecto
     at += p->ints * 16u;
     if (p->bools && b >= 0 && bytes.size() >= at + p->bools) {
         GLint v[16] = {};
-        const std::size_t n = std::min(p->bools, 16u);
-        for (std::size_t k = 0; k < n; ++k) v[k] = bytes[at + k] != 0;
+        const unsigned n = std::min(p->bools, 16u);
+        for (unsigned k = 0; k < n; ++k) v[k] = bytes[at + k] != 0;
         glUniform1iv(b, GLsizei(n), v);
     }
 }
-static void uniform4(GLint location, const GLfloat value[4], GLfloat cached[4], bool& known)
+static void small(GLint at, unsigned vectors, const float* value, Linked::Small& sent)
 {
-    if (location < 0 || (known && std::memcmp(value, cached, sizeof(GLfloat) * 4) == 0)) return;
-    glUniform4fv(location, 1, value);
-    std::memcpy(cached, value, sizeof(GLfloat) * 4);
-    known = true;
+    if (at < 0 || (!gs::gOff && sent.known && !std::memcmp(sent.value, value, vectors * 16))) return;
+    std::memcpy(sent.value, value, vectors * 16); sent.known = true;
+    glUniform4fv(at, GLsizei(vectors), value);
 }
-static void uniformFog(Linked* l, GLint location, const GLfloat value[8])
+static GLuint sampler(Frame* f, const SamplerMapping& m, bool mipmapped, unsigned unit)
 {
-    if (location < 0 || (l->fogKnown && std::memcmp(value, l->fogValue, sizeof(GLfloat) * 8) == 0)) return;
-    glUniform4fv(location, 2, value);
-    std::memcpy(l->fogValue, value, sizeof(GLfloat) * 8);
-    l->fogKnown = true;
-}
-static void uniformInt(Linked* l, GLint location, GLint value)
-{
-    if (location < 0 || (l->bgraKnown && l->bgraValue == value)) return;
-    glUniform1i(location, value);
-    l->bgraValue = value;
-    l->bgraKnown = true;
-}
-static GLuint sampler(Frame* f, const SamplerMapping& m, bool mipmapped, SamplerKey& key)
-{
-    key = {};
-    std::copy(m.address, m.address + 3, key.address);
-    key.minFilter = m.minFilter; key.magFilter = m.magFilter; key.mipFilter = m.mipFilter;
-    key.border = m.border; key.mipmapped = mipmapped;
-    std::memcpy(&key.minLodBits, &m.minLod, sizeof(key.minLodBits));
+    // the sampler's fields as the key (the min LOD by its bits); it was a formatted string, built for every
+    // sampler of every draw (a few percent of a frame's CPU time)
+    std::uint32_t lod;
+    std::memcpy(&lod, &m.minLod, 4);
+    const SamplerKey key{m.address[0], m.address[1], m.address[2], m.minFilter, m.magFilter, m.mipFilter, m.anisotropy, lod, m.border,
+                         std::uint32_t(mipmapped)};
+    auto& last = f->lastSampler[unit];
+    if (last.known && last.key == key) return last.id;
+    last.known = true; last.key = key;
     auto it = f->samplers.find(key);
-    if (it != f->samplers.end()) return it->second;
+    if (it != f->samplers.end()) return last.id = it->second;
     GLuint s = 0;
     glGenSamplers(1, &s);
     glSamplerParameteri(s, GL_TEXTURE_WRAP_S, GLint(m.address[0]));
@@ -1888,14 +1679,18 @@ static GLuint sampler(Frame* f, const SamplerMapping& m, bool mipmapped, Sampler
     glSamplerParameteri(s, GL_TEXTURE_MAG_FILTER, GLint(m.magFilter));
     GLenum minf = m.minFilter;
     if (mipmapped && m.mipFilter == 1) minf = m.minFilter == GL_NEAREST ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST;
-    if (mipmapped && m.mipFilter == 2) minf = m.minFilter == GL_NEAREST ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_NEAREST;
+    if (mipmapped && m.mipFilter == 2) minf = m.minFilter == GL_NEAREST ? GL_NEAREST_MIPMAP_LINEAR : GL_LINEAR_MIPMAP_LINEAR;
     glSamplerParameteri(s, GL_TEXTURE_MIN_FILTER, GLint(minf));
     glSamplerParameterf(s, GL_TEXTURE_MIN_LOD, m.minLod);
     const float border[4] = {((m.border >> 16) & 255) / 255.0f, ((m.border >> 8) & 255) / 255.0f, (m.border & 255) / 255.0f,
                              (m.border >> 24) / 255.0f};
     glSamplerParameterfv(s, GL_TEXTURE_BORDER_COLOR, border);
+    if (m.anisotropy > 1) {
+        glSamplerParameterf(s, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY_EXT */, float(m.anisotropy));
+        glGetError(); // an extension: ignored where missing
+    }
     f->samplers[key] = s;
-    return s;
+    return last.id = s;
 }
 static void bindTextures(Frame* f, const DrawCall& c, const Program* p)
 {
@@ -1906,11 +1701,8 @@ static void bindTextures(Frame* f, const DrawCall& c, const Program* p)
         const Texture* t = c.textures[index];
         const GLenum target = s.kind == 1 ? GL_TEXTURE_CUBE_MAP : s.kind == 2 ? GL_TEXTURE_3D : GL_TEXTURE_2D;
         const bool fits = t && t->target == target;
-        activeTexture(f, GL_TEXTURE0 + unit);
-        bindTexture(f, target, fits ? t->id : f->unbound[s.kind == 1 ? 1 : s.kind == 2 ? 2 : 0]);
-        SamplerKey key{};
-        const GLuint samplerId = sampler(f, c.state.sampler[index], fits && t->levels > 1, key);
-        bindSampler(f, unit, samplerId, key);
+        gs::texture(unit, target, fits ? t->id : f->unbound[s.kind == 1 ? 1 : s.kind == 2 ? 2 : 0]);
+        gs::bindSampler(unit, sampler(f, c.state.sampler[index], fits && t->levels > 1, unit));
     }
 }
 static bool attribute(unsigned type, GLint& size, GLenum& gltype, GLboolean& normalized)
@@ -1957,7 +1749,7 @@ void destroyOcclusion(Occlusion* o)
     delete o;
 }
 void occlusionBegin(Occlusion* o) { dropQueries(o); }
-int occlusionResult(Frame* f, Occlusion* o, bool flush, std::uint64_t& samples)
+int occlusionResult(Frame* f, Occlusion* o, bool, std::uint64_t& samples)
 {
     if (f->counting == o) stopCounting(f);
     samples = 0;
@@ -1970,7 +1762,9 @@ int occlusionResult(Frame* f, Occlusion* o, bool flush, std::uint64_t& samples)
     for (GLuint q : o->queries) {
         GLuint ready = 0;
         glGetQueryObjectuiv(q, GL_QUERY_RESULT_AVAILABLE, &ready);
-        if (!ready) return 0;
+        if (!ready) {
+            return 0;
+        }
     }
     for (GLuint q : o->queries) {
         GLuint any = 0;
@@ -1984,12 +1778,11 @@ int occlusionResult(Frame* f, Occlusion* o, bool flush, std::uint64_t& samples)
 // ------------------------------------------------------------------------------------------ draw
 bool draw(Frame* f, const DrawCall& c, std::string& error)
 {
-    if (g_appPaused.load(std::memory_order_relaxed)) return true;
     if (!c.vertex || !c.vertex->shader) { error = "vertex shader: " + (c.vertex ? c.vertex->error : std::string("missing")); return false; }
     const auto& s = c.state;
-    Program* fragment = c.fragment;
+    const Program* fragment = c.fragment;
     if (fragment && !fragment->shader) { error = "pixel shader: " + fragment->error; return false; }
-    Linked* l = link(f, c.vertex, fragment, s.alphaTest, error);
+    Linked* l = link(f, c.vertex, fragment, error);
     if (!l) return false;
 
     // occlusion: one ANY_SAMPLES_PASSED query per run of draws counted for the same D3D query
@@ -2006,50 +1799,76 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
     }
 
     framebuffer(f, c.color, c.colorLevel, c.colorSlice, c.depth, c.depthLevel, c.depthSlice);
-    viewportState(f, GLint(c.viewport[0]), GLint(c.viewport[1]), GLsizei(c.viewport[2]), GLsizei(c.viewport[3]));
-    depthRangeState(f, float(c.viewport[4]), float(c.viewport[5]));
-    scissorEnabled(f, true);
-    scissorRect(f, GLint(c.scissor[0]), GLint(c.scissor[1]), GLsizei(c.scissor[2]), GLsizei(c.scissor[3]));
-    colorMask(f, (s.colorMask & 8) != 0, (s.colorMask & 4) != 0, (s.colorMask & 2) != 0, (s.colorMask & 1) != 0);
+    gs::viewport(GLint(c.viewport[0]), GLint(c.viewport[1]), GLsizei(c.viewport[2]), GLsizei(c.viewport[3]));
+    gs::depthRange(float(c.viewport[4]), float(c.viewport[5]));
+    gs::capability(GL_SCISSOR_TEST, true);
+    gs::scissor(GLint(c.scissor[0]), GLint(c.scissor[1]), GLsizei(c.scissor[2]), GLsizei(c.scissor[3]));
+    gs::colorMask((s.colorMask & 8) != 0, (s.colorMask & 4) != 0, (s.colorMask & 2) != 0, (s.colorMask & 1) != 0);
     if (s.blend) {
-        blendEnabled(f, true);
-        blendFunction(f, s.srcRGB, s.dstRGB, s.srcAlpha, s.dstAlpha);
-        blendEquation(f, s.blendRGB, s.blendAlpha);
-        blendColor(f, s.blendColor);
-    } else blendEnabled(f, false);
+        gs::capability(GL_BLEND, true);
+        gs::blendFunc(s.srcRGB, s.dstRGB, s.srcAlpha, s.dstAlpha);
+        gs::blendEquation(s.blendRGB, s.blendAlpha);
+        gs::blendColor(s.blendColor);
+    } else gs::capability(GL_BLEND, false);
     if (c.depth) {
-        depthTestEnabled(f, true);
-        depthFunction(f, s.depthCompare);
-        depthWrite(f, s.depthWrite ? GL_TRUE : GL_FALSE);
-    } else depthTestEnabled(f, false);
+        gs::capability(GL_DEPTH_TEST, true);
+        gs::depthFunc(s.depthCompare);
+        gs::depthMask(s.depthWrite);
+    } else gs::capability(GL_DEPTH_TEST, false);
     if (s.stencil && c.depth && c.depth->gl.stencil) {
-        stencilEnabled(f, true);
+        gs::capability(GL_STENCIL_TEST, true);
         // after the y flip D3D's clockwise front faces are OpenGL's counter-clockwise front faces
-        stencilFunction(f, GL_FRONT, s.front.compare, GLint(s.stencilRef), s.stencilReadMask);
-        stencilFunction(f, GL_BACK, s.back.compare, GLint(s.stencilRef), s.stencilReadMask);
-        stencilOperation(f, GL_FRONT, s.front.fail, s.front.depthFail, s.front.pass);
-        stencilOperation(f, GL_BACK, s.back.fail, s.back.depthFail, s.back.pass);
-        stencilWriteMask(f, s.stencilWriteMask);
-    } else stencilEnabled(f, false);
-    cullState(f, s.cull);
-    polygonOffset(f, s.depthBias != 0 || s.slopeBias != 0, s.slopeBias, s.depthBias * c.depthBiasUnits);
+        gs::stencil(0, s.front.compare, GLint(s.stencilRef), s.stencilReadMask, s.front.fail, s.front.depthFail, s.front.pass);
+        gs::stencil(1, s.back.compare, GLint(s.stencilRef), s.stencilReadMask, s.back.fail, s.back.depthFail, s.back.pass);
+        gs::stencilMask(s.stencilWriteMask);
+    } else gs::capability(GL_STENCIL_TEST, false);
+    gs::frontFace(GL_CCW);
+    if (s.cull) { gs::capability(GL_CULL_FACE, true); gs::cullFace(s.cull); }
+    else gs::capability(GL_CULL_FACE, false);
+    if (s.depthBias != 0 || s.slopeBias != 0) {
+        gs::capability(GL_POLYGON_OFFSET_FILL, true);
+        gs::polygonOffset(s.slopeBias, s.depthBias * c.depthBiasUnits);
+    } else gs::capability(GL_POLYGON_OFFSET_FILL, false);
 
-    useProgram(f, l->program);
-    constants(c.vertex, l, true, c.vertexConstants);
-    uniform4(l->fixup, c.vertexFixup, l->fixupValue, l->fixupKnown);
+    gs::useProgram(l->program);
+    constants(c.vertex, l->vf, l->vi, l->vb, c.vertexConstants, l->vertexSent);
+    small(l->fixup, 1, c.vertexFixup, l->fixupSent);
     if (fragment) {
-        constants(fragment, l, false, c.fragmentConstants);
-        uniform4(l->alpha, c.fragmentAlpha, l->alphaValue, l->alphaKnown);
-        uniform4(l->factor, c.fragmentFactor, l->factorValue, l->factorKnown);
-        uniformFog(l, l->fog, c.fragmentFog);
+        constants(fragment, l->pf, l->pi, l->pb, c.fragmentConstants, l->fragmentSent);
+        small(l->alpha, 1, c.fragmentAlpha, l->alphaSent);
+        small(l->factor, 1, c.fragmentFactor, l->factorSent);
+        small(l->fog, 2, c.fragmentFog, l->fogSent);
     }
     bindTextures(f, c, c.vertex);
     if (fragment) bindTextures(f, c, fragment);
 
     // vertex inputs: each shader input register reads the declaration element of its usage/index
-    bindVertexArray(f);
+    gs::vertexArray(f->vao);
     GLint bgra = 0;
     bool uploaded[16] = {};
+    // the vertices this draw reads, worked out only for a buffer whose written part is not known
+    bool counted = false;
+    std::int64_t firstVertex = 0, lastVertex = -1;
+    auto vertices = [&](const DrawStream& st) {
+        if (st.buffer->open.empty() || !st.stride) return Range{0, st.buffer->bytes.size()};
+        if (!counted) {
+            counted = true;
+            if (!c.indexSize) { firstVertex = c.first; lastVertex = std::int64_t(c.first) + c.count - 1; }
+            else {
+                const auto* at = c.indexBuffer ? c.indexBuffer->bytes.data() + c.indexOffset : static_cast<const unsigned char*>(c.indexBytes);
+                std::uint32_t low = UINT32_MAX, high = 0;
+                for (unsigned i = 0; i < c.count; ++i) {
+                    std::uint32_t v = 0;
+                    if (c.indexSize == 2) { std::uint16_t w; std::memcpy(&w, at + i * 2, 2); v = w; } else std::memcpy(&v, at + i * 4, 4);
+                    low = std::min(low, v); high = std::max(high, v);
+                }
+                firstVertex = std::int64_t(low) + c.baseVertex; lastVertex = std::int64_t(high) + c.baseVertex;
+            }
+        }
+        const std::int64_t size = std::int64_t(st.buffer->bytes.size());
+        const std::int64_t from = std::int64_t(st.offset) + firstVertex * st.stride, to = std::int64_t(st.offset) + (lastVertex + 1) * st.stride;
+        return Range{std::size_t(std::max<std::int64_t>(0, std::min(from, size))), std::size_t(std::max<std::int64_t>(0, std::min(to, size)))};
+    };
     unsigned enabled = 0;
     for (const auto& in : c.vertex->desc.inputs) {
         if (in.reg >= 16) continue;
@@ -2062,27 +1881,28 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
         GLboolean normalized = GL_FALSE;
         const DrawStream* st = e ? &c.streams[e->stream] : nullptr;
         if (!e || !attribute(e->type, size, type, normalized) || (!st->buffer && !st->bytes)) {
-            glVertexAttrib4f(in.reg, 0, 0, 0, 1);
+            gs::attribOn(in.reg, false);
+            gs::attribDefault(in.reg);
             continue;
         }
         std::uintptr_t offset = e->offset;
         if (st->buffer) {
-            sync(f, st->buffer, GL_ARRAY_BUFFER);
+            if (!uploaded[e->stream]) sync(st->buffer, GL_ARRAY_BUFFER, vertices(*st));
+            uploaded[e->stream] = true;
             offset += st->offset;
         } else {
-            bindBuffer(f, GL_ARRAY_BUFFER, f->scratchVbo[e->stream]);
-            if (!uploaded[e->stream]) glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(st->length), st->bytes, GL_STREAM_DRAW);
+            gs::buffer(GL_ARRAY_BUFFER, f->scratchVbo[e->stream]);
+            if (!uploaded[e->stream]) { glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(st->length), st->bytes, GL_STREAM_DRAW); gStats.bytes += double(st->length); }
             uploaded[e->stream] = true;
         }
-        vertexAttribEnabled(f, in.reg, true);
-        glVertexAttribPointer(in.reg, size, type, normalized, GLsizei(st->stride), reinterpret_cast<const void*>(offset));
+        gs::attribOn(in.reg, true);
+        gs::attribPointer(in.reg, st->buffer ? st->buffer->id : f->scratchVbo[e->stream], size, type, normalized, GLsizei(st->stride), offset);
         if (e->type == 4) bgra |= GLint(1) << in.reg;
         enabled |= 1u << in.reg;
     }
     for (unsigned r = 0; r < 16; ++r)
-        if (!(enabled & (1u << r))) vertexAttribEnabled(f, r, false);
-    f->enabledAttribsKnown = true;
-    uniformInt(l, l->bgra, bgra);
+        if (!(enabled & (1u << r))) gs::attribOn(r, false);
+    if (l->bgra >= 0 && (gs::gOff || l->bgraSent != bgra)) { l->bgraSent = bgra; glUniform1i(l->bgra, bgra); }
 
     static const GLenum modes[] = {GL_POINTS, GL_POINTS, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP};
     if (c.primitive < 1 || c.primitive > 5) { error = "primitive type"; return false; }
@@ -2092,15 +1912,18 @@ bool draw(Frame* f, const DrawCall& c, std::string& error)
         const GLenum type = c.indexSize == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
         std::uintptr_t offset = 0;
         if (c.indexBuffer) {
-            sync(f, c.indexBuffer, GL_ELEMENT_ARRAY_BUFFER);
+            sync(c.indexBuffer, GL_ELEMENT_ARRAY_BUFFER, Range{c.indexOffset, std::size_t(c.indexOffset) + std::size_t(c.count) * c.indexSize});
             offset = c.indexOffset;
         } else {
-            bindBuffer(f, GL_ELEMENT_ARRAY_BUFFER, f->scratchIbo);
+            gs::buffer(GL_ELEMENT_ARRAY_BUFFER, f->scratchIbo);
             glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(c.indexLength), c.indexBytes, GL_STREAM_DRAW);
+            gStats.bytes += double(c.indexLength);
         }
         if (c.baseVertex) glDrawElementsBaseVertex(mode, GLsizei(c.count), type, reinterpret_cast<const void*>(offset), c.baseVertex);
         else glDrawElements(mode, GLsizei(c.count), type, reinterpret_cast<const void*>(offset));
     }
+    ++gStats.draws;
+    gStats.triangles += c.primitive == 5 ? std::max(0.0, double(c.count) - 2) : c.primitive == 4 ? double(c.count) / 3 : 0;
     glCheck("draw");
     return true;
 }

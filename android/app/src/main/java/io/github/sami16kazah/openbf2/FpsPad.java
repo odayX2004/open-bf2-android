@@ -265,20 +265,28 @@ public class FpsPad extends View {
     // name in touch-layout.txt (TouchLayout.CONTROLS)
     private final Btn mEsc = new Btn("m.esc", G_MENU, 0.065f, 0.09f, false),
             mKeys = new Btn("m.keys", G_MENU, 0.935f, 0.09f, false);
-    private final Btn hEsc = new Btn("h.esc", G_HUD, 0.065f, 0.10f, false),
-            hYes = new Btn("h.yes", G_HUD, 0.065f, 0.30f, false), hNo = new Btn("h.no", G_HUD, 0.065f, 0.44f, false),
-            hKeys = new Btn("h.keys", G_HUD, 0.065f, 0.58f, false),
-            hEnter = new Btn("h.enter", G_HUD, 0.935f, 0.10f, false),
-            hRclick = new Btn("h.rclick", G_HUD, 0.935f, 0.24f, false),
-            hZoomIn = new Btn("h.zoom", G_HUD, 0.935f, 0.38f, false),
+    /** Set before the pad is made. Project Reality's spawn, squad and commander screens fill the display from edge to
+     *  edge, so their buttons go in one row below the map, where the mod shows nothing. */
+    static boolean projectReality;
+
+    private static Btn hud(String id, float x, float y, float prX) {
+        return projectReality ? new Btn(id, G_HUD, prX, 0.952f, false) : new Btn(id, G_HUD, x, y, false);
+    }
+
+    private final Btn hEsc = hud("h.esc", 0.065f, 0.10f, 0.035f),
+            hYes = hud("h.yes", 0.065f, 0.30f, 0.735f), hNo = hud("h.no", 0.065f, 0.44f, 0.79f),
+            hKeys = hud("h.keys", 0.065f, 0.58f, 0.09f),
+            hEnter = hud("h.enter", 0.935f, 0.10f, 0.145f),
+            hRclick = hud("h.rclick", 0.935f, 0.24f, 0.525f),
+            hZoomIn = hud("h.zoom", 0.935f, 0.38f, 0.23f),
             hZoomOut = new Btn(null, G_HUD, 0.935f, 0.58f, false),       // never shown, so not customizable
-            hCmdr = new Btn("h.cmdr", G_HUD, 0.935f, 0.52f, false),
-            hTalk = new Btn("h.talk", G_HUD, 0.065f, 0.72f, false),
+            hCmdr = hud("h.cmdr", 0.935f, 0.52f, 0.58f),
+            hTalk = hud("h.talk", 0.065f, 0.72f, 0.635f),
             // the map pad: arrows move a zoomed squad or commander map (an engine addition, Bf2MenuMapNode)
-            hUp = new Btn("h.up", G_HUD, 0.885f, 0.66f, false),
-            hLeftArrow = new Btn("h.left", G_HUD, 0.835f, 0.76f, false),
-            hRightArrow = new Btn("h.right", G_HUD, 0.935f, 0.76f, false),
-            hDown = new Btn("h.down", G_HUD, 0.885f, 0.86f, false);
+            hUp = hud("h.up", 0.885f, 0.66f, 0.34f),
+            hLeftArrow = hud("h.left", 0.835f, 0.76f, 0.285f),
+            hRightArrow = hud("h.right", 0.935f, 0.76f, 0.45f),
+            hDown = hud("h.down", 0.885f, 0.86f, 0.395f);
     private final Btn bMore = new Btn("more", G_PLAY, 0.065f, 0.085f, false),
             bOrders = new Btn("orders", G_PLAY, 0.15f, 0.085f, false),
             bCmdr = new Btn("cmdr", G_PLAY, 0.235f, 0.085f, false),
@@ -1463,6 +1471,25 @@ public class FpsPad extends View {
             // beside BF2's centred 4:3 menus, outside the 32 dp back-gesture strips
             show(mEsc, A_TAP, ESC, "ESC", 0.055f);
             show(mKeys, A_KEYS, 0, "KEYS", 0.055f);
+        } else if (mode == MODE_HUD && projectReality) {
+            show(hEsc, A_TAP, ESC, "ESC", 0.045f);
+            show(hKeys, A_KEYS, 0, "KEYS", 0.045f);
+            show(hEnter, A_TAP, ENTER, "ENTER", 0.045f);
+            boolean leads = bit(cw, 11) || bit(cw, 12);
+            // 1 is the page with the kits, where the map does not zoom; 18 is the squad page, 19 its zoomed map
+            if (hudMode != 1) show(hZoomIn, A_TAP, KN, "ZOOM", 0.045f);
+            if (hudMode != 1 && hudMode != 18) {
+                show(hUp, A_TAP, KeyEvent.KEYCODE_DPAD_UP, "\u25B2", 0.045f);
+                show(hLeftArrow, A_TAP, KeyEvent.KEYCODE_DPAD_LEFT, "\u25C0", 0.045f);
+                show(hRightArrow, A_TAP, KeyEvent.KEYCODE_DPAD_RIGHT, "\u25B6", 0.045f);
+                show(hDown, A_TAP, KeyEvent.KEYCODE_DPAD_DOWN, "\u25BC", 0.045f);
+            }
+            if (leads) show(hRclick, A_RCLICK, 0, "R-CLICK", 0.045f);
+            if (hudMode == 15 || bit(cw, 11)) show(hCmdr, A_TAP, CAPS, "CMDR", 0.045f);
+            if (bit(cw, 10)) {                               // a vote or an invitation waits for an answer
+                show(hYes, A_TAP, PG_UP, "YES", 0.045f);
+                show(hNo, A_TAP, PG_DN, "NO", 0.045f);
+            }
         } else if (mode == MODE_HUD) {
             show(hEsc, A_TAP, ESC, "ESC", 0.055f);
             show(hYes, A_TAP, PG_UP, "YES", 0.055f);

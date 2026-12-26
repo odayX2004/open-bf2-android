@@ -62,6 +62,46 @@ public class GameActivity extends SDLActivity {
         }
     }
 
+    /**
+     * Asks Android for the screen mode (this screen's size) whose refresh rate suits the frame rate limit: the
+     * slowest rate that shows every frame, a whole multiple of the limit when there is one (60 Hz for 30 and 60,
+     * 90 Hz for 45 and 90), and the fastest rate without a limit. A 120 Hz screen left at 120 costs power for
+     * frames a 60 fps limit never draws, and some phones hold games at 60 Hz unless asked. Returns the log text.
+     */
+    private String pickRefreshRate(int cap) {
+        try {
+            android.view.Display display = getWindowManager().getDefaultDisplay();
+            android.view.Display.Mode now = display.getMode();
+            android.view.Display.Mode best = null;
+            StringBuilder rates = new StringBuilder();
+            for (android.view.Display.Mode m : display.getSupportedModes()) {
+                if (m.getPhysicalWidth() != now.getPhysicalWidth() || m.getPhysicalHeight() != now.getPhysicalHeight()) continue;
+                rates.append(rates.length() > 0 ? "/" : "").append(Math.round(m.getRefreshRate()));
+                if (best == null || betterMode(m.getRefreshRate(), best.getRefreshRate(), cap)) best = m;
+            }
+            String text = "screen " + now.getPhysicalWidth() + "x" + now.getPhysicalHeight() + " at " + Math.round(now.getRefreshRate())
+                    + " Hz (modes " + rates + " Hz), frame limit " + (cap > 0 ? cap + " fps" : "off");
+            if (best == null) return text;
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.preferredDisplayModeId = best.getModeId();
+            getWindow().setAttributes(lp);
+            return text + ", asked for " + Math.round(best.getRefreshRate()) + " Hz";
+        } catch (Throwable t) {
+            return "screen mode not set (" + t + ")";
+        }
+    }
+
+    private static boolean betterMode(float hz, float bestHz, int cap) {
+        if (cap <= 0) return hz > bestHz;
+        boolean fits = hz + 0.5f >= cap, bestFits = bestHz + 0.5f >= cap;
+        if (fits != bestFits) return fits;
+        if (!fits) return hz > bestHz;                      // none is fast enough: the fastest
+        boolean multiple = Math.abs(hz / cap - Math.round(hz / cap)) < 0.03f;
+        boolean bestMultiple = Math.abs(bestHz / cap - Math.round(bestHz / cap)) < 0.03f;
+        if (multiple != bestMultiple) return multiple;
+        return hz < bestHz;
+    }
+
     /** The build, the phone's memory and how the previous run ended: Android ends a game that outgrows
      *  memory without a crash report, the next start can still name it. */
     private void logStart() {
@@ -200,9 +240,25 @@ public class GameActivity extends SDLActivity {
         return getIntent().getBooleanExtra(EXTRA_PERFORMANCE_OVERLAY, SetupActivity.performanceOverlay(this));
     }
 
+    /** A restart the engine asked for (its command line), and the mod this run plays: set in onCreate. */
+    private java.util.List<String> restart;
+    private String played = "bf2";
+
+    private void choosePlayed(File game) {
+        restart = takeRestart(this);
+        played = mod(game);
+        if (restart != null) for (int i = 0; i + 1 < restart.size(); i++)
+            if (restart.get(i).equalsIgnoreCase("+modPath")) played = restart.get(i + 1).replaceAll(".*[/\\\\]", "");
+    }
+
+    private static boolean isPr(String mod) { return PrImport.MOD_NAME.equalsIgnoreCase(mod); }
+
+    /** Project Reality's scripts need Python 2.7 and its content a few engine changes: it has its own build of the
+     *  engine. Both are the same program otherwise, and only one is ever loaded (the game has its own process). */
     @Override
     protected String[] getLibraries() {
-        return new String[] { "SDL3", "dice_py", "bf2_client" };
+        return isPr(played) ? new String[] { "SDL3", "dice_py27", "bf2_client_pr" }
+                : new String[] { "SDL3", "dice_py", "bf2_client" };
     }
 
     @Override
@@ -216,10 +272,10 @@ public class GameActivity extends SDLActivity {
         DisplayMetrics m = new DisplayMetrics();
         getWindowManager().getDefaultDisplay().getRealMetrics(m);
         int w = Math.max(m.widthPixels, m.heightPixels), h = Math.min(m.widthPixels, m.heightPixels);
-        int height = Math.min(h, selectedRenderHeight());
+        int presetHeight = Graphics.renderLines(Graphics.current(SetupActivity.gameDir(this)));
+        int height = Math.min(h, Math.min(selectedRenderHeight(), presetHeight));
         int width = Math.round(height * (float) w / h) & ~1;
         String[] screen = {"+fullscreen", "1", "+szx", Integer.toString(width), "+szy", Integer.toString(height)};
-        java.util.List<String> restart = takeRestart(this);
         if (restart != null) {
             // the engine's own restart (a mod switch, joining a server of another mod): its command line, with
             // this screen's size
@@ -232,11 +288,12 @@ public class GameActivity extends SDLActivity {
             return restart.toArray(new String[0]);
         }
         File game = SetupActivity.gameDir(this);
-        java.util.List<String> args = new java.util.ArrayList<>(java.util.Arrays.asList("+modPath", "mods/" + mod(game)));
+        java.util.List<String> args = new java.util.ArrayList<>(java.util.Arrays.asList("+modPath", "mods/" + played));
         args.addAll(java.util.Arrays.asList(screen));
         // +restart 1: the engine's skipMovies (the EA/DICE logos cannot be skipped with ESC otherwise)
         if (!new File(game, ".play-intros").exists()) { args.add("+restart"); args.add("1"); }
-        File provider = Online.providerFile(game, new File(getFilesDir(), "state/OpenBF2"));
+        if (isPr(played)) args.addAll(PrMatch.load(game).arguments());
+        File provider = isPr(played) ? null : Online.providerFile(game, new File(getFilesDir(), "state/OpenBF2"));
         if (provider != null) { args.add("+onlineProviderConfig"); args.add(provider.getAbsolutePath()); }
         return args.toArray(new String[0]);
     }
@@ -283,8 +340,9 @@ public class GameActivity extends SDLActivity {
     }
 
     @Override
-    protected void onCreate(Bundle state) {
+    protected void onCreate(Bundle saved) {
         File files = getFilesDir();
+        choosePlayed(SetupActivity.gameDir(this));
         try {
             try {
                 if (lowPowerAudioSelected()) {
@@ -304,14 +362,16 @@ public class GameActivity extends SDLActivity {
             }
             // profiles (XDG_DATA_HOME/OpenBF2/Profiles) and the shader cache stay private to the app
             Os.setenv("HOME", files.getAbsolutePath(), true);
-            Os.setenv("XDG_DATA_HOME", new File(files, "state").getAbsolutePath(), true);
+            // Project Reality has its own, as on a PC: its default keys and settings differ
+            final File state = new File(files, isPr(played) ? "state-pr" : "state");
+            Os.setenv("XDG_DATA_HOME", state.getAbsolutePath(), true);
             Os.setenv("XDG_CACHE_HOME", new File(files, "cache").getAbsolutePath(), true);
             // the engine's restart (BF2Engine::restartBF2) writes its command line here (see restartFile)
             Os.setenv("BF2_RESTART_FILE", restartFile(this).getAbsolutePath(), true);
-            Os.setenv("OPENBF2_MAX_FPS", Integer.toString(selectedFrameRate()), true);
+            Os.setenv("BF2_FPS_CAP", Integer.toString(selectedFrameRate()), true);
             Os.setenv("SDL_ANDROID_LOW_LATENCY_AUDIO", lowPowerAudioSelected() ? "0" : "1", true);
             // the CD keys a server's challenge is answered with (joining a LAN game needs them)
-            CdKeys.ensure(CdKeys.dataDir(files));
+            CdKeys.ensure(isPr(played) ? new File(state, "OpenBF2") : CdKeys.dataDir(files));
             // SDLHost starts text input for the whole session: the keyboard opens from the pad instead
             Os.setenv("SDL_ENABLE_SCREEN_KEYBOARD", "0", true);
             // a draw the phone's GPU driver refuses (a shader it will not compile) is logged and skipped
@@ -325,16 +385,30 @@ public class GameActivity extends SDLActivity {
             // the launcher's graphics quality: texture size (memory) and the video preset
             int graphics = Graphics.current(SetupActivity.gameDir(this));
             Os.setenv("BF2_SKIP_MIP_LEVELS", Graphics.skipMipLevels(graphics), true);
-            Os.setenv("BF2_VIDEO_SCHEME", Integer.toString(graphics), true);
-            Graphics.applyToProfiles(new File(files, "state"), graphics);
-            Online.applyHosting(SetupActivity.gameDir(this), new File(files, "state"));
+            Os.setenv("BF2_VIDEO_SCHEME", Integer.toString(Graphics.scheme(graphics)), true);
+            Os.setenv("BF2_VIEW_DISTANCE", Graphics.viewDistance(graphics), true);
+            Graphics.applyToProfiles(state, graphics);
+            if (isPr(played)) {
+                PrMatch.applyShaders(SetupActivity.gameDir(this), graphics == 2);
+                // the server the launcher's page describes: its settings and its maps
+                final File settings = new File(files, "pr-server.con"), maps = new File(files, "pr-maps.con");
+                final PrMatch match = PrMatch.load(SetupActivity.gameDir(this));
+                match.writeServer(settings, maps);
+                // the mod's scripts would set their own time limit over the server's
+                Os.setenv("BF2_PR_TIME_LIMIT", Integer.toString(match.address.isEmpty() ? Math.max(0, match.minutes) * 60 : 0), true);
+                Os.setenv("BF2_PR_TRACE", "1", true);              // the scripts' messages in the log
+                Os.setenv("BF2_PR_SERVER", settings.getAbsolutePath(), true);
+                Os.setenv("BF2_PR_MAPS", maps.getAbsolutePath(), true);
+            } else Online.applyHosting(SetupActivity.gameDir(this), state);
         } catch (Exception ignored) {
         }
-        super.onCreate(state);
+        super.onCreate(saved);
         if (mBrokenLibraries || mLayout == null) return;
         nativeSetGameDir(SetupActivity.gameDir(this).getAbsolutePath(),
                 new File(getExternalFilesDir(null), "openbf2.log").getAbsolutePath());
+        String screen = pickRefreshRate(Graphics.fpsCap(SetupActivity.gameDir(this)));
         logStart();
+        log("[android] device: " + SetupActivity.deviceSummary() + ", " + screen);
         try {
             // LAN games are found by broadcast; Wi-Fi drivers drop those without this lock
             WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
@@ -344,6 +418,7 @@ public class GameActivity extends SDLActivity {
         } catch (Exception ignored) {
         }
         nativeReady = true;
+        FpsPad.projectReality = isPr(played);
         setAppPaused(activityPaused);
         pad = new FpsPad(this, selectedFrameRate());
         mLayout.addView(pad, new ViewGroup.LayoutParams(
@@ -504,7 +579,8 @@ public class GameActivity extends SDLActivity {
             if (m.matches("[A-Za-z0-9_.-]+") && new File(game, "mods/" + m).isDirectory()) return m;
         } catch (Exception ignored) {
         }
-        return "bf2";
+        return !new File(game, "mods/bf2/mod.desc").isFile() && !new File(game, "mods/bf2/Mod.desc").isFile()
+                && PrImport.installed(game) ? PrImport.MOD_NAME : "bf2";
     }
 
     /** Every mod of the game folder (mods/<folder> with a Mod.desc), Battlefield 2 and Special Forces first, then
@@ -525,6 +601,7 @@ public class GameActivity extends SDLActivity {
             String name;
             if (folder.equalsIgnoreCase("bf2")) name = "Battlefield 2";
             else if (folder.equalsIgnoreCase("xpack")) name = "Special Forces";
+            else if (folder.equalsIgnoreCase(PrImport.MOD_NAME)) name = "Project Reality: BF2";
             else name = modTitle(desc, folder);
             String[] entry = {folder, name};
             if (folder.equalsIgnoreCase("bf2")) out.add(0, entry);
