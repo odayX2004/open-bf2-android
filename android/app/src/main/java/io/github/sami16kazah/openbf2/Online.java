@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
  * when the game starts.
  */
 final class Online {
-    static final String[] NAMES = {"Off (LAN only)", "OpenSpy", "BF2Hub"};
+    static final String[] NAMES = {"Off (LAN only)", "OpenSpy", "BF2Hub", "Your own PRMasterServer"};
     /**
      * The provider file's "services" for each choice, checked from a PC on 2026-12-03. OpenSpy answers under its
      * own domain (availability, login, search, server list and statistics). BF2Hub's own names (bf2hub.com) point
@@ -24,8 +24,11 @@ final class Online {
      */
     private static final String[] SERVICES = {null,
             "\"*\": \"openspy.net\"",
-            "\"*\": \"bf2hub.p.bf2.org\", \"ms14\": \"battlefield2.master.bf2hub.p.bf2.org\""};
-    static final int OFF = 0, OPENSPY = 1, BF2HUB = 2, DEFAULT = OPENSPY;
+            "\"*\": \"bf2hub.p.bf2.org\", \"ms14\": \"battlefield2.master.bf2hub.p.bf2.org\"", null};
+    static final int OFF = 0, OPENSPY = 1, BF2HUB = 2, OWN = 3, DEFAULT = OPENSPY;
+    /** Every name of the engine's list (MatchMaking/OnlineProvider.cpp, kLabels). */
+    private static final String[] LABELS = {"available", "ms14", "master", "gpcm", "gpsp", "gamestats", "BF2Web",
+            "stage-net", "eapusher", "natneg1", "natneg2", "natneg3"};
 
     private Online() {}
 
@@ -38,6 +41,52 @@ final class Online {
         } catch (Exception ignored) {
         }
         return DEFAULT;
+    }
+
+    /**
+     * The address of the player's own PRMasterServer (github.com/realitymod/PRMasterServer, a program that somebody
+     * runs on a PC or server: logins, accounts, the server list and CD keys on one address), or "" when none is set:
+     * game/.online-address. It is not a public service, so there is no address to fill in here.
+     */
+    static String address(File game) {
+        try {
+            String s = new String(java.nio.file.Files.readAllBytes(new File(game, ".online-address").toPath()),
+                    StandardCharsets.ISO_8859_1).trim();
+            return validAddress(s) ? s : "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    static boolean setAddress(File game, String address) {
+        String s = address.trim();
+        if (!validAddress(s)) return false;
+        try (FileOutputStream out = new FileOutputStream(new File(game, ".online-address"))) {
+            out.write(s.getBytes(StandardCharsets.ISO_8859_1));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Four numbers up to 255, or a host name. */
+    static boolean validAddress(String s) {
+        if (s.matches("[0-9.]+")) {
+            String[] p = s.split("\\.", -1);
+            if (p.length != 4) return false;
+            for (String n : p) if (!n.matches("\\d{1,3}") || Integer.parseInt(n) > 255) return false;
+            return true;
+        }
+        return s.length() <= 253 && s.matches("(?i)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+");
+    }
+
+    /** The provider file's "services" of a choice, or null when it has none (off, or no address yet). */
+    static String services(int choice, String address) {
+        if (choice != OWN) return SERVICES[choice];
+        if (!validAddress(address)) return null;
+        StringBuilder s = new StringBuilder();
+        for (String label : LABELS) s.append(s.length() == 0 ? "" : ", ").append('"').append(label).append("\": \"").append(address).append('"');
+        return s.toString();
     }
 
     static void set(File game, int choice) {
@@ -98,10 +147,11 @@ final class Online {
     /** The provider file for the current choice, written into dir; null when online play is off. */
     static File providerFile(File game, File dir) {
         int choice = current(game);
-        if (choice == OFF) return null;
-        File f = new File(dir, "online-" + NAMES[choice].toLowerCase(java.util.Locale.ROOT) + ".json");
-        String json = "{\n  \"schema\": 1,\n  \"provider\": \"" + NAMES[choice] + "\",\n  \"services\": { "
-                + SERVICES[choice] + " }\n}\n";
+        String services = services(choice, address(game)), name = choice == OWN ? "PRMasterServer" : NAMES[choice];
+        if (services == null) return null;
+        File f = new File(dir, "online-" + name.toLowerCase(java.util.Locale.ROOT) + ".json");
+        String json = "{\n  \"schema\": 1,\n  \"provider\": \"" + name + "\",\n  \"services\": { "
+                + services + " }\n}\n";
         try {
             dir.mkdirs();
             try (FileOutputStream out = new FileOutputStream(f)) { out.write(json.getBytes(StandardCharsets.UTF_8)); }

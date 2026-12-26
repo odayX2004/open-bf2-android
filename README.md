@@ -18,6 +18,14 @@ and touch, gamepad, mouse and keyboard controls. Big maps play without crashing,
 
 New in the latest build (2026-12-26; tested on the PC build, not on a phone yet):
 
+- **Project Reality: BF2 1.9**, first version: unpacked from its own installer in the launcher, played in
+  servers you create from the maps on the phone (co-op with bots and the mod's other modes) or join on the same
+  Wi-Fi; it needs no Battlefield 2. On a phone (Galaxy A25) it has started, loaded a map and spawned; the rest is
+  tested on the PC build only so far (see [Project Reality](#project-reality)).
+- Smoother: another third less CPU time per frame, and the stalls when you spawn, die or respawn (all the grass around
+  you was built in one frame) and every few seconds in Project Reality (its scripts' object searches) are gone. The log
+  has a line every 10 seconds with the frame rate and where the time goes (see
+  [Performance and heat](#performance-and-heat)).
 - Placing a claymore or AT mine on the second map after a disconnect no longer closes the game.
 - About 38 % less CPU time per frame on the game's main thread (shader and texture state is no longer
   copied and looked up by name for every draw), and textures are unpacked on up to four CPU cores.
@@ -50,6 +58,8 @@ Known problems:
 - Jets' second seat (the weapons officer of the F-15E, Su-34 and Su-30MKK): it now always has FIRE and
   CAMERA (the right button, which turns the laser camera on); the log names the controls each seat got
   (`[touch]`). A lighting or texture fault inside the jet cockpit is reported and not looked at yet.
+- Project Reality: servers the phone hosts and servers on the same Wi-Fi; no online play, and not its own main menu (see
+  [docs/project-reality.md](docs/project-reality.md)).
 - Some phones get hot (reported on a Poco F6, above 40 °C). The frame rate limit and Very low help; see
   [Performance and heat](#performance-and-heat). More than 64 bots has run on the PC build only.
 
@@ -61,10 +71,12 @@ Known problems:
   fixes (bots that move and do not crash on 32/64-player maps, all weapons unlocked, mines after a map
   change), its speed-ups (the shader effect runtime, the frame rate limit) and its log lines.
 - `gles/`: the OpenGL ES 3 bridge (`GlesBridge.cpp`) and the GLSL shader fix-ups (`GlslPatch.inc`).
+- `project-reality/`: what the engine needs for Project Reality (Python 2.7 and the functions its scripts call).
 - `android/`: the app. The launcher (`SetupActivity.java`) imports the game data, adds maps and mods, and
   holds the bot, graphics, touch and online settings. `MapSizes.java` makes the bot layers for every map
   size, `Graphics.java` holds the graphics presets and the frame rate limit, `ModImport.java` adds mods,
-  `Online.java` and `OnlineMaps.java` set up internet play, and `FpsPad.java` is the touch and gamepad
+  `Online.java` and `OnlineMaps.java` set up internet play, `PrImport.java`, `PrFolder.java` and
+  `PrMatch.java` add Project Reality and start its matches, `LanGames.java` finds its matches on the Wi-Fi, `GameFolder.java` adds Battlefield 2, `SourceFolder.java` moves or copies a picked folder, and `FpsPad.java` is the touch and gamepad
   controls. `jni/` holds the native glue and `compat/` small build shims.
 - `.github/ISSUE_TEMPLATE/device-report.yml`: the bug and device report form.
 - `tools/`:
@@ -73,31 +85,53 @@ Known problems:
   - `android/Containerfile`: the build image (Android SDK and NDK r27).
   - `fetch_deps.sh`: downloads the pinned third-party sources and checks their SHA-256.
   - `build_linux_gles.sh` and `build_linux_baseline.sh`: PC builds for testing (OpenGL ES, and the
-    DXVK reference).
+    DXVK reference); `build_linux_pr.sh` is the one for Project Reality.
   - `map_sizes.py` and `bot_settings.py`: the app's bot layers and bot settings for a PC copy of the
     game.
   - `retail_levels.py`: the original map files for internet servers (see
     [Online play](#online-play-openspy-bf2hub)).
 - `docs/gles-backend.md`: design, status, and the reasons behind each fix.
+- `docs/project-reality.md`: Project Reality: how to add and play it, what is missing, how it is built.
 
 The iPhone port of the same engine and app is a separate repository:
 [open-bf2-ios](https://github.com/sami16kazah/open-bf2-ios).
 
 ## Installing
 
-1. Build the APK (see [Building the APK](#building-the-apk)) and install `out/android/OpenBF2.apk` on
-   the phone. Either open the file on the phone and allow installing from that source, or run
-   `adb install -r out/android/OpenBF2.apk`. The phone needs Android 9 or newer and a 64-bit (arm64)
-   processor.
+1. Download `OpenBF2.apk` from the [releases page](https://github.com/sami16kazah/open-bf2-android/releases/latest)
+   on the phone, open it and allow installing from that source. Or build it yourself (see
+   [Building the APK](#building-the-apk)) and run `adb install -r out/android/OpenBF2.apk`. The phone needs
+   Android 9 or newer and a 64-bit (arm64) processor. The APK holds no game files.
 2. Start OpenBF2. The launcher asks for your own Battlefield 2 1.50 installation:
-   - copy its folder (the one holding `mods` and `python`) to the phone and choose it; about 4 GB are
-     copied into the app, and the Windows `.exe`/`.dll` files are skipped;
+   - copy its folder (the one holding `mods` and `python`) to the phone and choose it. About 4 GB go into the
+     app; the Windows `.exe`/`.dll` files are skipped. **Move** deletes each file from your folder once it is
+     in the app, so the game needs its space only once (and about 150 MB free); **Copy** keeps your folder;
    - or, from a PC over USB, copy `mods`, `python`, `Settings` and `pylib-2.3.4.zip` to
      `Android/data/io.github.sami16kazah.openbf2/files/game`.
 3. After the import the launcher makes the bot layers for every map and shows its progress.
 
 A newer APK installs over the older one when it is signed with the same key. The build keeps its key
-in `out/android/dotandroid`.
+in `out/android/dotandroid`. An APK you built yourself and one from the releases page have different keys, and
+uninstalling the app deletes the game files in it.
+
+## Project Reality
+
+[Project Reality: BF2](https://www.realitymod.com/) 1.9 is a standalone mod, so it can be played without
+Battlefield 2 or next to it. Copy its installed folder from a PC (with `mods`, `python` and `pylib-2.7.12.zip`) or
+its installer (`setup.exe` with `setup-1.bin` to `setup-8.bin`, about 14 GB) to the phone, tap **Add Project
+Reality: BF2 1.9** in the launcher and choose that folder. An installed folder can be moved into the app, so it
+needs its space only once. The mod takes 6.7 GB and all maps together 9.6 GB more. Then choose Project Reality as
+the game, tap Play, and create a server (its maps, modes and layers come from the files on the phone; co-op has bots)
+or join one on the same Wi-Fi.
+
+On the spawn screen, kits marked LIMITED need a squad, a rule of the mod. In a server you host the app makes a squad
+for you when you pick one; in somebody else's, join or create one on the SQUAD tab first. For smooth play on a phone
+use Very low graphics and 15 to 30 bots.
+
+The mod's own main menu, its online servers and its voice chat work only with its Windows launcher and are not
+available. It needs a faster phone and more memory than
+Battlefield 2, and the first start of each map takes long. Press Back twice to leave a match. Details:
+[docs/project-reality.md](docs/project-reality.md).
 
 ## In the app
 
@@ -276,7 +310,11 @@ in `out/android/dotandroid`.
 - Bots: each bot costs CPU time (their decisions and route finding). 15-30 bots suit most phones; up to 254
   are possible.
 - The game's main thread spends about 38 % less CPU time per frame than in earlier builds (PC measurement),
-  and waiting for the next frame no longer keeps a CPU core busy.
+  and waiting for the next frame no longer keeps a CPU core busy. The newest build takes off another third (10.4 to
+  6.7 ms per frame in a Project Reality match with 48 bots, PC build, highest settings).
+- The log's `[GLES] [perf]` line, every 10 seconds: frames a second, the longest frame, the processor time of a frame
+  (`cpu`) and what was drawn. `cpu` near the frame time means the processor is the limit (fewer bots help); well below
+  it, the graphics chip is (Very low helps).
 
 ## Reporting a bug
 
@@ -306,7 +344,8 @@ are welcome too.
 ## Online play (OpenSpy, BF2Hub)
 
 GameSpy, which ran BF2's internet play, is gone; community services run the same protocol for free. The
-launcher's "Online play" chooses one: OpenSpy (the default), BF2Hub, or Off (LAN only). The engine then looks
+launcher's "Online play" chooses one: OpenSpy (the default), BF2Hub, your own PRMasterServer (below), or Off (LAN only).
+The engine then looks
 every GameSpy name up under the service's own domain (gpcm.gamespy.com as gpcm.openspy.net, and so on; the
 engine's provider file, +onlineProviderConfig). LAN games work with every choice.
 
@@ -315,6 +354,12 @@ engine's provider file, +onlineProviderConfig). LAN games work with every choice
 - Servers: Multiplayer > Join Internet lists the service's servers. OpenSpy lists BF2 servers in the game
   (its website's statistics showed none on 2026-12-03). BF2Hub's game services answer under bf2hub.p.bf2.org,
   not under bf2hub.com, which is what the app uses.
+- Your own PRMasterServer: [PRMasterServer](https://github.com/realitymod/PRMasterServer) is a free program, not a public
+  service, that somebody runs on a PC or server for their friends: logins, accounts, the server list and CD keys. There is
+  a [container image](https://hub.docker.com/r/startersclan/prmasterserver) of it; its `modwhitelist.txt` must list `bf2`
+  (it allows only Project Reality otherwise). Choose it in the launcher and type its address. It is for Battlefield 2
+  and its mods here, not for the Project Reality mod (why: [docs/project-reality.md](docs/project-reality.md)). Not
+  tried with a running one yet.
 - Original map files: public servers that check content compare the player's map archives (client.zip and
   server.zip) with DICE's fingerprints, and the bot layers the launcher adds (and community map packs) change
   server.zip: such a server refuses the phone ("modified content"), and one that does not check crashes it

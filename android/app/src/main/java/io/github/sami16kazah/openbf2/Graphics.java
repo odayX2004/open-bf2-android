@@ -15,6 +15,7 @@ import java.util.List;
  * <ul>
  * <li>BF2_SKIP_MIP_LEVELS: the skipped mip levels (3 / 2 / 1 / 0), the engine's GSSkipMipLevels.</li>
  * <li>BF2_VIDEO_SCHEME: the preset a new profile starts with (the engine's Low / Medium / High).</li>
+ * <li>BF2_VIEW_DISTANCE: that preset's view distance for a new profile.</li>
  * <li>Profiles that exist already get the preset's rows in their Video.con.</li>
  * <li>Very low also draws the frame at 540 lines instead of 720 (the back buffer is scaled to the screen).</li>
  * <li>BF2_FPS_CAP: frames a second at most (0 = no limit), the engine's lockFps.</li>
@@ -92,6 +93,8 @@ final class Graphics {
     static String skipMipLevels(int preset) { return Integer.toString(SKIP_MIP_LEVELS[preset]); }
 
     static int scheme(int preset) { return SCHEME[preset]; }
+
+    static String viewDistance(int preset) { return VIEW_DISTANCE[preset]; }
 
     /** The lines the frame is drawn at (at most; a smaller screen keeps its own). */
     static int renderLines(int preset) { return RENDER_LINES[preset]; }

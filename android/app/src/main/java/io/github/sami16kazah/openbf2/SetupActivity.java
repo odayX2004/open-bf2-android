@@ -37,19 +37,15 @@ import java.util.List;
  */
 public class SetupActivity extends Activity {
     private static final int PICK_FOLDER = 1;
-    private static final int PICK_MAPS = 2, PICK_MOD_FOLDER = 3, PICK_MOD_FILE = 4, PICK_ONLINE_MAPS = 5;
+    private static final int PICK_MAPS = 2, PICK_MOD_FOLDER = 3, PICK_MOD_FILE = 4, PICK_ONLINE_MAPS = 5, PICK_PR = 6;
     private static final String MODS_LABEL = "Add mods (a mod's folder, a folder of mods, or a mod's .zip / self-extracting .exe)";
     private static final String MAPS_LABEL = "Add maps (a folder of map folders, e.g. a 64-player singleplayer pack)";
     /** What OpenBF2 reads from an installation: folders, then single files (optional ones may be missing). */
-    private static final String[] NEEDED_DIRS = {"mods", "python"};
-    private static final String[] OPTIONAL_DIRS = {"Settings"};
-    private static final String[] NEEDED_FILES = {"pylib-2.3.4.zip"};
-    private static final String[] OPTIONAL_FILES = {"00000000.256"};
     private TextView status;
     private Button pick;
     private File game;
     /** The launcher's buttons, disabled while maps are updated or added. */
-    private Button playButton, againButton, mapsButton, modsButton, onlineMapsButton;
+    private Button playButton, againButton, mapsButton, modsButton, onlineMapsButton, prButton;
     private CheckBox voiceBox;
     private TouchSettings voiceSettings;
     private static final int MIC_REQUEST = 11;
@@ -90,6 +86,11 @@ public class SetupActivity extends Activity {
                 f.readFully(tail);
                 for (String line : new String(tail, java.nio.charset.StandardCharsets.UTF_8).split("\n"))
                     if (line.startsWith("[crash] signal")) found = line.trim();
+                    else if (line.startsWith("[join] network join") && line.trim().endsWith("-> 2"))
+                        found = "the server did not take the password";
+                    else if (line.startsWith("[join] network join") && !line.contains("(connected)"))
+                        found = "the game on the network could not be joined (" + line.substring(20).trim() + "). Are both "
+                                + "phones on the same Wi-Fi, and is that match still open?";
             } catch (Exception ignored) {
             }
         }
@@ -130,7 +131,7 @@ public class SetupActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         game = gameDir(this);
-        if (hasGame(game)) {
+        if (playable(game)) {
             launcher();
             return;
         }
@@ -151,8 +152,8 @@ public class SetupActivity extends Activity {
         status.setText("Open-source engine for Battlefield 2.\n"
                 + "The game data is not included in this app.\n\n"
                 + "Copy the folder of your own installed Battlefield 2 (1.50, the one that contains "
-                + "\"mods\" and \"python\") to the phone, then choose it below. About 4 GB are copied "
-                + "into the app; the Windows .exe/.dll files are skipped.\n\n"
+                + "\"mods\" and \"python\") to the phone, then choose it below. About 4 GB are moved or "
+                + "copied into the app, as you choose; the Windows .exe/.dll files are skipped.\n\n"
                 + "Alternatively copy mods, python, Settings and pylib-2.3.4.zip over USB to:\n"
                 + game.getAbsolutePath());
         status.setTextSize(15);
@@ -166,6 +167,19 @@ public class SetupActivity extends Activity {
         pick.setText("Choose Battlefield 2 folder");
         pick.setOnClickListener(v -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER));
         root.addView(pick);
+        TextView pr = new TextView(this);
+        pr.setText("Or play Project Reality: BF2 1.9, which works without Battlefield 2: copy its folder to the phone, "
+                + "already unpacked (moved into the app, so it needs its space only once) or its installer (setup.exe with "
+                + "setup-1.bin to setup-8.bin, about 14 GB), and choose it.");
+        pr.setTextSize(15);
+        pr.setTextColor(Color.LTGRAY);
+        pr.setGravity(Gravity.CENTER);
+        pr.setPadding(0, 32, 0, 32);
+        root.addView(pr);
+        prButton = new Button(this);
+        prButton.setText(prLabel());
+        prButton.setOnClickListener(v -> projectReality());
+        root.addView(prButton);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -176,9 +190,14 @@ public class SetupActivity extends Activity {
 
     /** Everything needed present and no copy left half done (".copying" is removed when a copy ends). */
     static boolean hasGame(File dir) {
-        for (String n : NEEDED_DIRS) if (!new File(dir, n).isDirectory()) return false;
-        for (String n : NEEDED_FILES) if (!new File(dir, n).isFile()) return false;
+        for (String n : GameFolder.NEEDED_DIRS) if (!new File(dir, n).isDirectory()) return false;
+        for (String n : GameFolder.NEEDED_FILES) if (!new File(dir, n).isFile()) return false;
         return new File(dir, "mods/bf2").isDirectory() && !new File(dir, ".copying").exists();
+    }
+
+    /** Something to play: Battlefield 2, or Project Reality alone (it needs no Battlefield 2). */
+    static boolean playable(File dir) {
+        return hasGame(dir) || PrImport.installed(dir) && !new File(dir, ".copying").exists();
     }
 
     /** The game runs in its own process (":game"); this launcher stays behind it. When the game quits, the
@@ -191,7 +210,7 @@ public class SetupActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (GameActivity.restartPending(this) && hasGame(gameDir(this))) startGame();
+        if (GameActivity.restartPending(this) && playable(gameDir(this))) startGame();
     }
 
     // ---- launcher: bots and weapons for the games the phone hosts (singleplayer, co-op, LAN) --------
@@ -279,9 +298,21 @@ public class SetupActivity extends Activity {
         unlocks.setChecked(Unlocks.enabled(game));   // on by default
         root.addView(unlocks);
         // internet play: the community service the game's GameSpy names are looked up under (Online.java)
+        final EditText ownAddress = new EditText(this);
+        ownAddress.setSingleLine(true);
+        ownAddress.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_URI);
+        ownAddress.setTextColor(Color.WHITE);
+        ownAddress.setHintTextColor(Color.GRAY);
+        ownAddress.setHint("Address of the PC or server that runs PRMasterServer");
+        ownAddress.setText(Online.address(game));
+        ownAddress.setVisibility(Online.current(game) == Online.OWN ? android.view.View.VISIBLE : android.view.View.GONE);
         choice(root, "Online play (Multiplayer > Join Internet; log in or create an account of the service in "
                 + "the game's login box; LAN games work with any choice)", Online.NAMES, Online.current(game),
-                v -> Online.set(game, v));
+                v -> {
+                    Online.set(game, v);
+                    ownAddress.setVisibility(v == Online.OWN ? android.view.View.VISIBLE : android.view.View.GONE);
+                });
+        root.addView(ownAddress);
         final CheckBox hostOnline = new CheckBox(this);
         hostOnline.setText("Create Local makes internet games (listed under Join Internet by the service above; the "
                 + "router must forward UDP 16567 and 29900 to this phone, so Wi-Fi only, not mobile data)");
@@ -434,6 +465,15 @@ public class SetupActivity extends Activity {
             touch.haptics = haptics.isChecked();
             touch.heliTilt = heliTilt.isChecked();
             // a CD key that is not 20 letters and digits is refused, and the game does not start
+            // Project Reality uses no online service
+            int mod = mods.getCheckedRadioButtonId() - 100;
+            boolean pr = mod >= 0 && mod < choices.length && PrImport.MOD_NAME.equals(choices[mod][0]);
+            if (!pr && Online.current(game) == Online.OWN && !Online.setAddress(game, ownAddress.getText().toString())) {
+                Toast.makeText(this, "Enter the address of your PRMasterServer (like 192.168.1.20), or choose another "
+                        + "online service.", Toast.LENGTH_LONG).show();
+                ownAddress.requestFocus();
+                return;
+            }
             for (int i = 0; i < keyFields.length; i++) {
                 String text = keyFields[i].getText().toString().trim();
                 String key = text.isEmpty() ? null : CdKeys.normalize(text);
@@ -458,7 +498,7 @@ public class SetupActivity extends Activity {
                 if (intros.isChecked()) new FileOutputStream(introMark).close(); else introMark.delete();
             } catch (Exception ignored) {
             }
-            startGame();
+            if (PrImport.MOD_NAME.equals(GameActivity.mod(game))) prMenu(); else startGame();
         });
         root.addView(play);
         // a crash or a stop for low memory in the last game, under the build line, with the log to attach
@@ -501,6 +541,10 @@ public class SetupActivity extends Activity {
                 .show());
         root.addView(modsAdd);
         modsButton = modsAdd;
+        prButton = new Button(this);
+        prButton.setText(prLabel());
+        prButton.setOnClickListener(v -> projectReality());
+        root.addView(prButton);
         // the original map files internet servers check (OnlineMaps): the bot layers stay for games the phone hosts
         Button onlineMaps = new Button(this);
         onlineMaps.setText(onlineMapsLabel());
@@ -629,7 +673,7 @@ public class SetupActivity extends Activity {
     }
 
     private void setLauncherEnabled(boolean enabled) {
-        for (Button b : new Button[] {playButton, againButton, mapsButton, modsButton, onlineMapsButton})
+        for (Button b : new Button[] {pick, playButton, againButton, mapsButton, modsButton, onlineMapsButton, prButton})
             if (b != null) b.setEnabled(enabled);
     }
 
@@ -735,6 +779,522 @@ public class SetupActivity extends Activity {
         }).start();
     }
 
+    // ---- Project Reality: BF2, unpacked from its own Windows installer (PrImport) ---------------------------
+
+    /** The import that is unpacking now: a tap on the button stops it. */
+    /** Stops the import that is running; null when there is none. */
+    private Runnable prStop;
+
+    /** Project Reality's start menu. The mod's own one needs its Windows launcher, so the app has this one. */
+    private void prMenu() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(48, 24, 48, 0);
+        final android.app.AlertDialog[] menu = new android.app.AlertDialog[1];
+        String[] names = {"Create a server (choose maps, modes, bots)", "Join a server on this Wi-Fi",
+                "Maps: add more or remove the mod"};
+        Runnable[] actions = {this::createPrServer, this::findPrServers, this::projectReality};
+        for (int i = 0; i < names.length; i++) {
+            final Runnable action = actions[i];
+            box.addView(prButton(names[i], v -> {
+                menu[0].dismiss();
+                action.run();
+            }));
+        }
+        TextView note = new TextView(this);
+        note.setText("A server you create is for you, bots and players on your Wi-Fi. Bots, graphics and touch controls are "
+                + "set on the launcher's page. Project Reality's own online servers need the mod's Windows launcher and "
+                + "account, so they cannot be joined from here.");
+        note.setPadding(0, 24, 0, 0);
+        box.addView(note);
+        menu[0] = new android.app.AlertDialog.Builder(this).setTitle("Project Reality: BF2").setView(scrolled(box))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private Button prButton(String text, android.view.View.OnClickListener action) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setOnClickListener(action);
+        return b;
+    }
+
+    private ScrollView scrolled(android.view.View v) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(v);
+        return scroll;
+    }
+
+    /** Looks for servers on the network and lists them. */
+    private void findPrServers() {
+        final android.app.AlertDialog wait = new android.app.AlertDialog.Builder(this).setTitle("Join a server")
+                .setMessage("Looking for servers on this Wi-Fi...").setNegativeButton("Cancel", null).show();
+        new Thread(() -> {
+            java.util.List<LanGames.Game> found = new java.util.ArrayList<>();
+            try {
+                found = LanGames.search(PrImport.MOD_NAME, 3000);
+            } catch (Exception e) {
+                android.util.Log.w("openbf2", "LAN search", e);
+            }
+            final java.util.List<LanGames.Game> games = found;
+            runOnUiThread(() -> {
+                if (isFinishing() || !wait.isShowing()) return;
+                wait.dismiss();
+                showPrServers(games);
+            });
+        }, "lan-search").start();
+    }
+
+    private void showPrServers(java.util.List<LanGames.Game> games) {
+        final java.util.List<PrMatch.Map> maps = PrMatch.maps(game);
+        String[] lines = new String[games.size() + 2];
+        for (int i = 0; i < games.size(); i++) {
+            LanGames.Game g = games.get(i);
+            PrMatch.Map m = prMap(maps, g.map);
+            lines[i] = g.loading() ? g.address + ": still loading its map, search again in a moment"
+                    : g.name + (g.password ? " (password)" : "") + "\n" + (m == null ? g.map + ", not on this phone" : m.title) + ", "
+                    + PrMatch.modeName(g.mode) + (g.size > 0 ? " " + g.size : "") + ", " + g.players + " of " + g.max + " players";
+        }
+        lines[games.size()] = "Search again";
+        lines[games.size() + 1] = "Enter the server's address";
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(games.isEmpty() ? "No server found on this Wi-Fi" : "Servers on this Wi-Fi")
+                .setItems(lines, (d, which) -> {
+                    if (which == games.size()) findPrServers();
+                    else if (which > games.size()) enterPrAddress("", "");
+                    else if (games.get(which).loading()) findPrServers();
+                    else if (prMap(maps, games.get(which).map) == null)
+                        Toast.makeText(this, "Add this map first: every phone needs the server's maps.", Toast.LENGTH_LONG).show();
+                    else if (games.get(which).password) enterPrPassword(games.get(which));
+                    else joinPrServer(games.get(which).address, games.get(which).port, "");
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static PrMatch.Map prMap(java.util.List<PrMatch.Map> maps, String name) {
+        for (PrMatch.Map m : maps)
+            if (m.folder.equalsIgnoreCase(LanGames.folder(name)) || m.title.equalsIgnoreCase(name.trim())) return m;
+        return null;
+    }
+
+    private EditText prField(String text, String hint, int type) {
+        EditText field = new EditText(this);
+        field.setSingleLine(true);
+        field.setInputType(type);
+        field.setHint(hint);
+        field.setText(text);
+        return field;
+    }
+
+    private static final int PR_TEXT = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+
+    private void enterPrPassword(LanGames.Game server) {
+        final EditText password = prField(PrMatch.load(game).joinPassword, "Password", PR_TEXT);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(server.name)
+                .setMessage("This server asks for a password.")
+                .setView(password)
+                .setPositiveButton("Join", (d, which) -> joinPrServer(server.address, server.port, password.getText().toString()))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void enterPrAddress(String text, String secret) {
+        final EditText address = prField(text, "192.168.1.20", InputType.TYPE_CLASS_PHONE);
+        final EditText password = prField(secret, "Password, if it has one", PR_TEXT);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(48, 0, 48, 0);
+        box.addView(address);
+        box.addView(password);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("The server's address")
+                .setMessage("The phone that created the server shows it on its Create a server page.")
+                .setView(box)
+                .setPositiveButton("Join", (d, which) -> {
+                    String a = address.getText().toString().trim();
+                    if (LanGames.local(a)) {
+                        joinPrServer(a, LanGames.GAME_PORT, password.getText().toString());
+                        return;
+                    }
+                    Toast.makeText(this, "That is not an address on your Wi-Fi (like 192.168.1.20).", Toast.LENGTH_LONG).show();
+                    enterPrAddress(a, password.getText().toString());
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void joinPrServer(String address, int port, String password) {
+        PrMatch match = PrMatch.load(game);
+        match.address = address;
+        match.port = port;
+        match.joinPassword = password;
+        startPrMatch(match);
+    }
+
+    private void startPrMatch(PrMatch match) {
+        try {
+            match.save(game);
+            startGame();
+        } catch (Exception e) {
+            Toast.makeText(this, "Cannot start: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static final int[] PR_ROUNDS = {1, 2, 3, 5}, PR_MINUTES = {0, 15, 30, 45, 60, 90, 120};
+
+    /** The server this phone hosts (PrMatch): its name, password, maps, rounds and time. */
+    private void createPrServer() {
+        final java.util.List<PrMatch.Map> maps = PrMatch.maps(game);
+        if (maps.isEmpty()) {
+            Toast.makeText(this, "No Project Reality map is on the phone yet: add maps with the Project Reality button.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        final PrMatch match = PrMatch.load(game);
+        final java.util.List<PrMatch.Entry> chosen = match.maps;
+        for (java.util.Iterator<PrMatch.Entry> it = chosen.iterator(); it.hasNext(); ) {   // maps removed since
+            PrMatch.Entry e = it.next();
+            PrMatch.Map m = PrMatch.map(maps, e.map);
+            if (m == null || m.layer(e.mode, e.size) == null) it.remove();
+        }
+        if (chosen.isEmpty()) {
+            PrMatch.Layer first = maps.get(0).layers.get(0);
+            chosen.add(new PrMatch.Entry(maps.get(0).folder, first.mode, first.size));
+        }
+
+        final EditText server = prField(match.server, match.name + "'s server", PR_TEXT);
+        final EditText password = prField(match.password, "None: everybody on this Wi-Fi can join", PR_TEXT);
+        final EditText name = prField(match.name, "", PR_TEXT);
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        final Runnable[] show = new Runnable[1];
+        show[0] = () -> {
+            list.removeAllViews();
+            for (int i = 0; i < chosen.size(); i++) {
+                final int at = i;
+                PrMatch.Entry e = chosen.get(i);
+                PrMatch.Map m = PrMatch.map(maps, e.map);
+                LinearLayout row = new LinearLayout(this);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                TextView t = new TextView(this);
+                t.setText((i + 1) + ". " + m.title + "\n    " + m.layer(e.mode, e.size).name);
+                row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+                row.addView(prButton("Remove", v -> {
+                    chosen.remove(at);
+                    show[0].run();
+                }));
+                list.addView(row);
+            }
+            if (chosen.isEmpty()) {
+                TextView t = new TextView(this);
+                t.setText("No map yet.");
+                list.addView(t);
+            }
+        };
+        show[0].run();
+        Button add = prButton("Add a map", v -> choosePrLayer(maps, e -> {
+            chosen.add(e);
+            show[0].run();
+        }));
+
+        String[] roundNames = new String[PR_ROUNDS.length], minuteNames = new String[PR_MINUTES.length];
+        for (int i = 0; i < PR_ROUNDS.length; i++) roundNames[i] = PR_ROUNDS[i] == 1 ? "1 round" : PR_ROUNDS[i] + " rounds";
+        for (int i = 0; i < PR_MINUTES.length; i++) minuteNames[i] = PR_MINUTES[i] == 0 ? "The mod's own (4 hours)" : PR_MINUTES[i] + " minutes";
+        final android.widget.Spinner rounds = prSpinner(roundNames, indexOf(PR_ROUNDS, match.rounds));
+        final android.widget.Spinner minutes = prSpinner(minuteNames, indexOf(PR_MINUTES, match.minutes));
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(48, 24, 48, 0);
+        android.view.View[] fields = {list, server, password, rounds, minutes, name};
+        String[] labels = {"Maps, played in this order (every map on this phone can be added)", "Server name", "Password",
+                "Rounds on each map", "Time limit of a round", "Your name"};
+        for (int i = 0; i < fields.length; i++) {
+            TextView t = new TextView(this);
+            t.setText(labels[i]);
+            t.setTypeface(null, android.graphics.Typeface.BOLD);
+            t.setPadding(0, 16, 0, 0);
+            box.addView(t);
+            box.addView(fields[i]);
+            if (fields[i] == list) box.addView(add);
+        }
+        TextView note = new TextView(this);
+        note.setText("Only co-op maps have bots (their number and skill are set on the launcher's page). Larger layers have more "
+                + "flags and vehicles and need a faster phone. The first start of a map can take several minutes. On the "
+                + "spawn screen tap a spawn point, then SPAWN."
+                + (LanGames.own() == null ? "" : "\n\nOthers on this Wi-Fi find the server when its map has loaded. This "
+                + "phone's address: " + LanGames.own()));
+        note.setPadding(0, 24, 0, 0);
+        box.addView(note);
+        final android.app.AlertDialog page = new android.app.AlertDialog.Builder(this)
+                .setTitle("Create a server")
+                .setView(scrolled(box))
+                .setPositiveButton("Start", null)
+                .setNegativeButton("Cancel", null)
+                .show();
+        page.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (chosen.isEmpty()) {   // the page stays open
+                Toast.makeText(this, "Add a map first.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            match.server = server.getText().toString();
+            match.password = password.getText().toString();
+            match.name = name.getText().toString();
+            match.rounds = PR_ROUNDS[Math.max(0, rounds.getSelectedItemPosition())];
+            match.minutes = PR_MINUTES[Math.max(0, minutes.getSelectedItemPosition())];
+            match.address = "";
+            page.dismiss();
+            startPrMatch(match);
+        });
+    }
+
+    private interface PrChosen { void add(PrMatch.Entry e); }
+
+    /** A map of the ones on the phone, then one of the modes and layers its files have. */
+    private void choosePrLayer(java.util.List<PrMatch.Map> maps, PrChosen chosen) {
+        String[] titles = new String[maps.size()];
+        for (int i = 0; i < titles.length; i++) titles[i] = maps.get(i).title;
+        new android.app.AlertDialog.Builder(this).setTitle("Maps on this phone (" + titles.length + ")")
+                .setItems(titles, (d, at) -> {
+                    PrMatch.Map m = maps.get(at);
+                    String[] layers = new String[m.layers.size()];
+                    for (int i = 0; i < layers.length; i++) layers[i] = m.layers.get(i).name;
+                    new android.app.AlertDialog.Builder(this).setTitle(m.title)
+                            .setItems(layers, (e, which) -> chosen.add(new PrMatch.Entry(m.folder, m.layers.get(which).mode,
+                                    m.layers.get(which).size)))
+                            .setNegativeButton("Back", (e, which) -> choosePrLayer(maps, chosen))
+                            .show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private android.widget.Spinner prSpinner(String[] names, int at) {
+        android.widget.Spinner s = new android.widget.Spinner(this);
+        s.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
+        s.setSelection(at);
+        return s;
+    }
+
+    private static int indexOf(int[] values, int value) {
+        for (int i = 0; i < values.length; i++) if (values[i] == value) return i;
+        return 0;
+    }
+
+    private String prLabel() {
+        return PrImport.installed(game) ? "Project Reality: add maps or remove it"
+                : "Add Project Reality: BF2 1.9 (its unpacked folder, or the folder with its setup.exe and setup-1.bin "
+                + "to setup-8.bin)";
+    }
+
+    private void projectReality() {
+        if (prStop != null) {
+            prStop.run();
+            prButton.setText("Stopping...");
+            return;
+        }
+        if (!PrImport.installed(game)) {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_PR);
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Project Reality")
+                .setItems(new String[] {"Add maps (choose the installer's folder, or an unpacked one with more maps)", "Remove Project Reality from the phone"},
+                        (d, which) -> {
+                            if (which == 0) startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_PR);
+                            else removePr();
+                        })
+                .show();
+    }
+
+    private void removePr() {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Remove Project Reality?")
+                .setMessage("The unpacked mod and all of its maps are deleted from this app. Your installer files are not touched, "
+                        + "so it can be added again.")
+                .setPositiveButton("Remove", (d, which) -> {
+                    setLauncherEnabled(false);
+                    prButton.setText("Removing Project Reality...");
+                    new Thread(() -> {
+                        PrImport.remove(game);
+                        runOnUiThread(this::recreate);
+                    }).start();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Reads the installer of the picked folder, lets the player choose maps and unpacks them; or takes the mod from a
+     *  folder where it is unpacked already. */
+    private void addPr(Uri tree) {
+        setLauncherEnabled(false);
+        prButton.setText("Reading the folder...");
+        new Thread(() -> {
+            try {
+                PrFolder folder = PrFolder.find(SourceFolder.picked(getContentResolver(), tree), game);
+                if (folder != null) {
+                    runOnUiThread(() -> choosePrFolder(folder));
+                    return;
+                }
+                PrImport imp = PrImport.open(getContentResolver(), tree, game);
+                runOnUiThread(() -> choosePrMaps(imp));
+            } catch (Exception e) {
+                runOnUiThread(() -> prEnded("Not added: " + e.getMessage() + "."));
+            }
+        }).start();
+    }
+
+    private void prEnded(String text) {
+        prStop = null;
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setLauncherEnabled(true);
+        prButton.setText(text + " Tap to try again.");
+    }
+
+    private void choosePrMaps(PrImport imp) {
+        if (isFinishing() || isDestroyed()) {
+            imp.close();
+            return;
+        }
+        final java.util.List<PrImport.Level> maps = imp.levels();
+        final String[] names = new String[maps.size()];
+        final boolean[] on = new boolean[maps.size()];
+        for (int i = 0; i < names.length; i++) {
+            PrImport.Level l = maps.get(i);
+            StringBuilder bots = new StringBuilder();
+            for (int size : l.bots) bots.append(bots.length() == 0 ? "bots at " : "/").append(size);
+            names[i] = l.folder.replace('_', ' ') + "  (" + PrImport.gb(l.size) + ", " + (bots.length() == 0 ? "no bots" : bots)
+                    + (l.installed ? ", on the phone" : "") + ")";
+            on[i] = l.installed;
+        }
+        final android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle(prTitle(imp, maps, on))
+                .setMultiChoiceItems(names, on, (d, which, checked) -> {
+                    if (maps.get(which).installed) {                 // maps are only added here
+                        on[which] = true;
+                        ((android.app.AlertDialog) d).getListView().setItemChecked(which, true);
+                    }
+                    ((android.app.AlertDialog) d).setTitle(prTitle(imp, maps, on));
+                })
+                .setPositiveButton("Unpack", (d, which) -> {
+                    java.util.Set<String> chosen = new java.util.HashSet<>();
+                    for (int i = 0; i < on.length; i++) if (on[i]) chosen.add(maps.get(i).folder.toLowerCase(java.util.Locale.ROOT));
+                    unpackPr(imp, chosen);
+                })
+                .setNeutralButton("All / none", null)
+                .setNegativeButton("Cancel", (d, which) -> d.cancel())
+                .setOnCancelListener(d -> {
+                    imp.close();
+                    setLauncherEnabled(true);
+                    prButton.setText(prLabel());
+                })
+                .create();
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.show();
+        // set after show(), so a tap does not close the list
+        dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            boolean all = true;
+            for (boolean b : on) all &= b;
+            for (int i = 0; i < on.length; i++) {
+                on[i] = !all || maps.get(i).installed;
+                dialog.getListView().setItemChecked(i, on[i]);
+            }
+            dialog.setTitle(prTitle(imp, maps, on));
+        });
+    }
+
+    private String prTitle(PrImport imp, java.util.List<PrImport.Level> maps, boolean[] on) {
+        long size = 0;
+        int count = 0;
+        for (int i = 0; i < on.length; i++) if (on[i] && !maps.get(i).installed) {
+            size += maps.get(i).size;
+            count++;
+        }
+        return (imp.coreLeft() > 0 ? "Project Reality (" + PrImport.gb(imp.coreLeft()) + ") and " : "") + count + " new maps ("
+                + PrImport.gb(size) + "). Free: " + PrImport.gb(PrImport.free(game));
+    }
+
+    private void unpackPr(PrImport imp, java.util.Set<String> maps) {
+        runPr("Unpacking Project Reality...", () -> imp.stop = true, report -> {
+            try {
+                imp.install(maps, report);
+            } finally {
+                imp.close();
+            }
+        }, "Project Reality is ready. The installer files can be deleted from the phone.");
+    }
+
+    /** The mod is already unpacked in the picked folder: moved or copied into the app (PrFolder). */
+    private void choosePrFolder(PrFolder folder) {
+        if (isFinishing() || isDestroyed()) return;
+        if (folder.nothing()) {
+            prEnded("Everything in that folder is in the app already.");
+            return;
+        }
+        moveOrCopy("Project Reality is unpacked here", PrImport.gb(folder.size()) + ", " + folder.maps() + " maps", move ->
+                runPr((move ? "Moving" : "Copying") + " Project Reality...", () -> folder.stop = true,
+                        report -> folder.take(move, report), "Project Reality is ready."), () -> {
+            setLauncherEnabled(true);
+            prButton.setText(prLabel());
+        });
+    }
+
+    private interface MoveChoice { void go(boolean move); }
+
+    /** Whether an import deletes the originals as it goes (one copy on the phone) or keeps them (two copies). */
+    private void moveOrCopy(String title, String size, MoveChoice choice, Runnable cancelled) {
+        final android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage("Size: " + size + ". Free on the phone: " + PrImport.gb(PrImport.free(game)) + ".\n\n"
+                        + "MOVE needs no extra space: each file is deleted from the folder you chose as soon as it is in the "
+                        + "app. This cannot be undone, and the files go with the app if you uninstall it, so keep a copy on your PC. "
+                        + "Files the app does not use stay in the folder.\n\n"
+                        + "COPY keeps your folder and needs the same space again.")
+                .setPositiveButton("Move", (d, which) -> choice.go(true))
+                .setNeutralButton("Copy", (d, which) -> choice.go(false))
+                .setNegativeButton("Cancel", (d, which) -> d.cancel())
+                .setOnCancelListener(d -> cancelled.run())
+                .create();
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.show();
+    }
+
+    private interface PrJob { void run(ModImport.Progress report) throws Exception; }
+
+    private void runPr(String title, Runnable stop, PrJob job, String ready) {
+        final boolean[] stopping = new boolean[1];
+        prStop = () -> {
+            stopping[0] = true;
+            stop.run();
+        };
+        prButton.setEnabled(true);
+        prButton.setText(title);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        new Thread(() -> {
+            String error = null;
+            try {
+                job.run(msg -> runOnUiThread(() -> {
+                    if (!stopping[0]) prButton.setText(msg + "\nKeep this screen open. Tap to stop (it can go on later).");
+                }));
+            } catch (Exception e) {
+                error = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+            final String problem = error;
+            runOnUiThread(() -> {
+                if (problem != null) {
+                    prEnded("Project Reality: " + problem + ".");
+                    return;
+                }
+                prStop = null;
+                GameActivity.setMod(game, PrImport.MOD_NAME);
+                Toast.makeText(this, ready, Toast.LENGTH_LONG).show();
+                recreate();
+            });
+        }).start();
+    }
+
     private String onlineMapsLabel() {
         int n = OnlineMaps.count(game);
         return "Add online map files (OpenBF2-online-maps.zip, made on a PC by tools/retail_levels.py; internet servers "
@@ -822,65 +1382,43 @@ public class SetupActivity extends Activity {
                 addMods(data.getData(), req == PICK_MOD_FILE);
             return;
         }
+        if (req == PICK_PR) {
+            if (res == RESULT_OK && data != null && data.getData() != null && prButton != null) addPr(data.getData());
+            return;
+        }
         if (req != PICK_FOLDER || res != RESULT_OK || data == null || data.getData() == null) return;
-        final Uri tree = data.getData();
-        pick.setEnabled(false);
-        status.setText("Copying game files...");
+        final SourceFolder source = SourceFolder.picked(getContentResolver(), data.getData());
+        moveOrCopy("Add the game files", "about 4 GB", move -> addGame(source, move), () -> { });
+    }
+
+    private void addGame(SourceFolder source, boolean move) {
+        setLauncherEnabled(false);
+        copyLabel = move ? "Moving the game files into the app. Keep this screen open.\n" : "Copying game files...";
+        status.setText(copyLabel);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         new Thread(() -> {
             String err = null;
             boolean found = false;
             try {
-                // the picked folder itself, or one level below it (e.g. "Game Files")
-                found = copyNeeded(tree, DocumentsContract.getTreeDocumentId(tree), 0);
+                found = GameFolder.take(source, game, move, this::showCopied);
                 if (found) MapSizes.apply(game, msg -> runOnUiThread(() -> status.setText(msg)));
             } catch (Exception e) {
-                err = e.toString();
+                err = e.getMessage() == null ? e.toString() : e.getMessage();
             }
             final String error = err;
             final boolean ok = found && hasGame(game);
             runOnUiThread(() -> {
+                getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                setLauncherEnabled(true);
                 if (error == null && ok) {
                     launcher();
                 } else {
-                    pick.setEnabled(true);
-                    status.setText(error != null ? "Copy failed: " + error
+                    status.setText(error != null ? "Stopped: " + error + ".\nChoose the folder again to go on."
                             : "That folder does not look like a Battlefield 2 installation (no \"mods\" "
                               + "and \"python\" folders). Please choose the folder of your installed game.");
                 }
             });
         }).start();
-    }
-
-    private static boolean contains(String[] names, String n) {
-        for (String s : names) if (s.equalsIgnoreCase(n)) return true;
-        return false;
-    }
-
-    /** Copy what the engine needs from this folder (or, failing that, from one of its sub-folders). */
-    private boolean copyNeeded(Uri tree, String dirId, int depth) throws Exception {
-        String[][] kids = list(tree, dirId);
-        int hits = 0;
-        for (String[] k : kids)
-            if (isDir(k) && contains(NEEDED_DIRS, k[1])) hits++;
-        if (hits == NEEDED_DIRS.length) {
-            long[] copied = new long[1];
-            File mark = new File(game, ".copying");
-            if (!game.isDirectory() && !game.mkdirs()) throw new Exception("cannot create " + game);
-            new FileOutputStream(mark).close();
-            MapSizes.reset(game);   // the fresh level archives get their bot layers again
-            for (String[] k : kids) {
-                if (isDir(k) && (contains(NEEDED_DIRS, k[1]) || contains(OPTIONAL_DIRS, k[1])))
-                    copyTree(tree, k[0], new File(game, k[1]), copied);
-                else if (!isDir(k) && (contains(NEEDED_FILES, k[1]) || contains(OPTIONAL_FILES, k[1])))
-                    copyFile(tree, k, new File(game, k[1]), copied);
-            }
-            mark.delete();
-            return true;
-        }
-        if (depth >= 1) return false;
-        for (String[] k : kids)
-            if (isDir(k) && copyNeeded(tree, k[0], depth + 1)) return true;
-        return false;
     }
 
     private static boolean isDir(String[] k) {
@@ -925,8 +1463,11 @@ public class SetupActivity extends Activity {
                 copied[0] += n;
             }
         }
-        final long mb = copied[0] >> 20;
-        final String cur = k[1];
+        showCopied(copied[0], k[1]);
+    }
+
+    private void showCopied(long bytes, String cur) {
+        final long mb = bytes >> 20;
         final TextView view = copyView;
         final String label = copyLabel;
         if (view != null) runOnUiThread(() -> view.setText(label + " " + mb + " MB\n" + cur));

@@ -91,6 +91,23 @@ activity through its plain `main`. Android-only shims live in `android/compat` (
 - The log names what the driver refused or ran out of: GL errors (at most 64), texture storage
   failures, the GPU limits and the fragment shader's float precision at start.
 
+## Where a frame's time went
+
+Measured with a sampling profiler on the PC build (Project Reality, Gaza, 48 bots); each point was several percent:
+
+- GL state is set only when it differs from the last one set (`gs::` in `GlesBridge.cpp`; `BF2_GLES_NO_CACHE=1` turns
+  that off), and a program's constants only when their bytes changed.
+- An effect's `CommitChanges` sends the parameters changed since the last apply, as D3DX does; `BeginPass` sends all
+  (`Effect/Runtime.cpp`). `BF2_FX_RESEND=1` is the old way, `BF2_FX_VERIFY=1` compares both on every apply.
+- Dynamic buffers upload the bytes written since the last draw, not the whole buffer. The text and HUD code appends
+  264 bytes at a time to a buffer of a megabyte: 8.5 MB a frame before, 0.2 MB now.
+- A draw with the states of the one before takes its mapping (`DeviceDraw.inc`).
+- Stalls: grass around the player after a jump of the camera is built over several frames, nearest first
+  (`UndergrowthSystemRender.cpp`); script searches for objects use a list kept until an object is made or removed
+  (`py/Objects.cpp`) instead of a sorted copy of all objects per search.
+
+`[GLES] [perf]` in the log sums up every 10 seconds.
+
 ## Status
 
 - [x] Baseline DXVK client on the PC with the player's data (menu, Gulf of Oman with bots)
