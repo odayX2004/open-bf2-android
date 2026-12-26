@@ -16,6 +16,19 @@ and touch, gamepad, mouse and keyboard controls. Big maps play without crashing,
   original map files are added (see [Online play](#online-play-openspy-bf2hub)).
 - Other mods added with the launcher's Add mods (Desert Conflict Xtended, Alpha Project).
 
+New in the latest build (2026-12-26; tested on the PC build, not on a phone yet):
+
+- Placing a claymore or AT mine on the second map after a disconnect no longer closes the game.
+- About 38 % less CPU time per frame on the game's main thread (shader and texture state is no longer
+  copied and looked up by name for every draw), and textures are unpacked on up to four CPU cores.
+- A frame rate limit in the launcher (30 / 45 / 60 / 90 / 120 fps or off; 60 by default), and waiting for
+  the next frame no longer keeps a CPU core busy: cooler and longer battery (see
+  [Performance and heat](#performance-and-heat)).
+- A Very low graphics preset for older phones or phones that get hot.
+- Up to 254 bots (the original game stops at 64 players).
+- The log names the phone's chip, screen, GPU and driver, the launcher shows the last game's crash, and
+  GitHub has a bug and device report form (see [Reporting a bug](#reporting-a-bug)).
+
 Progress and the reasons behind each fix are in [docs/gles-backend.md](docs/gles-backend.md).
 
 Known problems:
@@ -37,19 +50,23 @@ Known problems:
 - Jets' second seat (the weapons officer of the F-15E, Su-34 and Su-30MKK): it now always has FIRE and
   CAMERA (the right button, which turns the laser camera on); the log names the controls each seat got
   (`[touch]`). A lighting or texture fault inside the jet cockpit is reported and not looked at yet.
+- Some phones get hot (reported on a Poco F6, above 40 °C). The frame rate limit and Very low help; see
+  [Performance and heat](#performance-and-heat). More than 64 bots has run on the PC build only.
 
 ## What is here
 
 - `engine/`: OpenBF2 as a git submodule, kept unmodified. The port's engine changes are a patch.
 - `patches/0001-gles-native-device.patch`: the engine changes. They build OpenBF2's native Direct3D 9
   device (from the macOS client) on Linux and Android with an OpenGL ES 3 backend, and add the port's
-  fixes (bots that move and do not crash on 32/64-player maps, all weapons unlocked) and its log lines.
+  fixes (bots that move and do not crash on 32/64-player maps, all weapons unlocked, mines after a map
+  change), its speed-ups (the shader effect runtime, the frame rate limit) and its log lines.
 - `gles/`: the OpenGL ES 3 bridge (`GlesBridge.cpp`) and the GLSL shader fix-ups (`GlslPatch.inc`).
 - `android/`: the app. The launcher (`SetupActivity.java`) imports the game data, adds maps and mods, and
   holds the bot, graphics, touch and online settings. `MapSizes.java` makes the bot layers for every map
-  size, `ModImport.java` adds mods, `Online.java` and `OnlineMaps.java` set up internet play, and
-  `FpsPad.java` is the touch and gamepad controls. `jni/` holds the native glue and `compat/` small build
-  shims.
+  size, `Graphics.java` holds the graphics presets and the frame rate limit, `ModImport.java` adds mods,
+  `Online.java` and `OnlineMaps.java` set up internet play, and `FpsPad.java` is the touch and gamepad
+  controls. `jni/` holds the native glue and `compat/` small build shims.
+- `.github/ISSUE_TEMPLATE/device-report.yml`: the bug and device report form.
 - `tools/`:
   - `build_apk.sh`: the APK.
   - `build_android_deps.sh`: the third-party libraries for Android.
@@ -226,7 +243,7 @@ in `out/android/dotandroid`.
 - LAN games: see [LAN games](#lan-games).
 - Log for bug reports: Android/data/io.github.sami16kazah.openbf2/files/openbf2.log (the run before it
   is openbf2.prev.log, which is the one to send after a crash). A run that crashed or that Android ended
-  (anything but quitting or closing it) also keeps its log as openbf2.crash-<date>-<time>.log, the newest
+  (anything but quitting or closing it) also keeps its log as `openbf2.crash-<date>-<time>.log`, the newest
   three, so a crash's log survives later starts; the next log's first lines say how it ended (for "killed by
   a signal", 9 is Android ending it, usually for memory, 6 or 11 a crash). The launcher shows the build's
   date and commit. Besides the engine's own lines the log has:
@@ -246,7 +263,29 @@ in `out/android/dotandroid`.
     GPU and its driver version.
 
   The launcher shows the last game's crash, or Android ending it for memory, with the log's path. Bug and
-  device reports: GitHub issues, "Bug or device report" (the form asks for these lines and the log).
+  device reports: see [Reporting a bug](#reporting-a-bug).
+
+## Performance and heat
+
+- Frame rate limit (launcher): 60 fps by default. 30 or 45 keep a phone cooler and its battery longer; 90 and
+  120 need a screen that fast and run hotter; Off draws as many frames as the phone can, the hottest choice.
+  The game asks Android for the screen rate that fits the limit; some phones keep games at 60 Hz anyway (the
+  log's `[android] device:` line shows the rate asked for and the screen's modes).
+- Graphics: Very low is the lightest (textures at an eighth, the game's lowest settings, a shorter view, 540
+  drawn lines); Medium is the default; High needs a lot of memory on big maps.
+- Bots: each bot costs CPU time (their decisions and route finding). 15-30 bots suit most phones; up to 254
+  are possible.
+- The game's main thread spends about 38 % less CPU time per frame than in earlier builds (PC measurement),
+  and waiting for the next frame no longer keeps a CPU core busy.
+
+## Reporting a bug
+
+Open an issue with the [Bug or device report](https://github.com/sami16kazah/open-bf2-android/issues/new?template=device-report.yml)
+form and attach the log: `Android/data/io.github.sami16kazah.openbf2/files/openbf2.log` (after a crash also
+`openbf2.prev.log`, or the `openbf2.crash-<date>-<time>.log` the game kept). Copy it with a file manager or
+over USB. The form asks for the phone, the build shown in the launcher, the graphics setting, the frame rate
+limit, the map and the log's `[android] device:` and `[GLES] gpu:` lines. Test reports from phones that work
+are welcome too.
 
 ## LAN games
 
