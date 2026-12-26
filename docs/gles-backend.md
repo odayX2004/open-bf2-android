@@ -1,5 +1,7 @@
 # OpenGL ES renderer for the Android port
 
+This renderer is based on upstream OpenBF2 `v2026.12.26`; the Android fork retains its device-specific GLES optimizations and launcher controls.
+
 ## Why
 
 The target phone (Galaxy A25, Mali-G68, Samsung driver 32.1.0) has Vulkan **1.1** only, no BC (DXT)

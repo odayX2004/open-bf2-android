@@ -46,6 +46,8 @@ This fork focuses on **sustained stability, battery life, thermal control, launc
 
 ## Status
 
+The Android fork now includes the upstream `v2026.12.26` base and its optional Project Reality: BF2 1.9 mode. Fork features remain: device-targeted builds, a tabbed performance launcher, render-resolution and frame-rate controls, live performance overlay, and optimized GLES rendering.
+
 The APK builds with `tools/build_apk.sh` and runs menus, singleplayer, and co-op with bots at 16, 32, and 64 players on Battlefield 2 and Special Forces maps, as well as touch, gamepad, mouse, and keyboard controls. Large maps play reliably, including whole-map 64-player layers from community packs.
 
 Tested on phones:
